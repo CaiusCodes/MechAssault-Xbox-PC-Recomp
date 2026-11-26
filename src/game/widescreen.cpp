@@ -131,6 +131,9 @@ constexpr uint64_t kKnownHud[] = {
     0xDBECD2B504EA2821, 0x172B8530A90C9B89, 0x055F834E100B9A37, 0x987DCB98A936DF1C,
 };
 const bool g_known_hud_set = (gpu::wide::SetKnownHud(kKnownHud, std::size(kKnownHud)), true);
+// the title screen's MechAssault logo (two 571x223 pictures): the version tag shows on it alone (app/overlay.cpp)
+constexpr uint64_t kTitleLogo[] = {0x2FCED92B25BABC2D, 0x187968C885F9A187};
+const bool g_title_set = (gpu::wide::SetTitlePictures(kTitleLogo, std::size(kTitleLogo)), true);
 }  // namespace
 
 // The game culls with a frustum of its own, built right after the projection (0x381B0, the camera in ebx): its side

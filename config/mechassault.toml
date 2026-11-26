@@ -114,3 +114,9 @@ call = "MechAssaultVoiceEndBegin"
 [[hook]]
 at = 0x19D031  # 2002: 0x1839A1
 call = "MechAssaultVoiceEndDone"
+
+# Multiplayer shows Local Xbox and System Link only: Xbox Live greyed out and moved off the screen as the menu
+# updates (src/game/multiplayer_menu.cpp)
+[[hook]]
+at = 0x877BD  # 2002: 0x849FD
+call = "MechAssaultMultiMenuShown"

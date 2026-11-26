@@ -29,6 +29,15 @@ void SetKnownHud(const uint64_t* sigs, size_t count) {
 }
 bool KnownHud(uint64_t sig) { return sig && std::binary_search(Known().begin(), Known().end(), sig); }
 
+namespace {
+std::vector<uint64_t>& Title() {
+    static std::vector<uint64_t> title;
+    return title;
+}
+}  // namespace
+void SetTitlePictures(const uint64_t* sigs, size_t count) { Title().assign(sigs, sigs + count); }
+bool TitlePicture(uint64_t sig) { return sig && std::find(Title().begin(), Title().end(), sig) != Title().end(); }
+
 float Factor(uint32_t gw, uint32_t gh, bool reads_target) {
     float view = View();
     if (view <= 1.0f || reads_target || !gw || !gh || gw * 3 != gh * 4) return 1.0f;

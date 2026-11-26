@@ -1017,7 +1017,8 @@ private:
     // moves with it: the ammo count by the weapon gauge)
     // mechassault-recomp patch: and a sixth, 1 for a splitscreen player's piece (text by it takes its shift)
     std::vector<std::array<float, 6>> hud_rects_now_, hud_rects_last_;
-    bool hud_box_now_ = false, hud_box_last_ = false;  // mechassault-recomp patch: a popup's box is up (HudShift)
+    bool hud_box_now_ = false, hud_box_last_ = false;
+    bool hud_title_now_ = false;  // mechassault-recomp patch: the title screen's logo was drawn (wide::g_title_shown)  // mechassault-recomp patch: a popup's box is up (HudShift)
     // a texture becomes a HUD piece (hud_sticky_) only from a frame with no text, in play: a popup's frame pieces and
     // prompts come with text, so they keep the 4:3 layout
     std::vector<uint32_t> hud_learn_now_;
@@ -2936,6 +2937,8 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
     }
     uint32_t tex = s.textures[0];
     hud_tex_now_[tex]++;
+    // mechassault-recomp patch: the title screen's logo drawn this frame (wide::SetTitlePictures)
+    if (tex && !hud_title_now_ && wide::TitlePicture(HudSignature(tex))) hud_title_now_ = true;
     auto last = hud_tex_last_.find(tex);
     uint32_t uses = last == hud_tex_last_.end() ? 1 : last->second;
     // mechassault-recomp patch: a known HUD piece drawn once for each player of a splitscreen game (up to four) is not
@@ -4310,6 +4313,9 @@ void D3D12Backend::Present(const Surface& front) {
     hud_tex_last_.swap(hud_tex_now_);  // mechassault-recomp patch: HudShift's frame
     hud_rects_last_.swap(hud_rects_now_);
     hud_box_last_ = hud_box_now_;
+    if (wide::g_title_shown != hud_title_now_) LOGR("title screen %s", hud_title_now_ ? "shown" : "left");
+    wide::g_title_shown = hud_title_now_;
+    hud_title_now_ = false;
     hud_box_now_ = false;
     hud_rects_now_.clear();
     hud_tex_now_.clear();

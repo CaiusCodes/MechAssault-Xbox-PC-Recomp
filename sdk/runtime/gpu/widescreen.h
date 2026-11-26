@@ -30,6 +30,12 @@ inline std::atomic<float> g_fog_scale{1.0f};
 void SetKnownHud(const uint64_t* sigs, size_t count);
 bool KnownHud(uint64_t sig);
 
+// mechassault-recomp patch: the title screen, known by its logo's pictures (as KnownHud's): SetTitlePictures once,
+// then TitleShown says whether the last frame drew one (the version tag shows there alone, app/overlay.cpp)
+void SetTitlePictures(const uint64_t* sigs, size_t count);
+bool TitlePicture(uint64_t sig);
+inline std::atomic<bool> g_title_shown{false};
+
 // once a frame, from the renderer's thread: app::WideView()
 void SetView(float view);
 float View();

@@ -294,7 +294,7 @@ void KeyboardPad(int port, input::Pad& pad) {
         }
     }
     gpu::wide::g_hud_learn = !g_menu;  // HUD pieces are learnt in play only (d3d12 HudShift); the build tag shows
-                                       // before the first mission (app/overlay.cpp)
+                                       // on the title screen (app/overlay.cpp)
     if (app::MenuOpen()) ClearWheel();  // the wheel scrolls the menu, not the game behind it
     // the keyboard stays plugged in while another window has focus: no "reconnect the controller" pause on alt-tab
     pad.connected = true;

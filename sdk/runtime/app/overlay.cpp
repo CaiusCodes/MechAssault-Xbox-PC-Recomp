@@ -1191,15 +1191,11 @@ void ToggleMenu() {
     LOGR("settings menu %s", g_menu ? "opened" : "closed");
 }
 
-// the build, small and faint in the bottom right corner on the title screen and the menus before the first mission
-// (j 2026-11-26: not in the pause menu or a mission's popups)
+// the build, small and faint in the bottom right corner of the title screen alone (j 2026-11-26), known by its logo
+// (gpu::wide::g_title_shown)
 void BuildTag() {
 #ifdef MECHASSAULT_BUILD_INFO
-    static bool menus = false, played = false;  // the flag starts out true, before the game's input says otherwise
-    bool in_play = gpu::wide::g_hud_learn.load();
-    menus |= !in_play;
-    played |= menus && in_play;
-    if (!menus || played || g_menu) return;
+    if (!gpu::wide::g_title_shown.load() || g_menu) return;
     ImGuiIO& io = ImGui::GetIO();
     std::string tag = update::Version().empty() ? "v" MECHASSAULT_VERSION "  " MECHASSAULT_COMMIT : update::Version();
     const char* text = tag.c_str();
