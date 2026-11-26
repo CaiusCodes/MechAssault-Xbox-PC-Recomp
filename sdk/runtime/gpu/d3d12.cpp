@@ -1015,7 +1015,9 @@ private:
     std::unordered_set<uint32_t> hud_sticky_;  // textures moved in play: they keep moving under a popup's text
     // the HUD pieces moved this frame and the last: x0 y0 x1 y1 in target pixels, and the shift (text beside one
     // moves with it: the ammo count by the weapon gauge)
-    std::vector<std::array<float, 5>> hud_rects_now_, hud_rects_last_;
+    // mechassault-recomp patch: and a sixth, 1 for a splitscreen player's piece (text by it takes its shift)
+    std::vector<std::array<float, 6>> hud_rects_now_, hud_rects_last_;
+    bool hud_box_now_ = false, hud_box_last_ = false;  // mechassault-recomp patch: a popup's box is up (HudShift)
     // a texture becomes a HUD piece (hud_sticky_) only from a frame with no text, in play: a popup's frame pieces and
     // prompts come with text, so they keep the 4:3 layout
     std::vector<uint32_t> hud_learn_now_;
@@ -2937,11 +2939,12 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
     auto last = hud_tex_last_.find(tex);
     uint32_t uses = last == hud_tex_last_.end() ? 1 : last->second;
     // mechassault-recomp patch: a known HUD piece drawn once for each player of a splitscreen game (up to four) is not
-    // text: each draw moves to its side's edge like a lone player's (j 2026-11-26: the outer players' radar and gauges
-    // stayed in the middle at 16:9)
-    const bool many = uses > 1 && !(uses <= 4 && HudSignatureKnown(tex));
+    // text: it is placed in its player's half (below)
+    const bool split = uses >= 2 && uses <= 4 && HudSignatureKnown(tex);
+    const bool many = uses > 1 && !split;
     if (many) hud_text_ = true;
-    if (factor == 1.0f || !hud_play_ || !app::Get().hud_edges || !size.w) return 0;
+    const bool edges = app::Get().hud_edges;
+    if (factor == 1.0f || !hud_play_ || !size.w || (!split && !edges && hud_rects_last_.empty())) return 0;
     bool text = many || (hud_text_ && !hud_sticky_.count(tex) && !HudSignatureKnown(tex));
     if (text && hud_rects_last_.empty()) return 0;
     const VertexElement& e = a.elements[0];
@@ -2956,10 +2959,36 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
         top = std::min(top, p[1]);
         bottom = std::max(bottom, p[1]);
     }
+    // mechassault-recomp patch: a piece over half the picture high is a popup's side line, never the HUD, even when
+    // learned as a popup faded out (j 2026-11-26: Basic Controls' box lost its sides to the screen's edges)
     float w = float(size.w);
+    // mechassault-recomp patch: a popup's box (Basic Controls, the pause menu): wide and tall but not the whole screen.
+    // While one is up, its text stays with it (its last line and Continue were taken by the gauge's shift)
+    if (hi - lo > 0.4f * w && hi - lo < 0.95f * w && size.h && bottom - top > 0.25f * float(size.h)) hud_box_now_ = true;
+    if (size.h && bottom - top > 0.5f * float(size.h)) return 0;
     float out = 0.5f * w * (1.0f / factor - 1.0f);
-    float shift = lo > 0.5f && hi <= 0.36f * w ? -out : hi < w - 0.5f && lo >= 0.64f * w ? out : 0.0f;
+    if (split) {
+        // mechassault-recomp patch: splitscreen (j 2026-11-26). Each player's half of the picture is widened about its
+        // own middle, so its HUD is too: half of `out` toward that half's outer side puts the aiming brackets where the
+        // 'Mech aims. With HUD at the edges, a piece in the outer or inner part of its half then moves the other half
+        // of `out` toward that side, and the half's pieces a little further out (2.4% of the width), so the radar and
+        // the gauge sit as far from the half's edges as from the line between the halves.
+        const bool right = lo + hi > w;
+        const float hw = 0.5f * w, mid = (0.5f * (lo + hi) - (right ? hw : 0.0f)) / hw;  // 0..1 across its half
+        const float outward = right ? 1.0f : -1.0f;
+        float shift = outward * 0.5f * out;
+        if (edges && (mid < 0.4f || mid > 0.6f)) {  // by its middle, so a radar's pieces all go one way
+            shift += (mid < 0.4f ? -0.5f : 0.5f) * out;
+            shift += outward * 0.024f * w;
+        }
+        hud_moved_++;
+        hud_sticky_.insert(tex);
+        hud_rects_now_.push_back({lo, top, hi, bottom, shift, 1.0f});
+        return shift;
+    }
+    float shift = !edges ? 0.0f : lo > 0.5f && hi <= 0.36f * w ? -out : hi < w - 0.5f && lo >= 0.64f * w ? out : 0.0f;
     bool known = hud_sticky_.count(tex) != 0;
+    if (!edges && !text) return 0;  // only text by a splitscreen player's piece moves without HUD at the edges
     if (!text && !known && (hud_text_last_ || !wide::g_hud_learn)) {
         // mechassault-recomp patch: a piece the title knows by its picture moves at once (wide::KnownHud)
         if (!HudSignatureKnown(tex)) return 0;
@@ -2968,18 +2997,21 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
     }
     if (text) {
         // text in the outer part only moves when it sits by a HUD piece moved last frame, on the same side (each
-        // glyph is a draw of its own, so a message box's text reaching that far would otherwise come apart)
-        if (shift == 0) return 0;
+        // glyph is a draw of its own, so a message box's text reaching that far would otherwise come apart); by a
+        // splitscreen player's piece it takes that piece's shift
+        if (hud_box_last_) return 0;
         float reach = 0.08f * w;
-        for (const auto& r : hud_rects_last_)
-            if (r[4] == shift && lo < r[2] + reach && hi > r[0] - reach && top < r[3] + reach && bottom > r[1] - reach)
-                return shift;
+        for (const auto& r : hud_rects_last_) {
+            bool by = lo < r[2] + reach && hi > r[0] - reach && top < r[3] + reach && bottom > r[1] - reach;
+            if (by && r[5] != 0) return r[4];
+            if (by && shift != 0 && r[4] == shift) return shift;
+        }
         return 0;
     }
     if (shift != 0) {
         hud_moved_++;
         if (!known) hud_learn_now_.push_back(tex);
-        hud_rects_now_.push_back({lo, top, hi, bottom, shift});
+        hud_rects_now_.push_back({lo, top, hi, bottom, shift, 0.0f});
     }
     return shift;
 }
@@ -4277,6 +4309,8 @@ void D3D12Backend::Present(const Surface& front) {
     gpu::wide::SetView(app::WideView());  // breakdown-recomp patch: the next frame's draws
     hud_tex_last_.swap(hud_tex_now_);  // mechassault-recomp patch: HudShift's frame
     hud_rects_last_.swap(hud_rects_now_);
+    hud_box_last_ = hud_box_now_;
+    hud_box_now_ = false;
     hud_rects_now_.clear();
     hud_tex_now_.clear();
     hud_play_ = hud_3d_now_ >= 150 || (hud_play_ && hud_moved_);  // a paused game's popup keeps the HUD where it was
