@@ -1960,6 +1960,39 @@ struct RecordSite {
     bool recordable = false, set_vs_input = false, set_ps = false, set_vs = false, draw = false, end = false, draw_up = false;
     const std::vector<PtrArg>* ptr_args = nullptr;
 };
+// breakdown-recomp patch (Steam Deck at 60 fps: thousands of SetVertexShaderConstant calls a frame are recorded, each
+// with a copy of its constants): the copies a push buffer's recorded calls keep come from guest blocks of its own,
+// handed out in order and all given back when it records again, instead of an AllocSystem and FreeSystem each (a first
+// fit search over the system range's free list, which grew long)
+struct CopyArena {
+    std::vector<std::pair<uint32_t, uint32_t>> blocks;  // guest address, bytes
+    uint32_t used = 0;                                  // in the last block
+};
+std::unordered_map<uint32_t, CopyArena> g_copy_arenas;  // push buffer -> its arena
+uint32_t CopyAlloc(uint32_t pb, uint32_t bytes, uint32_t align = 16) {
+    CopyArena& a = g_copy_arenas[pb];
+    uint32_t at = a.blocks.empty() ? 0 : (a.used + align - 1) & ~(align - 1);
+    if (a.blocks.empty() || at + bytes > a.blocks.back().second) {
+        uint32_t size = std::max<uint32_t>(64 * 1024, (bytes + 0xFFF) & ~0xFFFu);
+        if (!a.blocks.empty()) size = std::max(size, a.blocks.back().second * 2);
+        a.blocks.push_back({mem::AllocSystem(size, 4096), size});
+        at = 0;
+    }
+    a.used = at + bytes;
+    return a.blocks.back().first + at;
+}
+// a push buffer records again: its arena keeps only its largest block, empty
+void CopyReset(uint32_t pb) {
+    auto it = g_copy_arenas.find(pb);
+    if (it == g_copy_arenas.end()) return;
+    CopyArena& a = it->second;
+    if (a.blocks.size() > 1) {
+        for (size_t i = 0; i + 1 < a.blocks.size(); i++) mem::FreeSystem(a.blocks[i].first);
+        a.blocks.erase(a.blocks.begin(), a.blocks.end() - 1);
+    }
+    a.used = 0;
+}
+
 const RecordSite& SiteOf(const char* name) {
     static std::unordered_map<const char*, RecordSite> sites;
     auto [it, added] = sites.try_emplace(name);
@@ -2008,19 +2041,17 @@ bool Record(X86Context& ctx, uint8_t*, const char* name, X86Func* self, int pops
             if (!src) continue;
             uint32_t count = p.count_loc < 0 ? 1 : ArgAt(ctx, p.count_loc);
             uint32_t bytes = p.bytes * std::max<uint32_t>(count, 1);
-            uint32_t dst = mem::AllocSystem(bytes);
+            uint32_t dst = CopyAlloc(g_recording, bytes);
             std::memcpy(HostPtr(dst), HostPtr(src), bytes);
             SetArgAt(c.regs, c.stack, p.loc, dst);
-            c.copies.push_back(dst);
         }
     if (site.draw_up) {
         // (type, vertex count, data, stride)
         uint32_t bytes = ArgAt(ctx, 1) * ArgAt(ctx, 3), src = ArgAt(ctx, 2);
         if (src && bytes) {
-            uint32_t dst = mem::AllocSystem(bytes);
+            uint32_t dst = CopyAlloc(g_recording, bytes);
             std::memcpy(HostPtr(dst), HostPtr(src), bytes);
             SetArgAt(c.regs, c.stack, 2, dst);
-            c.copies.push_back(dst);
         }
     }
     g_captured_of[g_recording].push_back(index);
@@ -2136,7 +2167,7 @@ HLE_STDCALL(D3DDevice_BeginPushBuffer, 1) {
     if (auto it = g_captured_of.find(pb); it != g_captured_of.end()) {
         for (uint32_t i : it->second) {
             Captured& cap = g_captured[i];
-            for (uint32_t c : cap.copies) mem::FreeSystem(c);
+            for (uint32_t c : cap.copies) mem::FreeSystem(c);  // none since the arena (CopyAlloc)
             // breakdown-recomp patch: emptied, not replaced, so its vectors keep their capacity for the next recording
             cap.fn = nullptr;
             cap.name = nullptr;
@@ -2148,6 +2179,7 @@ HLE_STDCALL(D3DDevice_BeginPushBuffer, 1) {
         }
         it->second.clear();
     }
+    CopyReset(pb);  // breakdown-recomp patch: the copies its calls kept
     g_saved_push = Dev(kDevPush);
     g_saved_threshold = Dev(kDevThreshold);
     W32(pb, R32(pb) + 0x80000);  // the device holds it, as the library's does
