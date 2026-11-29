@@ -1188,14 +1188,14 @@ std::vector<uint32_t> FunctionWords(uint32_t function) {
 }
 
 // the instructions from slot to the last one
-std::vector<uint32_t> ProgramAt(uint32_t slot) {
-    std::vector<uint32_t> program;
+// breakdown-recomp patch (Steam Deck at 60 fps): into a vector the caller keeps, which keeps its capacity
+void ProgramAt(uint32_t slot, std::vector<uint32_t>& program) {
+    program.clear();
     for (; slot < kProgramSlots; slot++) {
         const uint32_t* insn = &g_program_memory[slot * kInstructionDwords];
         program.insert(program.end(), insn, insn + kInstructionDwords);
         if (insn[3] & kLastInstruction) break;
     }
-    return program;
 }
 
 // a guest made shader's inputs, as its object holds them
@@ -1226,8 +1226,13 @@ void ApplyShaderInputs(uint32_t handle, gpu::VertexShader& vs) {
 
 // one shader object per program and input layout; handle 0 keeps the bound shader's inputs
 std::shared_ptr<gpu::VertexShader> SelectedShader(uint32_t handle, uint32_t slot) {
-    gpu::VertexShader vs;
-    vs.program = ProgramAt(slot);
+    // breakdown-recomp patch (Steam Deck at 60 fps: Breakdown selects a few hundred programs a frame, and each built a
+    // shader object and its program on the heap only to find the one kept for them): built in one kept for the
+    // purpose, and copied only when it is new
+    static gpu::VertexShader vs;
+    ProgramAt(slot, vs.program);
+    vs.inputs = {};
+    vs.stream_stride = {};
     vs.program_type = kVertexProgramType;
     vs.source = slot < kProgramSlots ? g_slot_source[slot] : 0;  // breakdown-recomp patch
     if (handle) {
@@ -1241,7 +1246,7 @@ std::shared_ptr<gpu::VertexShader> SelectedShader(uint32_t handle, uint32_t slot
     key = gpu::Hash(vs.stream_stride.data(), sizeof(vs.stream_stride), key);
     auto& kept = g_selected[key];
     if (!kept) {
-        kept = std::make_shared<gpu::VertexShader>(std::move(vs));
+        kept = std::make_shared<gpu::VertexShader>(vs);
         gpu::PrecompileVertexProgram(*kept);  // breakdown-recomp patch: shaders compiled ahead
     }
     return kept;
