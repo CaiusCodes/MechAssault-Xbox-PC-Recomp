@@ -1855,6 +1855,9 @@ static void RunCommands(uint32_t begin, uint32_t end) {
             if (m == kInlineArray) {
                 if (prim) vertices.push_back(v);
             } else if (m == kBeginEnd) {
+                // breakdown-recomp patch: timed for the title thread frame log (hle_prof.h)
+                static hleprof::Record draws_record{"pushed commands: their draws"};
+                hleprof::Scope draws_scope{draws_record};
                 if (!v && prim && !(raw.valid && raw.DrawInline(prim, vertices))) DrawInline(prim, vertices);
                 if (!v) arrays.Flush(prim, raw);
                 prim = v;
@@ -2129,6 +2132,9 @@ void Execute(X86Context& ctx, uint32_t begin, uint32_t stop) {
             if (m == kInlineArray) {
                 if (prim) vertices.push_back(v);
             } else if (m == kBeginEnd) {
+                // breakdown-recomp patch: timed for the title thread frame log (hle_prof.h)
+                static hleprof::Record draws_record{"pushed commands: their draws"};
+                hleprof::Scope draws_scope{draws_record};
                 if (!v && prim && !(raw.valid && raw.DrawInline(prim, vertices))) DrawInline(prim, vertices);
                 if (!v) arrays.Flush(prim, raw);
                 prim = v;

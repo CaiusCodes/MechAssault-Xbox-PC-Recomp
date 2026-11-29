@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "core/diag.h"
+#include "core/hle_prof.h"
 #include "core/log.h"
 #include "gpu/backend.h"
 #include "gpu/simple_dirty.h"
@@ -117,6 +118,9 @@ public:
     bool Init(uint32_t width, uint32_t height) override { return inner_->Init(width, height); }
 
     void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) override {
+        // breakdown-recomp patch: timed for the title thread frame log (hle_prof.h)
+        static hleprof::Record draw_record{"renderer: a draw recorded"};
+        hleprof::Scope draw_scope{draw_record};
         auto t = Clock::now();
         SendState(s);
         Cmd c{Op::Draw};
