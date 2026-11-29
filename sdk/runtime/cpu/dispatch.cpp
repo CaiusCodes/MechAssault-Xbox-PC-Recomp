@@ -17,6 +17,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "core/hle_prof.h"  // breakdown-recomp patch
 #include "core/log.h"
 #include "cpu/x86_ops.h"
 #include "kernel/kernel.h"
@@ -186,6 +187,10 @@ void x86_resume(X86Context& ctx, uint8_t* base, const X86Resume& r) {
 
 void x86_kernel(X86Context& ctx, uint8_t* base, uint32_t ordinal) {
     if (ordinal < 400 && g_exports[ordinal].fn) {
+        static hleprof::Record records[400];  // breakdown-recomp patch: the title thread frame log
+        hleprof::Record& rec = records[ordinal];
+        if (!rec.name) rec.name = g_exports[ordinal].name;
+        hleprof::Scope scope{rec};
         g_exports[ordinal].fn(ctx, base);
         return;
     }

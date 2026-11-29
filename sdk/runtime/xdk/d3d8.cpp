@@ -21,6 +21,7 @@
 
 #include "app/app.h"
 #include "core/frame_stats.h"  // breakdown-recomp patch
+#include "core/hle_prof.h"  // breakdown-recomp patch
 #include "core/diag.h"
 #include "gpu/backend.h"
 #include "gpu/shaders.h"
@@ -668,7 +669,8 @@ std::atomic<uint32_t> g_presents{0};
 namespace {
 struct TitleFrames {
     std::chrono::steady_clock::time_point last{}, next_log{};
-    uint64_t blank0 = 0, wait0 = 0, rec0 = 0, rwait0 = 0, frame = 0;
+    uint64_t blank0 = 0, wait0 = 0, rec0 = 0, rwait0 = 0, frame = 0, hle0 = 0;
+    double hle = 0;
     uint32_t waits0 = 0;
     bool have = false;
     std::vector<float> work;
@@ -679,7 +681,9 @@ void TitleFrame() {
     using clock = std::chrono::steady_clock;
     static TitleFrames f;
     const bool on = app::Get().diagnostics_log || diag::Perf();
+    hleprof::tl_title = on;  // HLE calls on this thread are timed (core/hle_prof.h)
     clock::time_point now = clock::now();
+    uint64_t hle_ticks = hleprof::tl_top_ticks;
     uint64_t blank = d3d::ThreadBlankWaitNs(), wait = kernel::ThreadWaitNs();
     uint32_t waits = kernel::ThreadWaits();
     uint64_t rec = gpu::g_title_record_ns.load(), rwait = gpu::g_title_renderer_wait_ns.load();
@@ -690,6 +694,7 @@ void TitleFrame() {
         double work = std::max(0.0, frame_ms - b);
         f.work.push_back(float(work));
         f.kwait += k, f.kwaits += waits - f.waits0, f.rec += r, f.rwait += rw, f.blank += b;
+        f.hle += (hle_ticks - f.hle0) / hleprof::TicksPerMs();
         if (work > 1000.0 / 60) f.over++;
         if (work > 1000.0 / 60 && frame_ms > 20 && f.logged < 300) {
             f.logged++;
@@ -709,12 +714,19 @@ void TitleFrame() {
                  "%.1f ms (%.1f waits), waiting for the renderer %.1f ms, recording %.1f ms, the rest %.1f ms, blank waits %.1f ms",
                  w.size(), sum / n, w[size_t(n * 0.95)], w.back(), f.over, f.kwait / n, f.kwaits / n, f.rwait / n,
                  f.rec / n, std::max(0.0, (sum - f.kwait - f.rwait - f.rec) / n), f.blank / n);
+            // the HLE's share of the work (recording and kernel waits inside it), and its costliest functions
+            double waiting = 0;
+            std::string top = hleprof::Report(uint32_t(n), 12, &waiting);
+            double hle_work = std::max(0.0, f.hle / n - waiting);
+            LOGR("title thread HLE: %.1f ms per frame of the work, the title's own code %.1f ms; most per frame: %s",
+                 hle_work, std::max(0.0, sum / n - hle_work), top.c_str());
         }
         f.work.clear();
-        f.kwait = f.rec = f.rwait = f.blank = 0;
+        f.kwait = f.rec = f.rwait = f.blank = f.hle = 0;
         f.kwaits = f.over = 0;
         f.next_log = now + std::chrono::seconds(10);
     }
+    f.hle0 = hle_ticks;
     f.last = now, f.blank0 = blank, f.wait0 = wait, f.waits0 = waits, f.rec0 = rec, f.rwait0 = rwait, f.have = true;
 }
 }  // namespace
