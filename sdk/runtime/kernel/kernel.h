@@ -134,6 +134,11 @@ std::mutex& DispatchLock();
 void SignalChanged();  // wakes every waiter, caller holds the lock
 void SetSignal(Object& o, int32_t v);
 uint32_t Wait(const std::vector<ObjectRef>& objs, bool wait_all, int64_t timeout_100ns, bool alertable);
+// breakdown-recomp patch: nanoseconds and calls the calling thread has spent so far in the kernel's waits (Wait,
+// KeDelayExecutionThread, KeStallExecutionProcessor), for the title thread's frame log (d3d8.cpp)
+uint64_t ThreadWaitNs();
+uint32_t ThreadWaits();
+void AddThreadWait(uint64_t ns);
 int32_t SetEvent(Object& o);
 int32_t ResetEvent(Object& o);
 int32_t PulseEvent(Object& o);

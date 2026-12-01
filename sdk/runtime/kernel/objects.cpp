@@ -269,10 +269,23 @@ static uint32_t WaitFor(const std::vector<ObjectRef>& objs, bool wait_all, int64
     }
 }
 
+namespace {
+thread_local uint64_t tl_wait_ns = 0;  // breakdown-recomp patch: ThreadWaitNs
+thread_local uint32_t tl_waits = 0;
+}  // namespace
+uint64_t ThreadWaitNs() { return tl_wait_ns; }
+uint32_t ThreadWaits() { return tl_waits; }
+void AddThreadWait(uint64_t ns) {
+    tl_wait_ns += ns;
+    tl_waits++;
+}
+
 uint32_t Wait(const std::vector<ObjectRef>& objs, bool wait_all, int64_t timeout, bool alertable) {
+    auto t0 = std::chrono::steady_clock::now();
     SuspendPoint();
     uint32_t r = WaitFor(objs, wait_all, timeout, alertable);
     SuspendPoint();
+    AddThreadWait(uint64_t(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now() - t0).count()));
     return r;
 }
 

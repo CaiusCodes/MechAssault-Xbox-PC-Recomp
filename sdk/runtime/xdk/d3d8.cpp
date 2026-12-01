@@ -547,6 +547,7 @@ HLE_STDCALL(D3D_MakeRequestedSpace, 2) {
 // blank event does. A fixed 16 ms sleep added to the title's own frame time: Breakdown's menus, which call this
 // once a frame, ran at 56 fps instead of 60.
 HLE_STDCALL(D3DDevice_BlockUntilVerticalBlank, 0) {
+    d3d::BlankWaitTimer timer;  // breakdown-recomp patch: the title frame log
     if (!g_blank_thread) {
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return 0;
@@ -659,7 +660,67 @@ namespace {
 std::atomic<uint32_t> g_presents{0};
 }  // namespace
 
+// breakdown-recomp patch (j, 2026-11-29, 60 fps on a Steam Deck: "I'd suggest better logging to optimise"): the
+// title thread's frames, Swap to Swap. Its work is everything but waiting for a blank, split into the kernel's waits
+// (events, sleeps), waiting for the renderer, recording draws for it, and the rest (the title's own code and the
+// runtime's emulation). With the perf or diagnostics log: a summary every 10 s, and each frame whose work alone took
+// more than a 60 Hz blank (it then waits for the next one: 33 ms on screen).
+namespace {
+struct TitleFrames {
+    std::chrono::steady_clock::time_point last{}, next_log{};
+    uint64_t blank0 = 0, wait0 = 0, rec0 = 0, rwait0 = 0, frame = 0;
+    uint32_t waits0 = 0;
+    bool have = false;
+    std::vector<float> work;
+    double kwait = 0, rec = 0, rwait = 0, blank = 0;
+    uint32_t kwaits = 0, over = 0, logged = 0;
+};
+void TitleFrame() {
+    using clock = std::chrono::steady_clock;
+    static TitleFrames f;
+    const bool on = app::Get().diagnostics_log || diag::Perf();
+    clock::time_point now = clock::now();
+    uint64_t blank = d3d::ThreadBlankWaitNs(), wait = kernel::ThreadWaitNs();
+    uint32_t waits = kernel::ThreadWaits();
+    uint64_t rec = gpu::g_title_record_ns.load(), rwait = gpu::g_title_renderer_wait_ns.load();
+    f.frame++;
+    if (f.have && on) {
+        double frame_ms = std::chrono::duration<double, std::milli>(now - f.last).count();
+        double b = (blank - f.blank0) / 1e6, k = (wait - f.wait0) / 1e6, r = (rec - f.rec0) / 1e6, rw = (rwait - f.rwait0) / 1e6;
+        double work = std::max(0.0, frame_ms - b);
+        f.work.push_back(float(work));
+        f.kwait += k, f.kwaits += waits - f.waits0, f.rec += r, f.rwait += rw, f.blank += b;
+        if (work > 1000.0 / 60) f.over++;
+        if (work > 1000.0 / 60 && frame_ms > 20 && f.logged < 300) {
+            f.logged++;
+            LOGR("title frame %llu: %.1f ms between presents, work %.1f ms (kernel waits %.1f ms in %u, waiting for the "
+                 "renderer %.1f ms, recording %.1f ms, the rest %.1f ms), blank waits %.1f ms",
+                 (unsigned long long)f.frame, frame_ms, work, k, waits - f.waits0, rw, r, std::max(0.0, work - k - rw - r), b);
+        }
+    }
+    if (on && now >= f.next_log) {
+        if (!f.work.empty()) {
+            std::vector<float> w = f.work;
+            std::sort(w.begin(), w.end());
+            double sum = 0;
+            for (float x : w) sum += x;
+            double n = double(w.size());
+            LOGR("title thread: %zu frames, work avg %.1f ms, p95 %.1f, max %.1f, %u over 16.7 ms | per frame: kernel waits "
+                 "%.1f ms (%.1f waits), waiting for the renderer %.1f ms, recording %.1f ms, the rest %.1f ms, blank waits %.1f ms",
+                 w.size(), sum / n, w[size_t(n * 0.95)], w.back(), f.over, f.kwait / n, f.kwaits / n, f.rwait / n,
+                 f.rec / n, std::max(0.0, (sum - f.kwait - f.rwait - f.rec) / n), f.blank / n);
+        }
+        f.work.clear();
+        f.kwait = f.rec = f.rwait = f.blank = 0;
+        f.kwaits = f.over = 0;
+        f.next_log = now + std::chrono::seconds(10);
+    }
+    f.last = now, f.blank0 = blank, f.wait0 = wait, f.waits0 = waits, f.rec0 = rec, f.rwait0 = rwait, f.have = true;
+}
+}  // namespace
+
 HLE_STDCALL(D3DDevice_Swap, 1) {
+    TitleFrame();  // breakdown-recomp patch
     app::SplashFirstFrame();
     // handed over from the previous instance: the window opens on the second frame, the first picture with
     // anything drawn over it right after
@@ -2149,12 +2210,17 @@ HLE_STDCALL(D3DDevice_End, 0) {
 
 // breakdown-recomp patch: for title hooks that replace a spin on a count the title's vertical blank callback keeps
 namespace d3d {
+uint64_t& ThreadBlankWaitNs() {
+    thread_local uint64_t ns = 0;
+    return ns;
+}
 uint64_t BlanksDone() {
     std::lock_guard<std::mutex> blank(g_blank_mutex);
     return g_blanks_done;
 }
 bool WaitBlankDone(uint64_t seen, uint32_t timeout_ms) {
     if (!g_blank_thread) return false;
+    BlankWaitTimer timer;  // breakdown-recomp patch: the title frame log
     std::unique_lock<std::mutex> blank(g_blank_mutex);
     return g_blank_cv.wait_for(blank, std::chrono::milliseconds(timeout_ms), [&] { return g_blanks_done != seen; });
 }
