@@ -1,5 +1,5 @@
 // breakdown-recomp patch (native Linux build): the app pieces whose Windows versions are left out (update.cpp,
-// report.cpp, game_code.cpp) in the shape the rest of the runtime calls them
+// report.cpp) in the shape the rest of the runtime calls them
 #include <SDL3/SDL.h>
 
 #include <mutex>
@@ -40,8 +40,5 @@ UpdateState Update() {
     return g_update;
 }
 bool CanInstallUpdates() { return false; }
-
-// ---- the game code: linked into this executable in a development build ----
-bool PrepareGameCode(const GameFiles&) { return true; }
 
 }  // namespace app

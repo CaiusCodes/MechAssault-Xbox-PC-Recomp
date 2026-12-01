@@ -54,12 +54,4 @@ void SetWindowIcon(SDL_Window* w) {
 
 void WindowEvent(const SDL_Event&) {}
 
-bool RunSetup(const gameimport::Profile&, app::GameFiles&) {
-    LOGE("setup: the game is not imported yet (resources/game)");
-    SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Breakdown",
-                             "Your copy of Breakdown is not imported yet. Run ./Breakdown.sh --import <folder or .iso>.",
-                             nullptr);
-    return false;
-}
-
 }  // namespace linuxhost

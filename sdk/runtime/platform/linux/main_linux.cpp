@@ -350,6 +350,28 @@ int main(int argc, char** argv) {
 
     app::GameFiles game;
     bool have_game = false;
+    // --import <folder or disc image>: the setup's import without a window (Game Mode, a script)
+    if (const gameimport::Profile* profile = app::kGame.profile; profile && app::Paths().portable) {
+        const std::vector<std::string>& args = app::Args();
+        for (size_t i = 0; i + 1 < args.size(); i++) {
+            if (args[i] != "--import") continue;
+            gameimport::Check check = gameimport::Inspect(args[i + 1], *profile);
+            if (!check.ok) {
+                std::fprintf(stderr, "Breakdown: %s cannot be imported: %s %s\n", args[i + 1].c_str(),
+                             check.problem.c_str(), check.fix.c_str());
+                return 1;
+            }
+            std::printf("Importing %s (%u files, %.1f GB)...\n", args[i + 1].c_str(), check.files,
+                        check.bytes / 1073741824.0);
+            gameimport::Progress progress;
+            std::string error;
+            if (!gameimport::Import(args[i + 1], app::Paths().game, *profile, progress, error)) {
+                std::fprintf(stderr, "Breakdown: the import failed: %s\n", error.c_str());
+                return 1;
+            }
+            std::printf("Imported into %s\n", app::Paths().game.c_str());
+        }
+    }
     if (const gameimport::Profile* profile = app::kGame.profile; profile && app::Paths().portable) {
         bool imported = gameimport::Imported(app::Paths().game, *profile);
         if (imported) {

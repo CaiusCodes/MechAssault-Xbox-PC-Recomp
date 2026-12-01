@@ -264,11 +264,9 @@ inline DWORD GetCurrentProcessId() { return DWORD(getpid()); }
 inline HANDLE GetCurrentProcess() { return reinterpret_cast<HANDLE>(intptr_t(-1)); }
 [[noreturn]] inline BOOL TerminateProcess(HANDLE, UINT code) { _exit(int(code)); }
 enum : DWORD { NORMAL_PRIORITY_CLASS = 0x20, IDLE_PRIORITY_CLASS = 0x40, BELOW_NORMAL_PRIORITY_CLASS = 0x4000 };
-// the whole process nicer (each thread keeps its own nice value on Linux: the ones started later inherit it)
-inline BOOL SetPriorityClass(HANDLE, DWORD cls) {
-    int nice = cls == IDLE_PRIORITY_CLASS ? 19 : cls == BELOW_NORMAL_PRIORITY_CLASS ? 5 : 0;
-    return setpriority(PRIO_PROCESS, 0, nice) == 0;
-}
+// a test run asks for a lower priority to leave the PC to its user: not on Linux, where a nice value is per thread and
+// the game's threads at different values lost the frame to each other (and Proton ignores it too)
+inline BOOL SetPriorityClass(HANDLE, DWORD) { return TRUE; }
 #define INVALID_FILE_ATTRIBUTES 0xFFFFFFFFu
 #define FILE_ATTRIBUTE_DIRECTORY 0x10u
 #define FILE_ATTRIBUTE_NORMAL 0x80u
