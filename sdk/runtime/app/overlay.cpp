@@ -991,6 +991,10 @@ void Menu() {
             bx -= 1.5f * em;
             return pressed;
         };
+        // mechassault-recomp patch (from Breakdown, j 2026-11-29: "there is no Exit game in the main menu"): the console
+        // game has no way out, which on a Steam Deck or a controller-only PC left the Steam menu or a keyboard
+        if (foot_button("##exit", "Exit game", "Closes MechAssault. Anything since your last save in the game is lost."))
+            PostMessageW(static_cast<HWND>(Window()), WM_CLOSE, 0, 0);
         const update::Status u = update::Current();
         const bool busy = u.state == update::State::Checking || u.state == update::State::Installing ||
                           u.state == update::State::Installed;
