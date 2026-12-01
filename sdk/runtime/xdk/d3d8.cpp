@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <bit>  // breakdown-recomp patch: std::popcount
 #include <cstdlib>
 #include <atomic>
 #include <chrono>
@@ -1419,10 +1420,14 @@ void EndPrimitive() {
     g_im_prim = 0;
     if (!prim || !count) return;
     if (!(handle & 1) && (handle & 0xE) == 4) LOG_FIRST(1, "d3d: pretransformed immediate mode vertices are not supported");
-    packed.clear();
+    packed.resize(size_t(count) * size_t(std::popcount(g_im_mask)) * 4);  // breakdown-recomp patch: written in place
+    float* out = packed.data();
     for (uint32_t v = 0; v < count; v++)
         for (uint32_t s = 0; s < 16; s++)
-            if (g_im_mask >> s & 1) packed.insert(packed.end(), &g_im_vertices[v * 64 + s * 4], &g_im_vertices[v * 64 + s * 4] + 4);
+            if (g_im_mask >> s & 1) {
+                std::memcpy(out, &g_im_vertices[v * 64 + s * 4], 16);
+                out += 4;
+            }
     DrawSlots(prim, count, g_im_mask, packed.data());
 }
 
@@ -1494,20 +1499,38 @@ struct RawArrays {
         std::memcpy(out, v, 16);
     }
     // vertices by index from the arrays
+    // breakdown-recomp patch (Steam Deck at 60 fps: these draws, the shadow and light passes, were a fifth of the title
+    // thread): written straight into a buffer sized once, and when the indices cover no more vertices than the draw has
+    // each vertex is decoded once and copied to its uses
     void DrawIndexed(uint32_t prim, const uint32_t* idx, uint32_t n) const {
-        static std::vector<float> packed;
+        static std::vector<float> packed, decoded;
         uint32_t mask = Mask();
-        packed.clear();
-        uint8_t* base[16] = {};
+        int slot[16];
+        uint32_t slots = 0;
+        const uint8_t* base[16] = {};
         for (int s = 0; s < 16; s++)
-            if (mask >> s & 1) base[s] = static_cast<uint8_t*>(HostPtr(mem::VirtualFromPhysical(offset[s] & 0x7FFFFFFF)));
-        for (uint32_t i = 0; i < n; i++)
-            for (int s = 0; s < 16; s++)
-                if (mask >> s & 1) {
-                    float o[4];
-                    Decode(format[s], base[s] + size_t(idx[i]) * (format[s] >> 8), o);
-                    packed.insert(packed.end(), o, o + 4);
-                }
+            if (mask >> s & 1) {
+                base[slots] = static_cast<uint8_t*>(HostPtr(mem::VirtualFromPhysical(offset[s] & 0x7FFFFFFF)));
+                slot[slots++] = s;
+            }
+        const size_t per = size_t(slots) * 4;  // floats a vertex
+        packed.resize(size_t(n) * per);
+        float* out = packed.data();
+        uint32_t lo = UINT32_MAX, hi = 0;
+        for (uint32_t i = 0; i < n; i++) lo = std::min(lo, idx[i]), hi = std::max(hi, idx[i]);
+        if (n && hi - lo < n) {
+            const size_t span = size_t(hi - lo) + 1;
+            decoded.resize(span * per);
+            float* d = decoded.data();
+            for (size_t v = 0; v < span; v++)
+                for (uint32_t k = 0; k < slots; k++, d += 4)
+                    Decode(format[slot[k]], base[k] + (lo + v) * (format[slot[k]] >> 8), d);
+            for (uint32_t i = 0; i < n; i++, out += per) std::memcpy(out, decoded.data() + (idx[i] - lo) * per, per * 4);
+        } else {
+            for (uint32_t i = 0; i < n; i++)
+                for (uint32_t k = 0; k < slots; k++, out += 4)
+                    Decode(format[slot[k]], base[k] + size_t(idx[i]) * (format[slot[k]] >> 8), out);
+        }
         DrawSlots(prim, n, mask, packed.data());
     }
     // inline vertices in the array formats, enabled slots in order, no padding
@@ -1519,14 +1542,14 @@ struct RawArrays {
         if (!bytes || (words.size() * 4) % bytes) return false;
         uint32_t count = uint32_t(words.size() * 4 / bytes);
         const uint8_t* p = reinterpret_cast<const uint8_t*>(words.data());
-        packed.clear();
+        packed.resize(size_t(count) * size_t(std::popcount(mask)) * 4);  // breakdown-recomp patch: written in place
+        float* out = packed.data();
         for (uint32_t i = 0; i < count; i++)
             for (int s = 0; s < 16; s++)
                 if (mask >> s & 1) {
-                    float o[4];
-                    Decode(format[s], p, o);
+                    Decode(format[s], p, out);
                     p += (Bytes(format[s]) + 3) & ~3u;
-                    packed.insert(packed.end(), o, o + 4);
+                    out += 4;
                 }
         DrawSlots(prim, count, mask, packed.data());
         return true;
@@ -1660,7 +1683,10 @@ HLE_STDCALL(D3DDevice_BeginPush, 1) {
         return Dev(kDevPush);
     }
     g_push_begin = ScratchPush(a[0] * 4);
-    if (std::getenv("XBE_PUSHDUMP")) LOG_FIRST(16, "d3d: BeginPush %u dwords from %08X", a[0], R32(ctx.esp));
+    // breakdown-recomp patch: read once; getenv on every BeginPush scanned the whole environment (Steam's is long),
+    // a few percent of the title thread on a Steam Deck
+    static const bool push_dump = std::getenv("XBE_PUSHDUMP") != nullptr;
+    if (push_dump) LOG_FIRST(16, "d3d: BeginPush %u dwords from %08X", a[0], R32(ctx.esp));
     return g_push_begin;
 }
 
@@ -1670,7 +1696,7 @@ static void DrawInline(uint32_t prim, const std::vector<uint32_t>& vertices) {
     uint32_t stride = VertexBytes();
     uint32_t bytes = uint32_t(vertices.size()) * 4;
     if (stride && bytes % stride == 0) DrawUp(prim, bytes / stride, vertices.data(), stride);
-    else if (std::getenv("XBE_PUSHDUMP")) {
+    else if ([] { static const bool d = std::getenv("XBE_PUSHDUMP") != nullptr; return d; }()) {  // breakdown-recomp patch: once
         static int n = 0;
         g_dump_on = true;
         if (n++ < 4)
