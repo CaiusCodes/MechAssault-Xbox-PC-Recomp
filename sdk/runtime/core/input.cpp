@@ -64,12 +64,18 @@ void UpdatePads() {
     uint64_t now = SDL_GetTicks();
     if (!g_sdl || now == last) return;
     last = now;
+#ifndef _WIN32
+    // breakdown-recomp patch (native Linux build): SDL owns the window here too, so the main thread pumps the events
+    // (and passes the controllers' comings and goings on, DeviceEvent); the pads' state is read fresh here
+    SDL_UpdateGamepads();
+#else
     SDL_PumpEvents();
     SDL_Event e;
     while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) == 1) {
         if (e.type == SDL_EVENT_GAMEPAD_ADDED) AddPad(e.gdevice.which);
         else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) RemovePad(e.gdevice.which);
     }
+#endif
 }
 
 // breakdown-recomp patch: Back and Start together open the PC menu. Read under g_lock by the game's polls and the
@@ -143,6 +149,16 @@ bool AnyController() {
     std::lock_guard lock(g_lock);
     return std::any_of(std::begin(g_pads), std::end(g_pads), [](SDL_Gamepad* p) { return p != nullptr; });
 }
+
+#ifndef _WIN32
+// mechassault-recomp patch (from Breakdown) (native Linux build): the main thread's event loop passes these on
+void DeviceEvent(uint32_t id, bool added) {
+    std::lock_guard lock(g_lock);
+    if (!g_sdl) return;
+    if (added) AddPad(SDL_JoystickID(id));
+    else RemovePad(SDL_JoystickID(id));
+}
+#endif
 
 Pad Poll(int port) {
     Pad p;

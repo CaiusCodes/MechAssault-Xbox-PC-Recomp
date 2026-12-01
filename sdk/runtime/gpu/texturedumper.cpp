@@ -7,8 +7,14 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifdef _WIN32
 #include <wincodec.h>
 #include <wrl/client.h>
+#else
+// breakdown-recomp patch (native Linux build): PNG through SDL, the pack folder watched with inotify
+#include <SDL3/SDL.h>
+#include <sys/inotify.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -16,6 +22,7 @@
 #include <condition_variable>
 #include <cstdio>
 #include <cstring>
+#include <cctype>
 #include <cwchar>
 #include <deque>
 #include <filesystem>
@@ -33,7 +40,9 @@
 #include "core/log.h"
 #include "gpu/shaders.h"
 
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace gpu::texturedumper {
 
@@ -47,8 +56,10 @@ constexpr uint32_t kDumpDds = 1;      // texture_dump_format
 constexpr size_t kPaletteBytes = 256 * 4;
 constexpr auto kSettle = std::chrono::milliseconds(500);  // files still being copied in
 constexpr uint32_t kWatchRetry = 120;  // presents between tries while the pack folder is missing
+#ifdef _WIN32
 constexpr DWORD kPackChanges = FILE_NOTIFY_CHANGE_FILE_NAME | FILE_NOTIFY_CHANGE_DIR_NAME |
                                FILE_NOTIFY_CHANGE_LAST_WRITE | FILE_NOTIFY_CHANGE_SIZE;
+#endif
 
 using Clock = std::chrono::steady_clock;
 
@@ -66,7 +77,11 @@ struct Pack {
     fs::path pack_dir;
     fs::path dump_dir;
     std::unordered_map<uint64_t, fs::path> files;  // by the key in their names; written by Update alone
+#ifdef _WIN32
     HANDLE watch = INVALID_HANDLE_VALUE;           // changes under pack_dir
+#else
+    int watch = -1;                                // breakdown-recomp patch: an inotify on pack_dir
+#endif
     uint32_t watch_tries = 0;
     std::optional<Clock::time_point> changed;      // the last change seen, not listed yet
     std::once_flag worker;
@@ -84,7 +99,9 @@ Pack g;
 // Worker
 
 void Work() {
+#ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+#endif
     for (;;) {
         std::function<void()> job;
         {
@@ -174,13 +191,20 @@ std::string Utf8(const fs::path& p) {
     return std::string(s.begin(), s.end());
 }
 
+// breakdown-recomp patch: the file's extension is ext (".dds"), any case, on either system
+bool ExtIs(const fs::path& p, const char* ext) {
+    std::string e = Utf8(p.extension());
+    for (char& c : e) c = char(std::tolower(static_cast<unsigned char>(c)));
+    return e == ext;
+}
+
 void ListPack(const fs::path& dir) {
     g.files.clear();
     std::error_code ec;
     fs::recursive_directory_iterator it(dir, ec);
     for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
         const fs::path& p = it->path();
-        bool image = _wcsicmp(p.extension().c_str(), L".dds") == 0 || _wcsicmp(p.extension().c_str(), L".png") == 0;
+        bool image = ExtIs(p, ".dds") || ExtIs(p, ".png");
         uint64_t key = image ? KeyInName(p.stem().wstring()) : 0;
         if (key) g.files.emplace(key, p);
     }
@@ -336,6 +360,49 @@ void WriteDds(const fs::path& path, const Image& img) {
     if (!out) LOGE("texture dump: %s not written", Utf8(path).c_str());
 }
 
+#ifndef _WIN32
+// breakdown-recomp patch (native Linux build): PNG files through SDL (level 0 as BGRA; a block compressed texture is
+// dumped as DDS only)
+void WritePng(const fs::path& path, const Image& img) {
+    std::error_code ec;
+    if (fs::exists(path, ec)) return;
+    if (!Uncompressed(img.format)) {
+        static bool told = false;
+        if (!told) LOGI("texture dump: block compressed textures are dumped as DDS only on Linux");
+        told = true;
+        return;
+    }
+    const Level& top = img.levels[0];
+    SDL_PixelFormat f = img.format == DXGI_FORMAT_B8G8R8A8_UNORM ? SDL_PIXELFORMAT_ARGB8888 : SDL_PIXELFORMAT_ABGR8888;
+    SDL_Surface* surface = SDL_CreateSurfaceFrom(int(img.width), int(img.height), f, const_cast<uint8_t*>(top.px.data()),
+                                                 int(top.pitch));
+    if (!surface || !SDL_SavePNG(surface, Utf8(path).c_str()))
+        LOGE("texture dump: %s not written (%s)", Utf8(path).c_str(), SDL_GetError());
+    if (surface) SDL_DestroySurface(surface);
+}
+
+bool ReadPng(const fs::path& path, Image& img) {
+    SDL_Surface* loaded = SDL_LoadPNG(Utf8(path).c_str());
+    if (!loaded) return false;
+    SDL_Surface* bgra = SDL_ConvertSurface(loaded, SDL_PIXELFORMAT_ARGB8888);
+    SDL_DestroySurface(loaded);
+    if (!bgra) return false;
+    uint32_t w = uint32_t(bgra->w), h = uint32_t(bgra->h);
+    bool ok = w && h && w <= kMaxSide && h <= kMaxSide;
+    if (ok) {
+        Level top{std::vector<uint8_t>(size_t(w) * h * 4), w * 4};
+        for (uint32_t y = 0; y < h; y++)
+            std::memcpy(top.px.data() + size_t(y) * top.pitch, static_cast<const uint8_t*>(bgra->pixels) + size_t(y) * bgra->pitch,
+                        top.pitch);
+        img.format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        img.width = w;
+        img.height = h;
+        img.levels.push_back(std::move(top));
+    }
+    SDL_DestroySurface(bgra);
+    return ok;
+}
+#else
 // PNG and other WIC files
 
 IWICImagingFactory* Wic() {
@@ -420,6 +487,7 @@ bool ReadPng(const fs::path& path, Image& img) {
     img.levels.push_back(std::move(top));
     return true;
 }
+#endif
 
 // Mipmaps
 
@@ -458,7 +526,7 @@ void AddMipmaps(Image& img) {
 
 void Load(uint64_t key, const fs::path& path, uint32_t revision) {
     Image img;
-    bool dds = _wcsicmp(path.extension().c_str(), L".dds") == 0;
+    bool dds = ExtIs(path, ".dds");
     bool ok = dds ? ReadDds(path, img) : ReadPng(path, img);
     // a BC texture's top level is whole blocks
     if (ok && !Uncompressed(img.format) && ((img.width | img.height) & 3)) ok = false;
@@ -512,6 +580,40 @@ bool LatchSettings() {
 
 // the pack folder's change handle, tried again now and then while the folder is missing; once made the pack is
 // listed at once
+#ifndef _WIN32
+// breakdown-recomp patch (native Linux build): an inotify on the pack folder's top level
+void EnsureWatch() {
+    if (g.watch >= 0 || g.watch_tries++ % kWatchRetry) return;
+    int fd = inotify_init1(IN_NONBLOCK | IN_CLOEXEC);
+    if (fd < 0) return;
+    uint32_t mask = IN_CREATE | IN_DELETE | IN_CLOSE_WRITE | IN_MOVED_FROM | IN_MOVED_TO | IN_DELETE_SELF | IN_MOVE_SELF;
+    if (inotify_add_watch(fd, g.pack_dir.c_str(), mask) < 0) {
+        close(fd);
+        return;
+    }
+    g.watch = fd;
+    g.changed = Clock::time_point{};
+}
+
+void NoteFolderChange(Clock::time_point now) {
+    if (g.watch < 0) return;
+    alignas(inotify_event) char buf[4096];
+    bool any = false, gone = false;
+    for (ssize_t n; (n = read(g.watch, buf, sizeof buf)) > 0;) {
+        any = true;
+        for (char* p = buf; p < buf + n;) {
+            auto* e = reinterpret_cast<inotify_event*>(p);
+            if (e->mask & (IN_DELETE_SELF | IN_MOVE_SELF | IN_IGNORED)) gone = true;
+            p += sizeof(inotify_event) + e->len;
+        }
+    }
+    if (any) g.changed = now;
+    if (gone) {  // the folder went away
+        close(g.watch);
+        g.watch = -1;
+    }
+}
+#else
 void EnsureWatch() {
     if (g.watch != INVALID_HANDLE_VALUE || g.watch_tries++ % kWatchRetry) return;
     g.watch = FindFirstChangeNotificationW(g.pack_dir.c_str(), TRUE, kPackChanges);
@@ -525,6 +627,7 @@ void NoteFolderChange(Clock::time_point now) {
     FindCloseChangeNotification(g.watch);  // the folder went away
     g.watch = INVALID_HANDLE_VALUE;
 }
+#endif
 
 // lists the pack once its folder is watched, then again once its files changed and settled; true when listed
 bool UpdatePackFiles() {

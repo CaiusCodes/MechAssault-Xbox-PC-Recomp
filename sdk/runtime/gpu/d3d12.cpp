@@ -31,7 +31,13 @@
 
 #include <imgui.h>
 #include <backends/imgui_impl_dx12.h>
+#ifdef _WIN32
 #include <backends/imgui_impl_win32.h>
+#else
+// breakdown-recomp patch (native Linux build): the SDL3 window, vkd3d-proton's own swap chain on a Vulkan surface of it
+#include <SDL3/SDL_vulkan.h>
+#include <backends/imgui_impl_sdl3.h>
+#endif
 
 #include "app/overlay.h"  // breakdown-recomp patch
 #include "app/app.h"
@@ -51,6 +57,93 @@
 #include "kernel/kernel.h"
 
 using Microsoft::WRL::ComPtr;
+
+#ifndef _WIN32
+// breakdown-recomp patch (native Linux build): no DXGI on Linux. vkd3d-proton makes its swap chain itself
+// (IDXGIVkSwapChain, from the command queue's IDXGIVkSwapChainFactory) on a Vulkan surface this factory makes of the
+// SDL window, on the Vulkan instance vkd3d-proton made. LinuxSwapChain gives it the IDXGISwapChain3 calls the backend
+// makes.
+namespace {
+class SdlSurfaceFactory final : public IDXGIVkSurfaceFactory {
+public:
+    explicit SdlSurfaceFactory(SDL_Window* w) : w_(w) {}
+    HRESULT STDMETHODCALLTYPE QueryInterface(REFIID iid, void** out) override {
+        if (!out) return E_POINTER;
+        if (IsEqualGUID(iid, __uuidof(IUnknown)) || IsEqualGUID(iid, __uuidof(IDXGIVkSurfaceFactory))) {
+            AddRef();
+            *out = this;
+            return S_OK;
+        }
+        *out = nullptr;
+        return E_NOINTERFACE;
+    }
+    ULONG STDMETHODCALLTYPE AddRef() override { return ++refs_; }
+    ULONG STDMETHODCALLTYPE Release() override {
+        ULONG n = --refs_;
+        if (!n) delete this;
+        return n;
+    }
+    VkResult STDMETHODCALLTYPE CreateSurface(VkInstance instance, VkPhysicalDevice, VkSurfaceKHR* surface) override {
+        if (SDL_Vulkan_CreateSurface(w_, instance, nullptr, surface)) return VK_SUCCESS;
+        LOGE("d3d12: no Vulkan surface for the window: %s", SDL_GetError());
+        return VK_ERROR_INITIALIZATION_FAILED;
+    }
+
+private:
+    SDL_Window* w_;
+    std::atomic<ULONG> refs_{1};
+};
+
+class LinuxSwapChain {
+public:
+    bool Create(ID3D12CommandQueue* queue, SDL_Window* window, UINT w, UINT h, UINT count) {
+        ComPtr<IDXGIVkSwapChainFactory> factory;
+        if (FAILED(queue->QueryInterface(IID_PPV_ARGS(&factory)))) {
+            LOGE("d3d12: vkd3d-proton's queue has no swap chain factory");
+            return false;
+        }
+        surfaces_.Attach(new SdlSurfaceFactory(window));
+        desc_ = {};
+        desc_.Width = w;
+        desc_.Height = h;
+        desc_.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+        desc_.SampleDesc.Count = 1;
+        desc_.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        desc_.BufferCount = count;
+        desc_.Scaling = DXGI_SCALING_STRETCH;
+        desc_.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        desc_.AlphaMode = DXGI_ALPHA_MODE_IGNORE;
+        HRESULT hr = factory->CreateSwapChain(surfaces_.Get(), &desc_, &chain_);
+        if (FAILED(hr)) LOGE("d3d12: vkd3d-proton made no swap chain (%08X)", unsigned(hr));
+        return SUCCEEDED(hr);
+    }
+    HRESULT GetBuffer(UINT i, REFIID iid, void** out) { return chain_->GetImage(i, iid, out); }
+    UINT GetCurrentBackBufferIndex() { return chain_->GetImageIndex(); }
+    HRESULT Present(UINT sync, UINT flags) { return chain_->Present(sync, flags, nullptr); }
+    HRESULT ResizeBuffers(UINT count, UINT w, UINT h, DXGI_FORMAT format, UINT flags) {
+        desc_.BufferCount = count;
+        desc_.Width = w;
+        desc_.Height = h;
+        desc_.Format = format;
+        desc_.Flags = flags;
+        return chain_->ChangeProperties(&desc_, nullptr, nullptr);
+    }
+
+private:
+    ComPtr<IDXGIVkSurfaceFactory> surfaces_;
+    ComPtr<IDXGIVkSwapChain> chain_;
+    DXGI_SWAP_CHAIN_DESC1 desc_{};
+};
+
+// the game window's drawable size in pixels
+void WindowPixels(uint32_t& w, uint32_t& h) {
+    int pw = 0, ph = 0;
+    if (SDL_Window* win = static_cast<SDL_Window*>(app::Window())) SDL_GetWindowSizeInPixels(win, &pw, &ph);
+    w = uint32_t(std::max(pw, 1));
+    h = uint32_t(std::max(ph, 1));
+}
+}  // namespace
+#endif
 
 namespace gpu {
 // mechassault-recomp patch: the last presented frame's prompt rectangles (gpu/prompts.h)
@@ -923,10 +1016,16 @@ private:
     ID3D12Resource* PrepareLateSource(Target& t, Late& l);
     void RecordLateCopy(Late& l, uint32_t slot, ID3D12Resource* src);
 
+#ifdef _WIN32
     ComPtr<IDXGIFactory4> factory_;
+#endif
     ComPtr<ID3D12Device> dev_;
     ComPtr<ID3D12CommandQueue> queue_;
+#ifdef _WIN32
     ComPtr<IDXGISwapChain3> swap_;
+#else
+    std::unique_ptr<LinuxSwapChain> swap_;  // breakdown-recomp patch (native Linux build)
+#endif
     ComPtr<ID3D12Resource> bb_[kFrames];
     ComPtr<ID3D12Fence> fence_;
     HANDLE event_ = nullptr;
@@ -1113,6 +1212,15 @@ bool D3D12Backend::CreateDevice() {
         ComPtr<ID3D12Debug> dbg;
         if (SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&dbg)))) dbg->EnableDebugLayer();
     }
+#ifndef _WIN32
+    // breakdown-recomp patch (native Linux build): vkd3d-proton picks the Vulkan device (VKD3D_FILTER_DEVICE_NAME to
+    // choose another); no DXGI adapter to name
+    if (FAILED(D3D12CreateDevice(nullptr, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&dev_)))) {
+        LOGE("d3d12: no device (vkd3d-proton found no usable Vulkan device)");
+        return false;
+    }
+    LOGR("D3D12 device: vkd3d-proton (native)");
+#else
     if (FAILED(CreateDXGIFactory2(0, IID_PPV_ARGS(&factory_)))) return false;
     // dedicated GPU first on hybrid laptops
     ComPtr<IDXGIFactory6> f6;
@@ -1144,6 +1252,7 @@ bool D3D12Backend::CreateDevice() {
              ad.VendorId, ad.DeviceId, ad.Revision, ad.DedicatedVideoMemory / 1048576.0, ad.SharedSystemMemory / 1048576.0,
              driver);
     }
+#endif
     {
         const D3D_FEATURE_LEVEL levels[] = {D3D_FEATURE_LEVEL_11_0, D3D_FEATURE_LEVEL_11_1, D3D_FEATURE_LEVEL_12_0,
                                             D3D_FEATURE_LEVEL_12_1, D3D_FEATURE_LEVEL_12_2};
@@ -1177,14 +1286,26 @@ bool D3D12Backend::CreateDevice() {
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     dev_->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue_));
+#ifdef _WIN32
     ComPtr<IDXGIFactory5> f5;
     BOOL tear = FALSE;
     if (SUCCEEDED(factory_.As(&f5))) f5->CheckFeatureSupport(DXGI_FEATURE_PRESENT_ALLOW_TEARING, &tear, sizeof(tear));
     tearing_ = tear;
+#endif
     return true;
 }
 
 bool D3D12Backend::CreateSwapChain(HWND hwnd) {
+#ifndef _WIN32
+    (void)hwnd;
+    WindowPixels(bb_w_, bb_h_);
+    swap_ = std::make_unique<LinuxSwapChain>();
+    if (!swap_->Create(queue_.Get(), static_cast<SDL_Window*>(app::Window()), bb_w_, bb_h_, kFrames)) {
+        LOGE("d3d12: no swap chain");
+        return false;
+    }
+    return true;
+#else
     RECT rc;
     GetClientRect(hwnd, &rc);
     bb_w_ = std::max<LONG>(rc.right - rc.left, 1);
@@ -1206,6 +1327,7 @@ bool D3D12Backend::CreateSwapChain(HWND hwnd) {
     factory_->MakeWindowAssociation(hwnd, DXGI_MWA_NO_ALT_ENTER);
     sc1.As(&swap_);
     return true;
+#endif
 }
 
 uint32_t D3D12Backend::CreateHeap(D3D12_DESCRIPTOR_HEAP_TYPE t, uint32_t n, bool visible,
@@ -1273,7 +1395,9 @@ void D3D12Backend::CreateFrames() {
         f.upload->Map(0, nullptr, reinterpret_cast<void**>(&f.map));
     }
     dev_->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence_));
+#ifdef _WIN32
     event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
+#endif
     dev_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, frames_[0].alloc.Get(), nullptr, IID_PPV_ARGS(&cl_));
 }
 
@@ -1327,8 +1451,13 @@ void D3D12Backend::Submit(bool wait) {
 void D3D12Backend::Flush() { Submit(true); }
 
 void D3D12Backend::WaitFence(uint64_t value) {
+#ifdef _WIN32
     fence_->SetEventOnCompletion(value, event_);
     WaitForSingleObject(event_, INFINITE);
+#else
+    // breakdown-recomp patch (native Linux build): no event: a null one makes the call wait
+    if (value > fence_->GetCompletedValue()) fence_->SetEventOnCompletion(value, nullptr);
+#endif
 }
 
 void D3D12Backend::SetFullViewport(uint32_t w, uint32_t h) {
@@ -4391,11 +4520,16 @@ void D3D12Backend::Copy(const Surface& src, const Surface& dst, uint32_t count, 
 }
 
 void D3D12Backend::ResizeSwap() {
+#ifdef _WIN32
     HWND hwnd = static_cast<HWND>(app::Window());
     RECT rc;
     GetClientRect(hwnd, &rc);
     uint32_t w = std::max<LONG>(rc.right - rc.left, 1);
     uint32_t h = std::max<LONG>(rc.bottom - rc.top, 1);
+#else
+    uint32_t w = 1, h = 1;
+    WindowPixels(w, h);
+#endif
     if (w == bb_w_ && h == bb_h_) return;
     Flush();
     for (auto& f : frames_) {
@@ -4764,7 +4898,11 @@ ID3D12Resource* D3D12Backend::Sharpen(ID3D12Resource* frame, DXGI_FORMAT fmt) {
 void D3D12Backend::RenderUi() {
     std::lock_guard lock(app::UiLock());
     ImGui_ImplDX12_NewFrame();
+#ifdef _WIN32
     ImGui_ImplWin32_NewFrame();
+#else
+    ImGui_ImplSDL3_NewFrame();
+#endif
     ImGui::NewFrame();
     app::DrawOverlay();  // breakdown-recomp patch: FPS counter, diagnostics, settings menu
     if (app::kGame.ui) app::kGame.ui(fps_);
