@@ -25,6 +25,10 @@ void Install();
 Status Current();
 // a development build folder: updates come through git, not the releases
 bool DevelopmentLayout();
+// mechassault-recomp patch (from Breakdown): under Wine (Proton) there is no tar.exe to unpack an update with, so the
+// menu offers the release's page instead; the browser opens on the Linux side
+bool CanInstall();
+void OpenPage();
 
 // at startup, before anything else: removes what an update left behind (<name>.old.exe, resources\runtime\update),
 // after waiting for the previous program when started with --updated=<pid>

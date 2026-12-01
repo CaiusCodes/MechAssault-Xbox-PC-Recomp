@@ -994,11 +994,17 @@ void Menu() {
         const update::Status u = update::Current();
         const bool busy = u.state == update::State::Checking || u.state == update::State::Installing ||
                           u.state == update::State::Installed;
-        if (u.state == update::State::Available && !update::DevelopmentLayout()) {
+        if (u.state == update::State::Available && update::CanInstall()) {
             if (foot_button("##update", "Update to " + u.latest,
                             "Downloads the new version, closes the game and opens the setup, which gets it ready for your "
                             "PC. Your saves, settings and game stay as they are."))
                 update::Install();
+        } else if (u.state == update::State::Available && !update::DevelopmentLayout()) {
+            // mechassault-recomp patch (from Breakdown): under Proton, no tar.exe to unpack the update with
+            if (foot_button("##update", "Download " + u.latest,
+                            "Opens the release page in your browser. Unpack its MechAssault.zip over this folder; your "
+                            "saves, settings and game stay as they are."))
+                update::OpenPage();
         } else {
             std::string state = UpdateLine(u);  // Checking..., Up to date and so on, in the button's place
             if (foot_button("##update", state.empty() ? std::string("Check for updates") : state,

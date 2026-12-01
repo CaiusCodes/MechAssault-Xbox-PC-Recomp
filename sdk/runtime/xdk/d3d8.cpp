@@ -983,8 +983,10 @@ HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
         vs->program_type = hdr & 0xFFFF;
         uint32_t n = hdr >> 16;
         for (uint32_t i = 0; i < n * 4; i++) vs->program.push_back(R32(func + 4 + i * 4));
+        vs->source = func + 4;  // breakdown-recomp patch
     }
     gpu::ParseDeclaration(*vs);
+    if (vs->program_type == 0x2078) gpu::PrecompileVertexProgram(*vs);  // breakdown-recomp patch: a vertex program
     uint32_t rec = mem::AllocSystem(16, 16);
     vs->handle = rec | 1;
     g_vs[vs->handle] = vs;
@@ -1092,10 +1094,15 @@ uint32_t ElementBytes(uint32_t type) {
     return 4 * count;                              // floats
 }
 
-void StoreProgram(uint32_t slot, const std::vector<uint32_t>& words) {
+// breakdown-recomp patch: per slot, the guest address of the program stored starting there (0: unknown or overwritten)
+std::array<uint32_t, kProgramSlots> g_slot_source{};
+
+void StoreProgram(uint32_t slot, const std::vector<uint32_t>& words, uint32_t source = 0) {
     if (slot >= kProgramSlots) return;
     size_t room = g_program_memory.size() - slot * kInstructionDwords;
     std::copy_n(words.begin(), std::min(words.size(), room), g_program_memory.begin() + slot * kInstructionDwords);
+    for (size_t i = 0; i * kInstructionDwords < words.size() && slot + i < kProgramSlots; i++) g_slot_source[slot + i] = 0;
+    g_slot_source[slot] = source;
 }
 
 // a {type | count << 16, instructions} function's instructions
@@ -1148,6 +1155,7 @@ std::shared_ptr<gpu::VertexShader> SelectedShader(uint32_t handle, uint32_t slot
     gpu::VertexShader vs;
     vs.program = ProgramAt(slot);
     vs.program_type = kVertexProgramType;
+    vs.source = slot < kProgramSlots ? g_slot_source[slot] : 0;  // breakdown-recomp patch
     if (handle) {
         ApplyShaderInputs(handle, vs);
     } else {
@@ -1158,7 +1166,10 @@ std::shared_ptr<gpu::VertexShader> SelectedShader(uint32_t handle, uint32_t slot
     key = gpu::Hash(vs.inputs.data(), sizeof(vs.inputs), key);
     key = gpu::Hash(vs.stream_stride.data(), sizeof(vs.stream_stride), key);
     auto& kept = g_selected[key];
-    if (!kept) kept = std::make_shared<gpu::VertexShader>(std::move(vs));
+    if (!kept) {
+        kept = std::make_shared<gpu::VertexShader>(std::move(vs));
+        gpu::PrecompileVertexProgram(*kept);  // breakdown-recomp patch: shaders compiled ahead
+    }
     return kept;
 }
 }  // namespace
@@ -1171,14 +1182,14 @@ HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
         LOG_FIRST(8, "d3d: LoadVertexShader with unknown handle %08X", a[0]);
         return 0;
     }
-    StoreProgram(a[1], it->second->program);
+    StoreProgram(a[1], it->second->program, it->second->source);
     return 0;
 }
 
 // (function, slot)
 HLE_STDCALL(D3DDevice_LoadVertexShaderProgram, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    StoreProgram(a[1], FunctionWords(a[0]));
+    StoreProgram(a[1], FunctionWords(a[0]), a[0] + 4);
     return 0;
 }
 
@@ -1386,12 +1397,14 @@ void DrawSlots(uint32_t prim, uint32_t count, uint32_t mask, const float* packed
         if (from) {
             m.vs->program = from->program;
             m.vs->program_type = from->program_type;
+            m.vs->source = from->source;
         }
         for (uint32_t s = 0; s < 16; s++)
             if (mask >> s & 1) {
                 m.vs->inputs[s] = {0, m.vs->stream_stride[0], 0x42};
                 m.vs->stream_stride[0] += 16;
             }
+        if (from) gpu::PrecompileVertexProgram(*m.vs);  // breakdown-recomp patch: shaders compiled ahead
     }
     g_state.vs = m.vs;
     g_state.vs_handle = handle | 1;

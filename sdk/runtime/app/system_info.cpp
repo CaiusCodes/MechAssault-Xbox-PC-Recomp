@@ -97,4 +97,10 @@ void LogSystem() {
     LogSettings();
 }
 
+// breakdown-recomp patch: Wine (Proton on Linux and the Steam Deck) has wine_get_version in its ntdll
+bool OnWine() {
+    static const bool wine = GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "wine_get_version") != nullptr;
+    return wine;
+}
+
 }  // namespace app

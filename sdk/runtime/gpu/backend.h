@@ -2,6 +2,7 @@
 #include <atomic>
 #include <cstdint>
 #include <memory>
+#include <string>
 
 #include "gpu/state.h"
 
@@ -56,6 +57,12 @@ private:
 };
 
 std::unique_ptr<Backend> CreateBackend();
+// breakdown-recomp patch: start building, on worker threads, the shader a new vertex program's draws will most likely
+// need (the title creates its programs while it loads; d3d12.cpp "shaders compiled ahead"); any thread
+void PrecompileVertexProgram(const VertexShader& vs);
+// breakdown-recomp patch: the part of the title now loading (an area), for pipeline recipes: the stage's recorded
+// pipelines are built on worker threads from here (d3d12.cpp "pipeline recipes"); any thread
+void SetPipelineStage(const std::string& name);
 // the same backend driven from a thread of its own: calls return once recorded
 std::unique_ptr<Backend> CreateThreadedBackend(std::unique_ptr<Backend> inner);
 

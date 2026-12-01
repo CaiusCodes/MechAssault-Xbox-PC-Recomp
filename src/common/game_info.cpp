@@ -3,6 +3,10 @@
 #include "build_info.h"  // MECHASSAULT_DESCRIBE, written at every build (cmake/build_info.cmake)
 #include "core/game_import.h"
 #include "core/input.h"
+#include "gpu/backend.h"  // SetPipelineStage
+
+#include <cctype>
+#include <string>
 
 #include <imgui.h>
 
@@ -70,6 +74,18 @@ void Pad(int port, input::Pad& pad) {
     if (port == 0) mechassault::RecordPad(pad);  // for F8 bug marks
 }
 
+// pipeline recipes (gpu::SetPipelineStage): a mission's or multiplayer map's .mgf opening names the stage, so its
+// recorded shaders and pipelines are built on worker threads while it loads (stutter under Proton, the Steam Deck)
+void FileOpened(const std::string& path) {
+    size_t slash = path.find_last_of("\\/");
+    std::string base = path.substr(slash == std::string::npos ? 0 : slash + 1);
+    for (char& c : base) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (base.size() < 5 || base.compare(base.size() - 4, 4, ".mgf") != 0) return;
+    base.resize(base.size() - 4);
+    if (base == "common" || base == "text" || base == "movies") return;  // opened at boot and kept
+    gpu::SetPipelineStage(base);
+}
+
 }  // namespace
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
@@ -111,4 +127,5 @@ const app::GameInfo app::kGame = {
     .version = MECHASSAULT_DESCRIBE,
     .update_repo = "CaiusCodes/MechAssault-Xbox-PC-Recomp",  // its releases carry MechAssault.zip (app/update.h)
     .bug_state = mechassault::BugState,  // F8 (src/common/bug_state.cpp)
+    .file_opened = FileOpened,  // pipeline recipes per mission or map
 };

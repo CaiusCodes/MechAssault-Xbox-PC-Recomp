@@ -31,6 +31,10 @@ robocopy "%OUT%\compiler" "%PKG%\resources\runtime\compiler" /e /xd work /xf *.d
 if errorlevel 8 exit /b 1
 rem the import library of MechAssault.exe, which the game DLL links against on the player's PC (no game code)
 copy /y "%OUT%\compiler\MechAssault.lib" "%PKG%\resources\runtime\compiler\" >nul || (echo MechAssault.lib missing from %OUT%\compiler & exit /b 1)
+rem mechassault-recomp (from Breakdown): pipeline recipes recorded playing every mission and map
+rem (tools\export_pipelines.py), built while one loads so a first visit does not freeze under Proton
+rem (sdk\runtime\gpu\d3d12.cpp "pipeline recipes")
+if exist config\pipelines.txt copy /y config\pipelines.txt "%PKG%\resources\runtime\pipelines.txt" >nul
 rem xbe_recomp.exe is linked statically as well; older builds needed the VC runtime beside it
 if not exist "%OUT%\compiler\xbe_recomp.exe" (echo compiler\xbe_recomp.exe missing & exit /b 1)
 rem breakdown-recomp: the zip is written by tools\make_zip.ps1: entry names with "/" and Unix permissions, so Linux

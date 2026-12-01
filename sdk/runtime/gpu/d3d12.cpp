@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <array>
 #include <chrono>
+#include <condition_variable>  // breakdown-recomp patch: shaders compiled ahead
 #include <cmath>
 #include <cstdio>
 #include <cstdlib>  // breakdown-recomp patch: getenv
@@ -24,6 +25,7 @@
 #include <fstream>  // breakdown-recomp patch: XBE_SHADER_SOURCES
 #include <mutex>
 #include <optional>
+#include <thread>  // breakdown-recomp patch: shaders compiled ahead
 #include <unordered_map>
 #include <unordered_set>
 
@@ -1080,6 +1082,11 @@ private:
     uint64_t fps_n_ = 0;
 };
 
+namespace pipes {
+void Bind(ID3D12Device* dev, ID3D12RootSignature* root);  // breakdown-recomp patch: pipeline recipes
+bool ProgramSeen(uint64_t hash);
+}
+
 bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     g_reversed_depth = true;
     guest_w_ = width;
@@ -1090,6 +1097,7 @@ bool D3D12Backend::Init(uint32_t width, uint32_t height) {
     CreateHeaps();
     CreateBackBufferViews();
     if (!CreateRootSignature()) return false;
+    pipes::Bind(dev_.Get(), root_.Get());  // breakdown-recomp patch: pipeline recipes
     CreateFrames();
     CreateGammaLut();
     ImGui_ImplDX12_Init(dev_.Get(), kFrames, DXGI_FORMAT_B8G8R8A8_UNORM, ui_heap_.Get(),
@@ -1767,15 +1775,201 @@ const std::filesystem::path& ShaderCacheDir() {
     }();
     return dir;
 }
-}  // namespace
 
-ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash) {
-    // one source can hold several entry points
+std::filesystem::path ShaderCacheFile(uint64_t hash) {
+    if (ShaderCacheDir().empty()) return {};
+    char name[40];
+    std::snprintf(name, sizeof(name), "%016llx.dxbc", static_cast<unsigned long long>(hash));
+    return ShaderCacheDir() / name;
+}
+
+// one source can hold several entry points
+uint64_t SourceHash(const std::string& src, const char* entry, const char* profile) {
     uint64_t profile_seed = Hash(profile, std::strlen(profile));
     uint64_t entry_seed = Hash(entry, std::strlen(entry), profile_seed);
-    hash = Hash(src.data(), src.size(), entry_seed);
+    return Hash(src.data(), src.size(), entry_seed);
+}
+
+// written aside and renamed: a second instance, another thread or a crash never leaves half a file under the real name
+void WriteShaderCache(const std::filesystem::path& cached, ID3DBlob* code) {
+    std::filesystem::path tmp = cached;
+    tmp += L".tmp" + std::to_wstring(GetCurrentProcessId()) + L"_" + std::to_wstring(GetCurrentThreadId());
+    if (FILE* f = _wfopen(tmp.c_str(), L"wb")) {
+        bool ok = std::fwrite(code->GetBufferPointer(), 1, code->GetBufferSize(), f) == code->GetBufferSize();
+        ok = std::fclose(f) == 0 && ok;
+        std::error_code ec;
+        if (ok) std::filesystem::rename(tmp, cached, ec);
+        if (!ok || ec) std::filesystem::remove(tmp, ec);
+    }
+}
+
+// breakdown-recomp patch: shaders compiled ahead, on worker threads, into the disk cache. A vertex program's shader is
+// large (a skinned mesh's is 15 to 20 KB of HLSL) and took 0.3 to 0.5 s to compile under Proton on a Steam Deck, which
+// froze a first visit to an area for seconds as its draws met them one by one. The title hands its programs to
+// CreateVertexShader while it loads, so the shader its draws will most likely need is built from there
+// (PrecompileVertexProgram). A draw whose shader is still queued takes it back and compiles it itself; one whose shader
+// is being compiled waits for it, then reads it from the disk cache like any other.
+namespace ahead {
+struct Job {
+    std::string src;
+    const char* entry = nullptr;
+    const char* profile = nullptr;
+};
+std::mutex g_m;
+std::condition_variable g_work, g_done;
+std::deque<uint64_t> g_queue;              // in order; hashes no longer in g_jobs were taken back
+std::unordered_map<uint64_t, Job> g_jobs;  // queued
+std::unordered_set<uint64_t> g_running;    // being compiled
+std::unordered_set<uint64_t> g_seen;       // handed in this run, so the same source is never queued twice
+uint32_t g_threads = 0;
+// the batch since the queue was last empty, logged when it empties
+uint32_t g_built = 0, g_failed = 0, g_taken = 0, g_waited = 0;
+double g_build_ms = 0, g_wait_ms = 0;
+PerfClock::time_point g_batch_start;
+
+void LogBatchLocked() {
+    if (!g_queue.empty() || !g_running.empty() || g_built + g_failed + g_taken == 0) return;
+    LOGR("d3d12: shaders compiled ahead: %u in %.0f ms on %u threads (%.0f ms of compiling, %u failed), %u taken back "
+         "by draws, %u draws waited %.0f ms",
+         g_built, PerfMs(g_batch_start), g_threads, g_build_ms, g_failed, g_taken, g_waited, g_wait_ms);
+    g_built = g_failed = g_taken = g_waited = 0;
+    g_build_ms = g_wait_ms = 0;
+}
+
+void Worker() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    for (;;) {
+        uint64_t hash;
+        Job job;
+        {
+            std::unique_lock lock(g_m);
+            g_work.wait(lock, [] { return !g_queue.empty(); });
+            hash = g_queue.front();
+            g_queue.pop_front();
+            auto it = g_jobs.find(hash);
+            if (it == g_jobs.end()) {  // taken back by a draw
+                LogBatchLocked();
+                continue;
+            }
+            job = std::move(it->second);
+            g_jobs.erase(it);
+            g_running.insert(hash);
+        }
+        auto t0 = PerfClock::now();
+        ComPtr<ID3DBlob> code, err;
+        HRESULT hr = D3DCompile(job.src.data(), job.src.size(), nullptr, nullptr, nullptr, job.entry, job.profile,
+                                D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &code, &err);
+        if (SUCCEEDED(hr)) WriteShaderCache(ShaderCacheFile(hash), code.Get());
+        double ms = PerfMs(t0);
+        {
+            std::lock_guard lock(g_m);
+            g_running.erase(hash);
+            (SUCCEEDED(hr) ? g_built : g_failed)++;
+            g_build_ms += ms;
+            LogBatchLocked();
+        }
+        g_done.notify_all();
+    }
+}
+
+// hands a source to the workers unless this run has seen it or the disk cache has it
+void Enqueue(std::string src, const char* entry, const char* profile) {
+    if (ShaderCacheDir().empty()) return;
+    uint64_t hash = SourceHash(src, entry, profile);
+    {
+        std::lock_guard lock(g_m);
+        if (!g_seen.insert(hash).second) return;
+    }
+    std::error_code ec;
+    if (std::filesystem::exists(ShaderCacheFile(hash), ec)) return;
+    {
+        std::lock_guard lock(g_m);
+        if (!g_threads) {
+            unsigned hc = std::thread::hardware_concurrency();
+            g_threads = hc >= 16 ? 4 : hc >= 8 ? 3 : hc >= 4 ? 2 : 1;  // the Steam Deck (8): 3
+            for (uint32_t i = 0; i < g_threads; i++) std::thread(Worker).detach();
+        }
+        if (g_queue.empty() && g_running.empty()) g_batch_start = PerfClock::now();
+        g_jobs.emplace(hash, Job{std::move(src), entry, profile});
+        g_queue.push_back(hash);
+    }
+    g_work.notify_one();
+}
+
+// a draw needs this shader now: take it back from the queue (the caller compiles it), or wait until a worker has
+// written it to the disk cache
+void Claim(uint64_t hash) {
+    std::unique_lock lock(g_m);
+    if (g_jobs.erase(hash)) {
+        g_taken++;
+        return;
+    }
+    if (!g_running.count(hash)) return;
+    auto t0 = PerfClock::now();
+    g_done.wait(lock, [&] { return !g_running.count(hash); });
+    g_waited++;
+    g_wait_ms += PerfMs(t0);
+}
+
+// a pipeline worker needs this shader: wait while it is queued or being compiled (false: stopped waiting at exit)
+void WaitFor(uint64_t hash, const std::atomic<bool>& stop) {
+    std::unique_lock lock(g_m);
+    while ((g_jobs.count(hash) || g_running.count(hash)) && !stop)
+        g_done.wait_for(lock, std::chrono::milliseconds(100));
+}
+
+// a shader's compiled code from the disk cache, null when it is not there
+ComPtr<ID3DBlob> ReadCached(uint64_t hash) {
+    std::filesystem::path cached = ShaderCacheFile(hash);
+    ComPtr<ID3DBlob> code;
+    if (cached.empty()) return code;
+    if (FILE* f = _wfopen(cached.c_str(), L"rb")) {
+        std::fseek(f, 0, SEEK_END);
+        long size = std::ftell(f);
+        std::fseek(f, 0, SEEK_SET);
+        if (size <= 0 || FAILED(D3DCreateBlob(SIZE_T(size), &code)) ||
+            std::fread(code->GetBufferPointer(), 1, size_t(size), f) != size_t(size))
+            code.Reset();
+        std::fclose(f);
+    }
+    return code;
+}
+}  // namespace ahead
+}  // namespace
+
+// breakdown-recomp patch: the programs this run has seen, by EnsureProgramHash's hash, so a recipe can make its vertex
+// shader again from the program hash it recorded (the program itself, the title's code, is never written anywhere)
+std::mutex g_programs_m;
+std::unordered_map<uint64_t, std::shared_ptr<const std::vector<uint32_t>>> g_programs;
+
+std::shared_ptr<const std::vector<uint32_t>> FindProgram(uint64_t hash) {
+    std::lock_guard lock(g_programs_m);
+    auto it = g_programs.find(hash);
+    return it == g_programs.end() ? nullptr : it->second;
+}
+
+void PrecompileVertexProgramNow(const VertexShader& vs) {
+    if (vs.program.empty()) return;
+    uint64_t hash = Hash(vs.program.data(), vs.program.size() * 4) | 1;  // as EnsureProgramHash
+    {
+        std::lock_guard lock(g_programs_m);
+        auto& p = g_programs[hash];
+        if (!p) p = std::make_shared<const std::vector<uint32_t>>(vs.program);
+    }
+    // with recipes, the shaders they recorded for this program are built instead (none: the program is likely unused)
+    if (pipes::ProgramSeen(hash)) return;
+    uint16_t regs;
+    uint64_t decode;
+    if (!PredictInputs(vs, regs, decode)) return;
+    // as EnsureVertexShader builds a program's shader for a draw that is neither a screen quad nor point sprites
+    ahead::Enqueue(ReversedDepthHlsl(VertexProgramHlsl(vs.program, regs, decode)), "main", "vs_5_0");
+}
+
+ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash) {
+    hash = SourceHash(src, entry, profile);
     auto it = blobs_.find(hash);
     if (it != blobs_.end()) return it->second.Get();
+    ahead::Claim(hash);
     // breakdown-recomp patch: XBE_SHADER_SOURCES=<folder> writes each new source there as <hash>.hlsl, its entry
     // point and profile on the first line, to check them all with another compiler (Wine's, which Proton uses)
     static const char* sources = std::getenv("XBE_SHADER_SOURCES");
@@ -1790,11 +1984,8 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
         }
     }
     ComPtr<ID3DBlob> code;
-    std::filesystem::path cached;
-    if (!ShaderCacheDir().empty()) {
-        char name[40];
-        std::snprintf(name, sizeof(name), "%016llx.dxbc", static_cast<unsigned long long>(hash));
-        cached = ShaderCacheDir() / name;
+    std::filesystem::path cached = ShaderCacheFile(hash);
+    if (!cached.empty()) {
         if (FILE* f = _wfopen(cached.c_str(), L"rb")) {
             std::fseek(f, 0, SEEK_END);
             long size = std::ftell(f);
@@ -1821,18 +2012,10 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
         blobs_[hash] = nullptr;
         return nullptr;
     }
-    if (!cached.empty()) {
-        // written aside and renamed: a second instance or a crash never leaves half a file under the real name
-        std::filesystem::path tmp = cached;
-        tmp += L".tmp" + std::to_wstring(GetCurrentProcessId());
-        if (FILE* f = _wfopen(tmp.c_str(), L"wb")) {
-            bool ok = std::fwrite(code->GetBufferPointer(), 1, code->GetBufferSize(), f) == code->GetBufferSize();
-            ok = std::fclose(f) == 0 && ok;
-            std::error_code ec;
-            if (ok) std::filesystem::rename(tmp, cached, ec);
-            if (!ok || ec) std::filesystem::remove(tmp, ec);
-        }
-    }
+    if (!cached.empty()) WriteShaderCache(cached, code.Get());
+    if (diag::Perf())  // breakdown-recomp patch: which shaders a draw still had to wait for
+        LOGR("perf: compiled %s %016llx at the draw, %zu bytes of HLSL, %.1f ms", profile,
+             static_cast<unsigned long long>(hash), src.size(), PerfMs(perf_compile.t));
     blobs_[hash] = code;
     return code.Get();
 }
@@ -1987,9 +2170,18 @@ void FillDepthStencilDesc(const PsoKey& k, D3D12_DEPTH_STENCIL_DESC& ds) {
 }
 
 // everything of the pipeline but its input layout
+void FillPipelineDescWith(ID3D12RootSignature* root, const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
+                          D3D12_GRAPHICS_PIPELINE_STATE_DESC& d);
+
 void D3D12Backend::FillPipelineDesc(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
                                     D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) const {
-    d.pRootSignature = root_.Get();
+    FillPipelineDescWith(root_.Get(), k, vs, ps, d);
+}
+
+// breakdown-recomp patch: FillPipelineDesc for a root signature given, so pipeline workers can use it
+void FillPipelineDescWith(ID3D12RootSignature* root, const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps,
+                          D3D12_GRAPHICS_PIPELINE_STATE_DESC& d) {
+    d.pRootSignature = root;
     d.VS = {vs->GetBufferPointer(), vs->GetBufferSize()};
     d.PS = {ps->GetBufferPointer(), ps->GetBufferSize()};
     auto& b = d.BlendState.RenderTarget[0];
@@ -2062,10 +2254,378 @@ float D3D12Backend::RenderTargetShift(const State& s, const DrawShaders& sh) con
     return offset ? -0.5f * TargetScale() : 0.0f;
 }
 
+// breakdown-recomp patch: pipeline recipes. A pipeline made the first time cost 20 to 30 ms under Proton on a Steam
+// Deck (vkd3d-proton builds a Vulkan pipeline), and an area wants dozens as it appears. A PsoKey is a recipe that is the
+// same in every run: shader hashes (of their HLSL), the vertex layout and render state, no pointers. With the pixel
+// shader's PixelKey beside it (combiner and stage settings, from which its HLSL is made again) a recipe is recorded per
+// stage (the area the title loads, gpu::SetPipelineStage) to runtime\shaders\pipelines.bin, and the release brings
+// the ones recorded playing every area (runtime\pipelines.txt, tools\export_pipelines.py). When an area starts
+// loading, its recipes go to worker threads: the pixel shader is compiled ahead, the vertex shader comes from the disk
+// cache (a program's, compiled ahead from CreateVertexShader), and the pipeline is built, while the title loads. A draw
+// whose pipeline is still queued takes it back and builds it itself; one being built is waited for.
+std::string SpriteSizeHlsl(std::string s);  // below
+
+namespace pipes {
+constexpr uint32_t kRecipeVersion = 1;  // bump when what a recipe builds changes: old files are then dropped
+constexpr size_t kStageChars = 32;
+// what EnsureVertexShader made the vertex shader from: a program (by hash) or the fixed function pipeline
+struct VertexGen {
+    uint64_t prog = 0;  // EnsureProgramHash, 0: fixed function
+    uint64_t decode = 0;
+    uint32_t prog_source = 0, prog_dwords = 0;  // VertexShader::source and the program's size
+    uint32_t regs = 0;
+    uint32_t quad = 0, sprite = 0, pretransformed = 0;
+    FixedKey fk;
+};
+struct Record {
+    char stage[kStageChars];
+    PsoKey k;
+    PixelKey pk;
+    VertexGen vg;
+};
+constexpr char kMagic[8] = {'B', 'D', 'P', 'I', 'P', 'E', 'S', 0};
+
+std::mutex g_m;
+std::condition_variable g_work, g_done;
+std::atomic<bool> g_stop{false};
+ComPtr<ID3D12Device> g_dev;
+ComPtr<ID3D12RootSignature> g_root;
+bool g_loaded = false;
+std::vector<Record> g_recipes;
+std::unordered_set<uint64_t> g_known;                               // stage hash ^ pipeline hash
+std::unordered_map<std::string, std::vector<uint32_t>> g_by_stage;  // stage -> indexes in g_recipes
+std::unordered_map<uint64_t, std::vector<uint32_t>> g_by_program;    // vertex program hash -> indexes in g_recipes
+std::string g_stage = "front";                                       // the front end until an area loads
+uint64_t g_stage_hash = 0;
+FILE* g_record = nullptr;
+std::deque<uint32_t> g_queue;                                         // recipe indexes
+std::unordered_map<uint64_t, uint32_t> g_queued;                      // pipeline hash -> recipe index
+std::unordered_set<uint64_t> g_running, g_handed;                     // being built, handed this run
+std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> g_ready;   // built, not yet taken by a draw
+uint32_t g_threads = 0, g_busy = 0;
+uint32_t g_built = 0, g_failed = 0, g_no_shader = 0, g_taken = 0, g_waited = 0, g_shipped = 0, g_user = 0;
+double g_build_ms = 0, g_wait_ms = 0;
+PerfClock::time_point g_batch_start;
+
+uint64_t StageHash(const std::string& s) { return Hash(s.data(), s.size()); }
+std::filesystem::path UserFile() { return ShaderCacheDir().empty() ? std::filesystem::path() : ShaderCacheDir() / "pipelines.bin"; }
+
+// a record this run has not seen in its stage: kept, and true
+bool AddLocked(const Record& r) {
+    uint64_t h = Hash(&r.k, sizeof(r.k));
+    if (!g_known.insert(StageHash(r.stage) ^ h).second) return false;
+    g_by_stage[r.stage].push_back(uint32_t(g_recipes.size()));
+    if (r.vg.prog) g_by_program[r.vg.prog].push_back(uint32_t(g_recipes.size()));
+    g_recipes.push_back(r);
+    return true;
+}
+
+// the release's list: a header line "BDPIPES <version> <record bytes>", then a record in hex per line
+void LoadText(const std::filesystem::path& path) {
+    std::ifstream in(path);
+    std::string line;
+    char header[64];
+    std::snprintf(header, sizeof(header), "BDPIPES %u %zu", kRecipeVersion, sizeof(Record));
+    bool ok = false;
+    while (std::getline(in, line)) {
+        while (!line.empty() && (line.back() == '\r' || line.back() == ' ')) line.pop_back();
+        if (line.empty() || line[0] == '#') continue;
+        if (!ok) {
+            if (line != header) {
+                LOGR("d3d12: %s is from another version (%s), not used", path.string().c_str(), line.c_str());
+                return;
+            }
+            ok = true;
+            continue;
+        }
+        if (line.size() != sizeof(Record) * 2) continue;
+        Record r;
+        auto* b = reinterpret_cast<uint8_t*>(&r);
+        for (size_t i = 0; i < sizeof(Record); i++) b[i] = uint8_t(std::stoul(line.substr(i * 2, 2), nullptr, 16));
+        r.stage[kStageChars - 1] = 0;
+        g_shipped += AddLocked(r);
+    }
+}
+
+// this PC's recordings: kMagic, version, record bytes, then the records; false when missing or another version
+bool LoadUser() {
+    std::filesystem::path path = UserFile();
+    if (path.empty()) return false;
+    FILE* f = _wfopen(path.c_str(), L"rb");
+    if (!f) return false;
+    char magic[8];
+    uint32_t v[2] = {};
+    bool ok = std::fread(magic, 1, 8, f) == 8 && std::memcmp(magic, kMagic, 8) == 0 && std::fread(v, 4, 2, f) == 2 &&
+              v[0] == kRecipeVersion && v[1] == sizeof(Record);
+    Record r;
+    while (ok && std::fread(&r, sizeof(r), 1, f) == 1) {
+        r.stage[kStageChars - 1] = 0;
+        g_user += AddLocked(r);
+    }
+    std::fclose(f);
+    return ok;
+}
+
+void LoadLocked() {
+    if (g_loaded) return;
+    g_loaded = true;
+    g_stage_hash = StageHash(g_stage);
+    LoadText(app::Paths().runtime / "pipelines.txt");
+    bool user_ok = LoadUser();
+    if (!UserFile().empty()) {
+        g_record = _wfopen(UserFile().c_str(), user_ok ? L"ab" : L"wb");
+        if (g_record && !user_ok) {
+            uint32_t v[2] = {kRecipeVersion, uint32_t(sizeof(Record))};
+            std::fwrite(kMagic, 1, 8, g_record);
+            std::fwrite(v, 4, 2, g_record);
+        }
+    }
+    LOGR("d3d12: pipeline recipes: %u from the release, %u recorded on this PC, %zu stages", g_shipped, g_user,
+         g_by_stage.size());
+}
+
+void LogBatchLocked() {
+    if (!g_queue.empty() || !g_running.empty() || g_built + g_failed + g_no_shader + g_taken == 0) return;
+    LOGR("d3d12: pipelines built ahead for %s: %u in %.0f ms on %u threads (%.0f ms of building, %u failed, %u without "
+         "their vertex shader), %u taken back by draws, %u draws waited %.0f ms",
+         g_stage.c_str(), g_built, PerfMs(g_batch_start), g_threads, g_build_ms, g_failed, g_no_shader, g_taken,
+         g_waited, g_wait_ms);
+    g_built = g_failed = g_no_shader = g_taken = g_waited = 0;
+    g_build_ms = g_wait_ms = 0;
+}
+
+ComPtr<ID3D12PipelineState> Build(const Record& r) {
+    ComPtr<ID3D12PipelineState> pso;
+    ahead::WaitFor(r.k.vs, g_stop);
+    ahead::WaitFor(r.k.ps, g_stop);
+    ComPtr<ID3DBlob> vs = ahead::ReadCached(r.k.vs), ps = ahead::ReadCached(r.k.ps);
+    if (!ps && vs && !g_stop) {  // not handed to the shader workers (the stage began before the device was up)
+        std::string src = PixelHlsl(r.pk);
+        if (SourceHash(src, "main", "ps_5_0") == r.k.ps) {
+            ComPtr<ID3DBlob> err;
+            if (SUCCEEDED(D3DCompile(src.data(), src.size(), nullptr, nullptr, nullptr, "main", "ps_5_0",
+                                     D3DCOMPILE_OPTIMIZATION_LEVEL1, 0, &ps, &err)))
+                WriteShaderCache(ShaderCacheFile(r.k.ps), ps.Get());
+            else
+                ps.Reset();
+        }
+    }
+    if (!vs || !ps || g_stop) return pso;
+    D3D12_INPUT_ELEMENT_DESC el[16];
+    uint32_t n = FillInputLayout(r.k, el);
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
+    d.InputLayout = {el, n};
+    FillPipelineDescWith(g_root.Get(), r.k, vs.Get(), ps.Get(), d);
+    if (FAILED(g_dev->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) pso.Reset();
+    return pso;
+}
+
+void Worker() {
+    SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_BELOW_NORMAL);
+    for (;;) {
+        uint64_t h;
+        Record r;  // a copy: the vector may grow while this one builds
+        {
+            std::unique_lock lock(g_m);
+            g_work.wait(lock, [] { return g_stop || !g_queue.empty(); });
+            if (g_stop) return;
+            uint32_t index = g_queue.front();
+            g_queue.pop_front();
+            h = Hash(&g_recipes[index].k, sizeof(PsoKey));
+            auto it = g_queued.find(h);
+            if (it == g_queued.end() || it->second != index) {  // taken back by a draw
+                LogBatchLocked();
+                continue;
+            }
+            g_queued.erase(it);
+            g_running.insert(h);
+            g_busy++;
+            r = g_recipes[index];
+        }
+        auto t0 = PerfClock::now();
+        ComPtr<ID3D12PipelineState> pso = Build(r);
+        bool have_vs = pso || ahead::ReadCached(r.k.vs);
+        {
+            std::lock_guard lock(g_m);
+            g_running.erase(h);
+            g_busy--;
+            if (pso) {
+                g_ready[h] = pso;
+                g_built++;
+            } else {
+                (have_vs ? g_failed : g_no_shader)++;
+            }
+            g_build_ms += PerfMs(t0);
+            LogBatchLocked();
+        }
+        g_done.notify_all();
+    }
+}
+
+void StopWorkers() {
+    {
+        std::lock_guard lock(g_m);
+        g_stop = true;
+        g_queue.clear();
+        g_queued.clear();
+    }
+    g_work.notify_all();
+    std::unique_lock lock(g_m);
+    g_done.wait_for(lock, std::chrono::seconds(3), [] { return g_busy == 0; });
+}
+
+// the stage's recipes to the workers, with their pixel shaders to the shader workers first
+void HandStageLocked(const std::string& stage) {
+    auto it = g_by_stage.find(stage);
+    if (it == g_by_stage.end() || !g_dev) return;
+    uint32_t handed = 0;
+    for (uint32_t index : it->second) {
+        const Record& r = g_recipes[index];
+        if (r.k.topo == uint32_t(Topology::Points)) continue;  // their geometry shader is made at the draw
+        uint64_t h = Hash(&r.k, sizeof(PsoKey));
+        if (!g_handed.insert(h).second) continue;
+        if (!g_threads) {
+            unsigned hc = std::thread::hardware_concurrency();
+            g_threads = hc >= 16 ? 4 : hc >= 8 ? 3 : hc >= 4 ? 2 : 1;  // the Steam Deck (8): 3
+            for (uint32_t i = 0; i < g_threads; i++) std::thread(Worker).detach();
+            std::atexit(StopWorkers);
+        }
+        if (g_queue.empty() && g_running.empty()) g_batch_start = PerfClock::now();
+        g_queued[h] = index;
+        g_queue.push_back(index);
+        handed++;
+    }
+    if (handed) g_work.notify_all();
+}
+
+// the vertex shader's HLSL as EnsureVertexShader makes it; empty when the program has not been seen this run
+std::string VertexSource(const VertexGen& g) {
+    std::string src;
+    if (g.prog) {
+        auto program = FindProgram(g.prog);
+        // not seen yet this run: read again where the title keeps it, if the same program is there
+        if (!program && g.prog_source && g.prog_dwords && g.prog_dwords < 0x10000 && mem::IsCommitted(g.prog_source) &&
+            mem::IsCommitted(g.prog_source + g.prog_dwords * 4 - 1)) {
+            std::vector<uint32_t> words(g.prog_dwords);
+            std::memcpy(words.data(), kernel::HostPtr(g.prog_source), words.size() * 4);
+            if ((Hash(words.data(), words.size() * 4) | 1) == g.prog) {
+                auto p = std::make_shared<const std::vector<uint32_t>>(std::move(words));
+                std::lock_guard lock(g_programs_m);
+                g_programs[g.prog] = p;
+                program = p;
+            }
+        }
+        if (!program) return src;
+        src = VertexProgramHlsl(*program, uint16_t(g.regs), g.decode);
+        if (g.sprite) src = SpriteSizeHlsl(std::move(src));
+    } else {
+        src = FixedVertexHlsl(uint16_t(g.regs), g.pretransformed != 0, g.decode, g.fk);
+    }
+    src = ReversedDepthHlsl(std::move(src));
+    return g.quad ? QuadHlsl(std::move(src)) : src;
+}
+
+// a program the title just made: the vertex shaders the recipes made from it go to the shader workers; false when there
+// are no recipes at all (then the shader its declaration predicts is built)
+bool ProgramSeen(uint64_t hash) {
+    std::vector<std::string> sources;
+    {
+        std::lock_guard lock(g_m);
+        LoadLocked();
+        if (g_recipes.empty()) return false;
+        auto it = g_by_program.find(hash);
+        if (it == g_by_program.end()) return true;
+        for (uint32_t index : it->second) {
+            const Record& r = g_recipes[index];
+            std::string src = VertexSource(r.vg);
+            if (!src.empty() && SourceHash(src, "main", "vs_5_0") == r.k.vs) sources.push_back(std::move(src));
+        }
+    }
+    for (std::string& src : sources) ahead::Enqueue(std::move(src), "main", "vs_5_0");
+    return true;
+}
+
+void Bind(ID3D12Device* dev, ID3D12RootSignature* root) {
+    std::lock_guard lock(g_m);
+    g_dev = dev;
+    g_root = root;
+    LoadLocked();
+    HandStageLocked(g_stage);
+}
+
+void SetStage(const std::string& name) {
+    std::vector<std::string> pixel_sources, vertex_sources;
+    {
+        std::lock_guard lock(g_m);
+        if (name == g_stage) return;
+        g_stage = name.substr(0, kStageChars - 1);
+        g_stage_hash = StageHash(g_stage);
+        if (!g_loaded) return;  // Bind hands the stage once the device is up
+        auto it = g_by_stage.find(g_stage);
+        if (it != g_by_stage.end())
+            for (uint32_t index : it->second) {
+                const Record& r = g_recipes[index];
+                if (g_handed.count(Hash(&r.k, sizeof(PsoKey)))) continue;
+                pixel_sources.push_back(PixelHlsl(r.pk));
+                std::string vs = VertexSource(r.vg);
+                if (!vs.empty() && SourceHash(vs, "main", "vs_5_0") == r.k.vs) vertex_sources.push_back(std::move(vs));
+            }
+    }
+    // the shaders first, so the pipelines find them compiled (or being compiled)
+    for (std::string& src : vertex_sources) ahead::Enqueue(std::move(src), "main", "vs_5_0");
+    for (std::string& src : pixel_sources) ahead::Enqueue(std::move(src), "main", "ps_5_0");
+    std::lock_guard lock(g_m);
+    HandStageLocked(g_stage);
+}
+
+// the draw's pipeline when a worker built it: taken out of the ready ones (waiting while it is being built); null when
+// the caller builds it (a queued one is taken back)
+ComPtr<ID3D12PipelineState> Take(uint64_t h) {
+    std::unique_lock lock(g_m);
+    if (g_queued.erase(h)) {
+        g_taken++;
+        return nullptr;
+    }
+    if (g_running.count(h)) {
+        auto t0 = PerfClock::now();
+        g_done.wait(lock, [&] { return !g_running.count(h); });
+        g_waited++;
+        g_wait_ms += PerfMs(t0);
+    }
+    auto it = g_ready.find(h);
+    if (it == g_ready.end()) return nullptr;
+    ComPtr<ID3D12PipelineState> pso = std::move(it->second);
+    g_ready.erase(it);
+    return pso;
+}
+
+// a pipeline a draw used in the current stage, first time in this stage: appended to this PC's recipes
+void Note(const PsoKey& k, uint64_t h, const PixelKey& pk, const VertexGen& vg) {
+    if (k.topo == uint32_t(Topology::Points)) return;
+    std::lock_guard lock(g_m);
+    if (!g_loaded || g_known.count(g_stage_hash ^ h)) return;
+    Record r{};
+    std::snprintf(r.stage, sizeof(r.stage), "%s", g_stage.c_str());
+    r.k = k;
+    r.pk = pk;
+    r.vg = vg;
+    AddLocked(r);
+    g_handed.insert(h);
+    if (g_record) {
+        std::fwrite(&r, sizeof(r), 1, g_record);
+        std::fflush(g_record);
+    }
+}
+}  // namespace pipes
+
 ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs, ID3DBlob* ps) {
     uint64_t h = Hash(&k, sizeof(k));
     auto it = psos_.find(h);
     if (it != psos_.end()) return it->second.Get();
+    if (ComPtr<ID3D12PipelineState> ready = pipes::Take(h)) {  // breakdown-recomp patch: built ahead
+        psos_[h] = ready;
+        return ready.Get();
+    }
     D3D12_INPUT_ELEMENT_DESC el[16];
     uint32_t n = FillInputLayout(k, el);
     D3D12_GRAPHICS_PIPELINE_STATE_DESC d{};
@@ -3505,6 +4065,19 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     k.sprite = sh.sprite;
     ID3D12PipelineState* pso = EnsurePipeline(k, sh.vs_code, sh.ps_code);
     if (!pso) return;
+    {  // breakdown-recomp patch: pipeline recipes
+        pipes::VertexGen vg;
+        vg.prog = sh.prog ? s.vs->hash : 0;
+        vg.prog_source = sh.prog ? s.vs->source : 0;
+        vg.prog_dwords = sh.prog ? uint32_t(s.vs->program.size()) : 0;
+        vg.decode = a.decode;
+        vg.regs = a.regs;
+        vg.quad = sh.quad;
+        vg.sprite = sh.sprite;
+        vg.pretransformed = !sh.prog && a.pretransformed;
+        if (!sh.prog) vg.fk = sh.fk;
+        pipes::Note(k, Hash(&k, sizeof(k)), pk, vg);
+    }
     if (ext_) binds_ = {};  // the extension may set anything
     if (pso != binds_.pso) cl_->SetPipelineState(pso);
     binds_.pso = pso;
@@ -4753,5 +5326,7 @@ void D3D12Backend::SetGamma(const uint8_t* ramp) {
 }  // namespace
 
 std::unique_ptr<Backend> CreateBackend() { return std::make_unique<D3D12Backend>(); }
+void PrecompileVertexProgram(const VertexShader& vs) { PrecompileVertexProgramNow(vs); }  // breakdown-recomp patch
+void SetPipelineStage(const std::string& name) { pipes::SetStage(name); }                // breakdown-recomp patch
 
 }  // namespace gpu
