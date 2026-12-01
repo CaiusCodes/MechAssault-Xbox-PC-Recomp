@@ -107,9 +107,9 @@ inline Recorder g_recorder = nullptr;
     static uint32_t fn(X86Context& ctx, const A& a);     \
     X86_FUNC(guest) {                                    \
         (void)base;                                      \
-        if (::hle::g_recorder && ::hle::g_recorder(ctx, base, #fn, &guest, (pops))) return; \
         static ::hleprof::Record hle_prof_record_{#fn};  \
         ::hleprof::Scope hle_prof_scope_{hle_prof_record_}; \
+        if (::hle::g_recorder && ::hle::g_recorder(ctx, base, #fn, &guest, (pops))) return; \
         A args{ctx};                                     \
         uint32_t r = fn(ctx, args);                      \
         ::kernel::Return(ctx, r, pops);                  \
