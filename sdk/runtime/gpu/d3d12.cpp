@@ -17,9 +17,11 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>  // breakdown-recomp patch: getenv
 #include <cstring>
 #include <deque>
 #include <filesystem>
+#include <fstream>  // breakdown-recomp patch: XBE_SHADER_SOURCES
 #include <mutex>
 #include <optional>
 #include <unordered_map>
@@ -88,6 +90,7 @@ struct Perf {
     double sig = 0;
     double texup = 0;
     double compile = 0;
+    double pso = 0;  // breakdown-recomp patch: CreateGraphicsPipelineState (vkd3d-proton builds a Vulkan pipeline there)
     double clear = 0;
     double copy = 0;
     double present = 0;
@@ -1773,6 +1776,19 @@ ID3DBlob* D3D12Backend::Compile(const std::string& src, const char* entry, const
     hash = Hash(src.data(), src.size(), entry_seed);
     auto it = blobs_.find(hash);
     if (it != blobs_.end()) return it->second.Get();
+    // breakdown-recomp patch: XBE_SHADER_SOURCES=<folder> writes each new source there as <hash>.hlsl, its entry
+    // point and profile on the first line, to check them all with another compiler (Wine's, which Proton uses)
+    static const char* sources = std::getenv("XBE_SHADER_SOURCES");
+    if (sources && *sources) {
+        char name[48];
+        std::snprintf(name, sizeof(name), "%016llx.hlsl", static_cast<unsigned long long>(hash));
+        std::filesystem::path p = std::filesystem::path(sources) / name;
+        std::error_code ec;
+        if (!std::filesystem::exists(p, ec)) {
+            std::filesystem::create_directories(sources, ec);
+            std::ofstream(p, std::ios::binary) << "// " << entry << " " << profile << "\n" << src;
+        }
+    }
     ComPtr<ID3DBlob> code;
     std::filesystem::path cached;
     if (!ShaderCacheDir().empty()) {
@@ -2058,7 +2074,10 @@ ID3D12PipelineState* D3D12Backend::EnsurePipeline(const PsoKey& k, ID3DBlob* vs,
     if (k.topo == uint32_t(Topology::Points)) ExpandPoints(d, k.sprite);
     ComPtr<ID3D12PipelineState> pso;
     g_perf.psos++;
-    if (FAILED(dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) LOGE("d3d12: pipeline creation failed");
+    {
+        PerfScope perf_pso{g_perf.pso};
+        if (FAILED(dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) LOGE("d3d12: pipeline creation failed");
+    }
     psos_[h] = pso;
     return pso.Get();
 }
@@ -4269,6 +4288,33 @@ void LogPerf() {
     static PerfClock::time_point perf_start = PerfClock::now();
     static uint64_t perf_frames = 0;
     perf_frames++;
+    // breakdown-recomp patch: a frame that took over 40 ms (XBE_LONG_FRAME_MS) is logged with the shaders and pipelines
+    // made in it, to tell a pipeline or shader build (stutter on a first visit) from anything else
+    {
+        static const double long_ms = [] {
+            const char* v = std::getenv("XBE_LONG_FRAME_MS");
+            return v && *v ? std::atof(v) : 40.0;
+        }();
+        static PerfClock::time_point last = PerfClock::now();
+        static uint64_t frame = 0, last_shaders = 0, last_cached = 0, last_psos = 0;
+        static double last_compile = 0, last_pso = 0;
+        frame++;
+        double ms = PerfMs(last);
+        last = PerfClock::now();
+        const Perf& p = g_perf;
+        if (ms > long_ms)
+            LOGR("perf: long frame %llu: %.1f ms, %llu shaders compiled (%.1f ms), %llu from the disk cache, %llu psos "
+                 "(%.1f ms)",
+                 (unsigned long long)frame, ms, (unsigned long long)(p.shaders - last_shaders), p.compile - last_compile,
+                 (unsigned long long)(p.shaders_cached - last_cached), (unsigned long long)(p.psos - last_psos),
+                 p.pso - last_pso);
+        bool reset = PerfMs(perf_start) >= 1000.0;  // g_perf starts again below
+        last_shaders = reset ? 0 : p.shaders;
+        last_cached = reset ? 0 : p.shaders_cached;
+        last_psos = reset ? 0 : p.psos;
+        last_compile = reset ? 0 : p.compile;
+        last_pso = reset ? 0 : p.pso;
+    }
     double el = PerfMs(perf_start);
     if (el >= 1000.0) {
         Perf& p = g_perf;
@@ -4290,11 +4336,11 @@ void LogPerf() {
              g_perf_sync_late.exchange(0) / n);
         LOGR("perf: per frame %.0f draws (%.0f raw) %.0fk verts %.1f MB upload %.1f overflow | %.0f checks %.2f MB "
              "hashed | %.1f tex uploads %.2f MB, %.1f new tex, %.1f new targets, %.1f target uploads, %.1f shrinks, "
-             "%.1f read-backs %.1f late | %llu shaders compiled, %llu from the disk cache, %llu psos this second",
+             "%.1f read-backs %.1f late | %llu shaders compiled, %llu from the disk cache, %llu psos (%.1f ms) this second",
              p.draws / n, p.raw / n, p.verts / n / 1000.0, p.upload / n / 1048576.0, p.overflow / n, p.sigs / n,
              p.sig_bytes / n / 1048576.0, p.texups / n, p.texup_bytes / n / 1048576.0, p.newtex / n,
              p.targets / n, p.rtups / n, p.shrinks / n, p.syncs / n, p.lates / n,
-             (unsigned long long)p.shaders, (unsigned long long)p.shaders_cached, (unsigned long long)p.psos);
+             (unsigned long long)p.shaders, (unsigned long long)p.shaders_cached, (unsigned long long)p.psos, p.pso);
         g_perf = Perf{};
         perf_start = PerfClock::now();
         perf_frames = 0;

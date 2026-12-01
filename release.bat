@@ -33,6 +33,7 @@ rem the import library of MechAssault.exe, which the game DLL links against on t
 copy /y "%OUT%\compiler\MechAssault.lib" "%PKG%\resources\runtime\compiler\" >nul || (echo MechAssault.lib missing from %OUT%\compiler & exit /b 1)
 rem xbe_recomp.exe is linked statically as well; older builds needed the VC runtime beside it
 if not exist "%OUT%\compiler\xbe_recomp.exe" (echo compiler\xbe_recomp.exe missing & exit /b 1)
-where 7z >nul 2>nul || (echo 7-Zip not found: the package folder is ready, zip it by hand: %PKG% & exit /b 0)
-7z a "%GAME_EXE%.zip" "%OUT%\package\%GAME_EXE%" >nul || exit /b 1
-echo %GAME_EXE%.zip written from %PKG%
+rem breakdown-recomp: the zip is written by tools\make_zip.ps1: entry names with "/" and Unix permissions, so Linux
+rem unzip, Ark and bsdtar unpack it as Windows does (Steam Deck players run it under Proton). Compress-Archive in
+rem Windows PowerShell 5.1 writes "\" in entry names, which unzip turns into folders nothing inside can be opened from.
+powershell -NoProfile -ExecutionPolicy Bypass -File tools\make_zip.ps1 "%PKG%" "%OUT%\%GAME_EXE%.zip" || exit /b 1
