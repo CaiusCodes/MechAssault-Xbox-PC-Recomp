@@ -2185,10 +2185,8 @@ HLE_STDCALL(D3DDevice_BeginPushBuffer, 1) {
             // breakdown-recomp patch: emptied, not replaced, so its vectors keep their capacity for the next recording
             cap.fn = nullptr;
             cap.name = nullptr;
-            cap.input = -1;
             cap.stack.clear();
             cap.copies.clear();
-            cap.deferred.clear();
             g_captured_free.push_back(i);
         }
         it->second.clear();
