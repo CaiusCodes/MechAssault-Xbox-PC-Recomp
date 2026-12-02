@@ -3,9 +3,11 @@
 #include "build_info.h"  // MECHASSAULT_DESCRIBE, written at every build (cmake/build_info.cmake)
 #include "core/game_import.h"
 #include "core/input.h"
+#include "core/log.h"
 #include "gpu/backend.h"  // SetPipelineStage
 
 #include <cctype>
+#include <cstdlib>
 #include <string>
 
 #include <imgui.h>
@@ -74,16 +76,19 @@ void Pad(int port, input::Pad& pad) {
     if (port == 0) mechassault::RecordPad(pad);  // for F8 bug marks
 }
 
-// pipeline recipes (gpu::SetPipelineStage): a mission's or multiplayer map's .mgf opening names the stage, so its
-// recorded shaders and pipelines are built on worker threads while it loads (stutter under Proton, the Steam Deck)
+// pipeline recipes (gpu::SetPipelineStage): the part of the game now loading names the stage, so its recorded shaders
+// and pipelines are built on worker threads while it loads (stutter under Proton, the Steam Deck). MechAssault keeps
+// each level's data in a file on the utility drive, z:\<8 hex digits>.cache (copied there from the level's .mgf on
+// the disc; Control.cache indexes them), and opens it as the level loads: its name is the stage.
 void FileOpened(const std::string& path) {
+    if (std::getenv("XBE_OPENLOG")) LOGR("file opened: %s", path.c_str());
     size_t slash = path.find_last_of("\\/");
     std::string base = path.substr(slash == std::string::npos ? 0 : slash + 1);
     for (char& c : base) c = char(std::tolower(static_cast<unsigned char>(c)));
-    if (base.size() < 5 || base.compare(base.size() - 4, 4, ".mgf") != 0) return;
-    base.resize(base.size() - 4);
-    if (base == "common" || base == "text" || base == "movies") return;  // opened at boot and kept
-    gpu::SetPipelineStage(base);
+    if (base.size() != 14 || base.compare(8, 6, ".cache") != 0) return;  // control.cache, other files
+    base.resize(8);
+    if (base.find_first_not_of("0123456789abcdef") != std::string::npos) return;
+    gpu::SetPipelineStage("z" + base);
 }
 
 }  // namespace
