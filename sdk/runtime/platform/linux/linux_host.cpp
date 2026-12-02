@@ -2,6 +2,7 @@
 // Windows app layer that have no Linux counterpart yet
 #include "platform/linux/linux_host.h"
 
+#include <cctype>
 #include <cstdio>
 #include <mutex>
 
@@ -45,7 +46,9 @@ app::Mode DesktopMode() {
 }
 
 void SetWindowIcon(SDL_Window* w) {
-    std::filesystem::path png = app::ExeDir() / "resources" / "breakdown.png";
+    std::string name = app::GameName();
+    for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
+    std::filesystem::path png = app::ExeDir() / "resources" / (name + ".png");  // mechassault-recomp patch
     if (SDL_Surface* s = SDL_LoadPNG(png.string().c_str())) {
         SDL_SetWindowIcon(w, s);
         SDL_DestroySurface(s);

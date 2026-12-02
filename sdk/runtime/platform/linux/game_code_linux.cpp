@@ -1,6 +1,6 @@
 // breakdown-recomp patch (native Linux build): the recompiled game code built on the player's PC, as app/game_code.cpp
 // does on Windows. xbe_recomp translates the player's xbe to C++, clang compiles it and ld.lld links it into
-// resources/runtime/libBreakdown-code.so, all from resources/runtime/compiler. The executable is linked against that
+// resources/runtime/lib<game>-code.so, all from resources/runtime/compiler. The executable is linked against that
 // library by name (a stand-in with the same names and no game code ships in lib/), so a start that finds no library of
 // its own, or one built from another xbe or for another executable, builds it and starts itself again. Finished
 // objects are kept: a closed window or a crash loses only the files in progress.
@@ -51,12 +51,18 @@ constexpr const char* kClangFlags[] = {
     "-DNDEBUG", "-DX86_GAME_CODE", "-nostdinc", "-nostdinc++", "-w"};
 constexpr uint64_t kJobMemory = 512ull << 20;  // a compiler's peak on the biggest file is about half of this
 constexpr uint64_t kDiskNeeded = 1ull << 30;
-constexpr const char* kLibrary = "libBreakdown-code.so";
+// mechassault-recomp patch: lib<name>-code.so, the name the executable was linked against (XbeRecompLinux.cmake)
+const std::string& LibraryName() {
+    static const std::string n = "lib" + app::GameName() + "-code.so";
+    return n;
+}
+#define kLibrary LibraryName().c_str()
 
 struct Image {
     std::string exe;  // the executable it serves, from GameInfo::images
     std::string xbe;
     fs::path config;
+    fs::path entry;  // mechassault-recomp patch: the config to recompile from (main.toml includes game.toml)
 };
 
 fs::path CompilerDir() { return app::Paths().runtime / "compiler"; }
@@ -74,21 +80,42 @@ bool Fail(const std::string& what) {
     return false;
 }
 
-fs::path ConfigFor(const std::string& xbe) {
+// the config in compiler/config whose [xbe] path is this xbe; entry gets the config that includes it, if any
+// (mechassault-recomp patch, as app/game_code.cpp: main.toml includes game.toml and the title's hand-checked symbols
+// and hooks; building from game.toml alone made a library that crashed in DirectSound)
+fs::path ConfigFor(const std::string& xbe, fs::path* entry = nullptr) {
     std::error_code ec;
+    std::vector<std::pair<fs::path, toml::table>> configs;
     for (auto& e : fs::directory_iterator(CompilerDir() / "config", ec)) {
         try {
-            toml::table t = toml::parse_file(e.path().string());
-            if (fs::path(t["xbe"]["path"].value_or(std::string())).filename() == xbe) return e.path();
+            configs.push_back({e.path(), toml::parse_file(e.path().string())});
         } catch (const toml::parse_error&) {
         }
     }
-    return {};
+    fs::path found;
+    for (auto& [path, t] : configs)
+        if (fs::path(t["xbe"]["path"].value_or(std::string())).filename() == xbe) found = path;
+    fs::path own = found;
+    for (int depth = 0; !found.empty() && depth < 4; depth++) {
+        fs::path parent;
+        for (auto& [path, t] : configs)
+            if (auto inc = t["includes"].as_array())
+                for (auto& i : *inc)
+                    if (i.value_or(std::string()) == found.filename().string()) parent = path;
+        if (parent.empty()) break;
+        found = parent;
+    }
+    if (entry) *entry = found;
+    return own;
 }
 
 std::vector<Image> Images() {
     std::vector<Image> images;
-    for (auto& [xbe, exe] : app::kGame.images) images.push_back({exe, xbe, ConfigFor(xbe)});
+    for (auto& [xbe, exe] : app::kGame.images) {
+        Image image{exe, xbe, {}, {}};
+        image.config = ConfigFor(xbe, &image.entry);
+        images.push_back(image);
+    }
     return images;
 }
 
@@ -214,7 +241,7 @@ bool Translate(std::vector<Target>& targets, Processes& run) {
         fs::path work = WorkDir(t.image);
         fs::path xbe = work / t.image.xbe;
         std::ofstream(xbe, std::ios::binary).write(reinterpret_cast<const char*>(t.xbe.data()), std::streamsize(t.xbe.size()));
-        std::vector<std::string> argv{(CompilerDir() / "xbe_recomp").string(), t.image.config.string(), xbe.string(),
+        std::vector<std::string> argv{(CompilerDir() / "xbe_recomp").string(), t.image.entry.string(), xbe.string(),
                                       work.string(), "--xdk", (CompilerDir() / "xdk").string()};
         if (run.Start(argv, work) <= 0) return Fail("xbe_recomp could not be started.");
     }
@@ -416,16 +443,15 @@ bool PrepareGameCode(const GameFiles& game) {
         if (!built) {
             if (Testing()) TestEnd("the game code could not be built");
             else if (!linuxhost::Failure().empty())
-                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Breakdown", linuxhost::Failure().c_str(), nullptr);
+                SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, app::GameName().c_str(), linuxhost::Failure().c_str(), nullptr);
             return false;
         }
         linuxhost::Restart();
     }
     if (!dispatch::Load({})) {
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Breakdown",
-                                 "The game's code did not load. Delete resources/runtime/libBreakdown-code.so and start "
-                                 "the game again to build it anew.",
-                                 nullptr);
+        std::string text = "The game's code did not load. Delete resources/runtime/" + LibraryName() +
+                           " and start the game again to build it anew.";
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, app::GameName().c_str(), text.c_str(), nullptr);
         return false;
     }
     return true;

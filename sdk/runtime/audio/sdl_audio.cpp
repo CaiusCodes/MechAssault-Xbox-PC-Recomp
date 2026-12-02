@@ -10,6 +10,7 @@
 #include "audio/audio.h"
 #include "app/app.h"
 #include "core/log.h"
+#include "platform/linux/linux_host.h"  // app::Testing
 
 namespace audio {
 

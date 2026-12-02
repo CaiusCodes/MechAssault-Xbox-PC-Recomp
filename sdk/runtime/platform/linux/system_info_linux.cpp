@@ -58,7 +58,7 @@ std::vector<std::string> SystemSummary() {
     std::time_t now = std::time(nullptr);
     char date[32] = {};
     std::strftime(date, sizeof(date), "%Y-%m-%d %H:%M:%S", std::localtime(&now));
-    line("%ls %ls (%s), %s, native Linux build", kGame.title, kGame.version ? kGame.version : L"(no version)", IMAGE_XBE,
+    line("%ls %s (%s), %s, native Linux build", kGame.title, *kGame.version ? kGame.version : "(no version)", IMAGE_XBE,
          date);
     line("Path: %s%s", ExeDir().c_str(), Paths().portable ? " (release)" : " (build folder)");
     line("OS: %s", OsVersion().c_str());

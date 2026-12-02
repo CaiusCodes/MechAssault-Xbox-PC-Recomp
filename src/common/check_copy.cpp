@@ -1,3 +1,5 @@
+// mechassault-recomp patch (native Linux build): --check-copy belongs to the Windows exe (main.cpp, setup.cpp)
+#ifdef _WIN32
 // mechassault-recomp: MechAssault.exe --check-copy [default.xbe, game folder or disc image]: what release a player's
 // copy is, written to MechAssault-copy-check.txt on the Desktop (MECHASSAULT_REPORT_DIR for tests) and opened in
 // Notepad. Without a path it asks for one. It only reads. This replaces the PowerShell script the .bat used to carry,
@@ -291,3 +293,5 @@ int CheckCopyCommand(const std::wstring& arg, bool open) {
 }
 
 }  // namespace mechassault
+
+#endif

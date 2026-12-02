@@ -167,7 +167,7 @@ void SDLCALL OnPicked(void* user, const char* const* files, int) {
 // dialog, checked, then imported with its progress
 bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
     Ui ui;
-    if (!ui.Open("Breakdown setup")) return false;
+    if (!ui.Open((app::GameName() + " setup").c_str())) return false;
     fs::path here = app::ExeDir();
     std::vector<fs::path> found = gameimport::Candidates(here, profile);
     fs::path source = found.empty() ? fs::path() : found.front();
@@ -192,7 +192,7 @@ bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
         if (importing == 2) done = true;
         bool open = ui.Frame([&] {
             if (importing == 1 || importing == 2) {
-                ImGui::TextUnformatted("Importing your copy of Breakdown");
+                ImGui::Text("Importing your copy of %s", app::GameName().c_str());
                 Dim(source.string());
                 ImGui::Spacing();
                 uint64_t total = progress.total.load();
@@ -205,8 +205,8 @@ bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
                 Dim(current);
                 return;
             }
-            ImGui::TextWrapped("Breakdown needs your copy of the game. Choose the folder that holds default.xbe, or a "
-                               "disc image (.iso). It is copied into the game's own folder; the original is left as it is.");
+            ImGui::TextWrapped("%s needs your copy of the game. Choose the folder that holds default.xbe, or a "
+                               "disc image (.iso). It is copied into the game's own folder; the original is left as it is.", app::GameName().c_str());
             ImGui::Spacing();
             if (importing == 3) {
                 ImGui::PushStyleColor(ImGuiCol_Text, kRedHover);
@@ -265,7 +265,7 @@ bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
 // the game code's build behind a window with its stage, a bar and the time left; true built
 bool RunBuildWindow(const app::GameFiles& game) {
     Ui ui;
-    if (!ui.Open("Breakdown")) return BuildGameCode(game);  // no window: the build all the same
+    if (!ui.Open(app::GameName().c_str())) return BuildGameCode(game);  // no window: the build all the same
     GameCodeProgress& p = Progress();
     std::atomic<int> state{0};  // 0 running, 1 built, 2 failed
     std::thread worker([&] { state = BuildGameCode(game) ? 1 : 2; });

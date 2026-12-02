@@ -9,6 +9,7 @@
 #include <unistd.h>
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -102,7 +103,7 @@ void ApplyNow() {
 void ShowWindowNow() {
     if (!g_window) return;
     SDL_ShowWindow(g_window);
-    if (!Testing()) SDL_RaiseWindow(g_window);
+    if (!Testing() && !Background()) SDL_RaiseWindow(g_window);
 }
 
 // the game's own window hook (GameInfo::message) takes Win32 messages: the keys it asks about are passed on so
@@ -298,18 +299,11 @@ bool WaitDisplayVBlank() { return false; }
 double DisplayHz() { return linuxhost::RefreshRate(); }
 int VBlankEvery() { return 0; }
 
-namespace {
-std::atomic<uint32_t> g_title_fps{0};
-}  // namespace
-
-void SetTitleFps(uint32_t fps) { g_title_fps.store(fps, std::memory_order_relaxed); }
-
 void Pace() {
     using clock = std::chrono::steady_clock;
     static clock::time_point next = clock::now();
     uint32_t cap = Get().fps_cap;
     if (cap == kFpsCapRefresh) cap = uint32_t(linuxhost::RefreshRate() + 0.5);
-    if (uint32_t title = g_title_fps.load(std::memory_order_relaxed); cap && title > cap) cap = title;
     auto now = clock::now();
     if (!cap) {
         next = now;
@@ -337,14 +331,20 @@ int main(int argc, char** argv) {
     // Deck, GoldenEye's port found); X11 otherwise, and under gamescope (Game Mode) which offers X11
     if (!std::getenv("SDL_VIDEO_DRIVER") && std::getenv("WAYLAND_DISPLAY") && !std::getenv("GAMESCOPE_WAYLAND_DISPLAY"))
         SDL_SetHint(SDL_HINT_VIDEO_DRIVER, "wayland,x11");
-    SDL_SetHint(SDL_HINT_APP_ID, "breakdown-recomp");
-    SDL_SetHint(SDL_HINT_APP_NAME, "Breakdown");
+    // mechassault-recomp patch: the game's own name
+    const std::string name = app::GameName();
+    std::string app_id = name + "-recomp";
+    for (char& c : app_id) c = char(std::tolower(static_cast<unsigned char>(c)));
+    SDL_SetHint(SDL_HINT_APP_ID, app_id.c_str());
+    SDL_SetHint(SDL_HINT_APP_NAME, name.c_str());
 
     bool relaunched = app::HasArg("--relaunched");
     std::string log = app::kGame.log;
     if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
     if (app::Testing()) log += "-test";
     logx::Init((app::Testing() ? app::TestOut() : app::Paths().logs).string(), log, relaunched);
+    // mechassault-recomp patch: the build first
+    LOGR("%s %s, native Linux build", app::kGame.log, *app::kGame.version ? app::kGame.version : "(no version: built outside git)");
     app::Load();
     if (app::kGame.init) app::kGame.init();
 
@@ -357,7 +357,7 @@ int main(int argc, char** argv) {
             if (args[i] != "--import") continue;
             gameimport::Check check = gameimport::Inspect(args[i + 1], *profile);
             if (!check.ok) {
-                std::fprintf(stderr, "Breakdown: %s cannot be imported: %s %s\n", args[i + 1].c_str(),
+                std::fprintf(stderr, "%s: %s cannot be imported: %s %s\n", name.c_str(), args[i + 1].c_str(),
                              check.problem.c_str(), check.fix.c_str());
                 return 1;
             }
@@ -366,7 +366,7 @@ int main(int argc, char** argv) {
             gameimport::Progress progress;
             std::string error;
             if (!gameimport::Import(args[i + 1], app::Paths().game, *profile, progress, error)) {
-                std::fprintf(stderr, "Breakdown: the import failed: %s\n", error.c_str());
+                std::fprintf(stderr, "%s: the import failed: %s\n", name.c_str(), error.c_str());
                 return 1;
             }
             std::printf("Imported into %s\n", app::Paths().game.c_str());
@@ -379,7 +379,7 @@ int main(int argc, char** argv) {
             have_game = true;
         }
         if (app::Testing() && !imported) {
-            LOGR("test: the game is not imported: start Breakdown normally once first");
+            LOGR("test: the game is not imported: start the game normally once first");
             app::TestEnd("not set up: start the game normally once first");
             return 2;
         }
@@ -393,14 +393,14 @@ int main(int argc, char** argv) {
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_EVENTS)) {
         LOGE("SDL video failed to start: %s", SDL_GetError());
-        std::fprintf(stderr, "Breakdown: no display (%s)\n", SDL_GetError());
+        std::fprintf(stderr, "%s: no display (%s)\n", name.c_str(), SDL_GetError());
         return 1;
     }
     app::g_event_apply = SDL_RegisterEvents(2);
     app::g_event_open = app::g_event_apply + 1;
     LOGR("display: SDL video driver %s", SDL_GetCurrentVideoDriver());
 
-    std::string title = "Breakdown";
+    std::string title = name;
     if (app::Instance()) title += " [" + std::to_string(app::Instance()) + "]";
     if (app::Testing()) title += " [test]";
     app::g_window = SDL_CreateWindow(title.c_str(), 1280, 720,
@@ -426,14 +426,14 @@ int main(int argc, char** argv) {
 
     input::Init();
     if (app::kGame.window) app::kGame.window(app::g_window);
-    std::filesystem::path hdd = app::Paths().saves;
+    std::filesystem::path hdd = app::SavesDir();  // mechassault-recomp patch: the player's save location
     if (app::Instance() > 1) hdd += std::to_string(app::Instance());
     if (app::Testing()) hdd = app::TestOut() / "hdd";
     if (app::Testing()) app::TestStart();
     if (!kernel::Boot(std::move(game.xbe), IMAGE_XBE, game.dir.string(), hdd.string())) {
         app::TestEnd("the game failed to start");
         if (app::Testing()) return 1;
-        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, "Breakdown",
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, name.c_str(),
                                  "The game failed to start, see the log in the logs folder.", app::g_window);
         return 1;
     }

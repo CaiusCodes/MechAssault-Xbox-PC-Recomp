@@ -141,6 +141,43 @@ void LogSettings() {
         if (!line.empty()) LOGR("  %s", line.c_str());
 }
 
+#ifndef _WIN32
+// mechassault-recomp patch (native Linux build): SDL's displays; a display's "device" is its name
+std::vector<Monitor> Monitors() {
+    std::vector<Monitor> list;
+    int n = 0;
+    SDL_DisplayID* ids = SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetDisplays(&n) : nullptr;
+    for (int i = 0; ids && i < n; i++) {
+        Monitor m{};
+        const char* name = SDL_GetDisplayName(ids[i]);
+        m.device = name ? name : "Display " + std::to_string(i + 1);
+        m.number = uint32_t(i + 1);
+        if (const SDL_DisplayMode* d = SDL_GetDesktopDisplayMode(ids[i])) {
+            m.width = uint32_t(d->w * d->pixel_density);
+            m.height = uint32_t(d->h * d->pixel_density);
+        }
+        m.primary = ids[i] == SDL_GetPrimaryDisplay();
+        list.push_back(m);
+    }
+    SDL_free(ids);
+    return list;
+}
+
+// the chosen display's SDL_DisplayID as a pointer, the window's (or the primary) when none is chosen or found
+void* ChosenMonitor() {
+    const std::string& want = Get().monitor;
+    int n = 0;
+    SDL_DisplayID found = 0;
+    if (SDL_DisplayID* ids = SDL_WasInit(SDL_INIT_VIDEO) ? SDL_GetDisplays(&n) : nullptr) {
+        for (int i = 0; i < n && !want.empty(); i++)
+            if (const char* name = SDL_GetDisplayName(ids[i]); name && want == name) found = ids[i];
+        SDL_free(ids);
+    }
+    if (!found && Window()) found = SDL_GetDisplayForWindow(static_cast<SDL_Window*>(Window()));
+    if (!found && SDL_WasInit(SDL_INIT_VIDEO)) found = SDL_GetPrimaryDisplay();
+    return reinterpret_cast<void*>(uintptr_t(found));
+}
+#else
 std::vector<Monitor> Monitors() {
     std::vector<Monitor> list;
     EnumDisplayMonitors(
@@ -193,6 +230,7 @@ void* ChosenMonitor() {
     }
     return found ? found : MonitorFromWindow(static_cast<HWND>(Window()), MONITOR_DEFAULTTOPRIMARY);
 }
+#endif
 
 Mode Desktop() {
 #ifndef _WIN32

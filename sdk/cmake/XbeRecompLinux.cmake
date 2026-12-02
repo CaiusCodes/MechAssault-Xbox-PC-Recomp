@@ -5,8 +5,8 @@
 #
 # Two layouts:
 # - development (default): the recompiled game code from generated/<game_dir> is linked into the executable.
-# - XBE_LINUX_GAME_SO=ON, the release: the executable is linked against libBreakdown-code.so by name, and the game
-#   code is built on the player's PC into resources/runtime/libBreakdown-code.so (platform/linux/game_code_linux.cpp)
+# - XBE_LINUX_GAME_SO=ON, the release: the executable is linked against lib<target>-code.so by name, and the game
+#   code is built on the player's PC into resources/runtime/lib<target>-code.so (platform/linux/game_code_linux.cpp)
 #   with the compiler folder made here (clang and ld.lld from XBE_LINUX_TOOLCHAIN, xbe_recomp, the configs and
 #   headers). A stand-in library with the game code's names and none of its code (made from generated/<game_dir>/
 #   imports.def) goes to lib/, and is what loads until the player's is built.
@@ -25,7 +25,7 @@ find_path(VKD3D_SHADER_INCLUDE vkd3d_shader.h PATHS ${VKD3D_DIR}/include/vkd3d R
 find_path(VULKAN_INCLUDE vulkan/vulkan.h REQUIRED)  # headers only: vkd3d-proton and SDL load libvulkan
 
 function(add_xbe_image target xbe config partitions game_dir)
-    set(GEN ${CMAKE_CURRENT_SOURCE_DIR}/generated/${game_dir})
+    set(GEN ${XBE_GENERATED_DIR}/${game_dir})  # mechassault-recomp patch: XBE_GENERATED_DIR (XbeRecomp.cmake)
     set(GEN_SOURCES ${GEN}/x86_func_mapping.cpp)
     math(EXPR last "${partitions} - 1")
     foreach(i RANGE ${last})
@@ -38,19 +38,19 @@ function(add_xbe_image target xbe config partitions game_dir)
     foreach(f ${needed})
         if(NOT EXISTS ${f})
             message(FATAL_ERROR "${f} is missing: the Linux build takes what the Windows build generated "
-                                "(generated/${game_dir})")
+                                "(${XBE_GENERATED_DIR}/${game_dir})")
         endif()
     endforeach()
     file(GLOB GAME_SOURCES CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/src/${game_dir}/*.cpp)
     # the xbe's SHA-1: the executable checks the game it finds is the release it was made from (XBE_SHA1 when the xbe
     # is not in assets/ on this machine)
-    set(xbe_file ${CMAKE_CURRENT_SOURCE_DIR}/assets/${xbe})
+    set(xbe_file ${XBE_ASSETS_DIR}/${xbe})  # mechassault-recomp patch: XBE_ASSETS_DIR
     if(XBE_SHA1)
         set(xbe_sha1 ${XBE_SHA1})
     elseif(EXISTS ${xbe_file})
         file(SHA1 ${xbe_file} xbe_sha1)
     else()
-        message(FATAL_ERROR "assets/${xbe} is missing: give its SHA-1 as XBE_SHA1")
+        message(FATAL_ERROR "${xbe_file} is missing: give its SHA-1 as XBE_SHA1")
     endif()
     set(XBE_HASH ${CMAKE_CURRENT_BINARY_DIR}/${target}_xbe.cpp)
     file(CONFIGURE OUTPUT ${XBE_HASH} CONTENT "extern const char kImageSha1[] = \"${xbe_sha1}\";\n")

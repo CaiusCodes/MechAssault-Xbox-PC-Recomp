@@ -656,6 +656,10 @@ void DisplayPage(Settings& s, const Settings& before) {
     for (auto& m : modes) res.push_back({std::to_string(m.w) + " x " + std::to_string(m.h), m});
     Resolution cur{s.width, s.height};
     if (!cur.w || !cur.h) {
+#ifndef _WIN32
+        Mode desk = Desktop();  // mechassault-recomp patch (native Linux build)
+        cur = {desk.width, desk.height};
+#else
         MONITORINFOEXW mi{};
         mi.cbSize = sizeof(mi);
         DEVMODEW dm{};
@@ -663,6 +667,7 @@ void DisplayPage(Settings& s, const Settings& before) {
         if (GetMonitorInfoW(static_cast<HMONITOR>(ChosenMonitor()), &mi) &&
             EnumDisplaySettingsW(mi.szDevice, ENUM_REGISTRY_SETTINGS, &dm))
             cur = {dm.dmPelsWidth, dm.dmPelsHeight};
+#endif
     }
     if (RowChoice<Resolution>("Resolution", cur, res,
                               "The size of the window or screen. How sharp the game is drawn is Render resolution, "
