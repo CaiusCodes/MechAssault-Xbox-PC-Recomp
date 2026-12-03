@@ -94,7 +94,7 @@ saying which release it is; `MechAssault.exe --check-copy` checks any `default.x
 3. The host picks **Multiplayer > System Link**, a profile, then creates a game; the others find it in the Games List.
 
 To join by address instead, enter the host's public address in **F1 > Network > Join address**; the host forwards
-UDP ports 1000-1002. Windows Firewall may ask to allow MechAssault the first time a game is hosted or joined. Xbox
+UDP ports 21000-21002. Windows Firewall may ask to allow MechAssault the first time a game is hosted or joined. Xbox
 Live is gone and stays greyed out.
 
 ![MechAssault Split-screen](docs/screenshots/splitscreen.jpg)

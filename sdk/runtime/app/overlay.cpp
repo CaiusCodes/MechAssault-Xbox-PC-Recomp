@@ -777,7 +777,7 @@ void NetworkPage(Settings& s) {
         s.join_ip = join;
         Changed();
     }
-    Hint("To join a host over the internet without a virtual LAN. The host forwards UDP ports 1000 to 1002. Host and "
+    Hint("To join a host over the internet without a virtual LAN. The host forwards UDP ports 21000 to 21002. Host and "
          "join from the game's own Multiplayer > System Link.");
     if (kGame.menu) kGame.menu();  // the game's rows on this page (online games)
 }

@@ -42,10 +42,10 @@ Multiplayer
 -----------
 System Link works on a LAN, and over the internet three ways, all from the game's own Multiplayer > System Link:
   - a virtual LAN (Radmin VPN, ZeroTier, Hamachi, Tailscale): pick its adapter in F1 > Network;
-  - a direct address: the host's public address in F1 > Network > Join address (the host forwards UDP 1000-1002);
+  - a direct address: the host's public address in F1 > Network > Join address (the host forwards UDP 21000-21002);
   - online games (the setup's "Online games"; switched on once its game list service is online, not yet in
     0.5): games hosted with it on show up in everyone's System Link list.
-    Hosting needs a router with UPnP on (the game opens UDP 1000-1002 while it plays online) or those ports forwarded.
+    Hosting needs a router with UPnP on (the game opens UDP 21000-21002 while it plays online) or those ports forwarded.
 Xbox Live itself is gone and stays greyed out.
 A new display mode or resolution asks to be kept and goes back by itself after 15 seconds.
 

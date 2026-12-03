@@ -33,10 +33,10 @@ Plain text, described at the top of `worker.js`: `POST /v1/host`, `POST /v1/unho
 
 ## What players need
 
-- **A router with UPnP on** (most home routers): the game opens its UDP ports 1000 to 1002 on the router while it hosts
+- **A router with UPnP on** (most home routers): the game opens its UDP ports 21000 to 21002 on the router while it hosts
   or searches, and closes them a minute after. MechAssault's host announces its game by broadcast rather than
   answering searches, so the host is told who is searching and sends its announcements to them too; a joiner's
-  router has to let those in. Without UPnP, forward UDP 1000 to 1002 to the PC by hand. Windows Firewall asks once
+  router has to let those in. Without UPnP, forward UDP 21000 to 21002 to the PC by hand. Windows Firewall asks once
   to let MechAssault through.
 - A player on a strict network (some mobile and carrier connections) cannot host for internet players; virtual LAN
   (Radmin VPN, ZeroTier, Tailscale) still works for them.
