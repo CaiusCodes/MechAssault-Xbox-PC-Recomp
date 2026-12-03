@@ -18,6 +18,7 @@ First start
    MechAssault (USA) Rev 1 is the release this version supports. Your own image or folder is only read, never
    changed. Without a desktop (Steam Deck Game Mode) import once from desktop mode, or run
    ./MechAssault --import /path/to/your/copy
+   which imports, builds the game's code for your PC and exits; the next start goes straight into the game.
 4. The game's code is then built for your PC from your copy (a few minutes on a Steam Deck; this happens once), and
    the game starts.
 

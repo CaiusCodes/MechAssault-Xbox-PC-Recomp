@@ -38,6 +38,7 @@
 #include "image_symbols.h"
 #include "kernel/kernel.h"
 #include "platform/linux/linux_host.h"
+#include "platform/linux/game_code_linux.h"
 
 namespace app {
 
@@ -364,6 +365,23 @@ int main(int argc, char** argv) {
                 return 1;
             }
             std::printf("Imported into %s\n", app::Paths().game.c_str());
+            // mechassault-recomp patch: --import also builds the game code (without a window) and exits, so the
+            // first start from Steam's Game Mode goes straight into the game
+#ifdef XBE_GAME_CODE_SO
+            app::GameFiles imported;
+            if (!app::FindGame(imported)) return 1;
+            if (linuxhost::NeedsBuild(imported)) {
+                std::printf("Building the game code for this PC (a few minutes, once)...\n");
+                std::fflush(stdout);
+                if (!linuxhost::BuildGameCode(imported)) {
+                    std::fprintf(stderr, "%s: the game code build failed: %s\n", name.c_str(), linuxhost::Failure().c_str());
+                    return 1;
+                }
+            }
+#endif
+            std::printf("Ready: start %s\n", name.c_str());
+            logx::Flush();
+            return 0;
         }
     }
     if (const gameimport::Profile* profile = app::kGame.profile; profile && app::Paths().portable) {

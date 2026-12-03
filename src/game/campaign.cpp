@@ -10,6 +10,7 @@
 // Continue plays the ending; the game saves the profile as it always does. Progress already further along is left as
 // it is.
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <iterator>
 
@@ -71,6 +72,28 @@ bool Is(uint32_t va, const char* s) { return std::strncmp(reinterpret_cast<const
 }  // namespace
 
 void MechAssaultUnlockCampaign(X86Context&, uint8_t*) {
+    // test aid (pipeline recipe sweeps): XBE_CAMPAIGN_NODE=<node> (LEVEL05, ...) makes that node the one being played,
+    // every node before it played, so the mission select's first entry (Continue) plays it
+    if (const char* want = std::getenv("XBE_CAMPAIGN_NODE"); want && *want) {
+        for (uint32_t n = 0; n < std::size(kNodes); n++) {
+            if (std::strcmp(kNodes[n].name, want) != 0) continue;
+            for (uint32_t i = 0; i < n; i++) {
+                uint32_t e = kPlayed + i * kStride;
+                std::memset(kernel::g_base + e, 0, kStride);
+                Text(e, kNodes[i].name);
+                Text(e + 0x40, kNodes[i].file);
+                kernel::W32(e + 0x90, i + 1);
+            }
+            kernel::W32(kPlayedCount, n);
+            Text(kCurName, kNodes[n].name);
+            Text(kCurFile, kNodes[n].file);
+            kernel::G<uint8_t>(kCurDone) = 0;
+            kernel::W32(kCurCount, n);
+            LOGR("mechassault: test: campaign node %s (XBE_CAMPAIGN_NODE)", want);
+            return;
+        }
+        LOGW("mechassault: test: no campaign node %s", want);
+    }
     if (!mechassault::g_unlock_campaign) return;
     if (Is(kCurName, kEnd.name) || Is(kCurName, "EndCampaign")) return;  // already at the end
     uint32_t played = kernel::R32(kPlayedCount);
