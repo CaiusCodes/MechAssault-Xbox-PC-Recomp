@@ -24,6 +24,8 @@ rm -rf "$P"; mkdir -p "$P/lib" "$P/licenses" "$P/resources/game" "$P/resources/s
 # the executable keeps its symbol table (crash call stacks), not its debug info
 cp "$B/$NAME" "$P/"
 strip --strip-debug "$P/$NAME"
+# the build's RUNPATH also names the build machine's library folders: the player's PC needs only its own two
+patchelf --set-rpath '$ORIGIN/resources/runtime:$ORIGIN/lib' "$P/$NAME"
 cp "$B/lib/lib$NAME-code.so" "$P/lib/"
 cp "$VP"/lib*/x86_64-linux-gnu/libvkd3d-proton-d3d12.so "$VP"/lib*/x86_64-linux-gnu/libvkd3d-proton-d3d12core.so "$P/lib/" 2>/dev/null ||
     cp "$VP"/lib*/libvkd3d-proton-d3d12.so "$VP"/lib*/libvkd3d-proton-d3d12core.so "$P/lib/"

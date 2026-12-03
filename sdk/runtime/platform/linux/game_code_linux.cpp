@@ -449,7 +449,7 @@ bool PrepareGameCode(const GameFiles& game) {
         linuxhost::Restart();
     }
     if (!dispatch::Load({})) {
-        std::string text = "The game's code did not load. Delete resources/runtime/" + LibraryName() +
+        std::string text = "The game's code did not load. Delete resources/runtime/" + linuxhost::LibraryName() +
                            " and start the game again to build it anew.";
         SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, app::GameName().c_str(), text.c_str(), nullptr);
         return false;
