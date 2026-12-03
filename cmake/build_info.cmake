@@ -8,6 +8,14 @@ execute_process(COMMAND git rev-parse --short HEAD WORKING_DIRECTORY "${ROOT}" O
                 OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
 execute_process(COMMAND git status --porcelain --untracked-files=no WORKING_DIRECTORY "${ROOT}" OUTPUT_VARIABLE dirty
                 OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+# a source copy without git (the native Linux build's container): build_describe.txt beside VERSION, written from git by
+# whoever copied the sources (the commit on line 1, git describe --tags --long --always on line 2), so a Windows and a
+# Linux build of the same commit name themselves the same way
+if(NOT commit AND EXISTS "${ROOT}/build_describe.txt")
+    file(STRINGS "${ROOT}/build_describe.txt" lines)
+    list(GET lines 0 commit)
+    list(GET lines 1 describe_file)
+endif()
 if(NOT commit)
     set(commit "local")
 elseif(dirty)
@@ -15,6 +23,9 @@ elseif(dirty)
 endif()
 execute_process(COMMAND git describe --tags --long --always WORKING_DIRECTORY "${ROOT}" OUTPUT_VARIABLE describe
                 OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
+if(NOT describe AND describe_file)
+    set(describe "${describe_file}")
+endif()
 set(pretty "")
 if(describe MATCHES "^(.+)-([0-9]+)-g([0-9a-f]+)$")
     if(CMAKE_MATCH_2 STREQUAL "0")

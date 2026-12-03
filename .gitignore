@@ -38,3 +38,6 @@ settings.toml
 # Rev 1 build (out/build/rev1, XBE_GENERATED_DIR)
 /generated-rev1/
 __pycache__/
+
+# written for source copies without git (cmake/build_info.cmake)
+/build_describe.txt
