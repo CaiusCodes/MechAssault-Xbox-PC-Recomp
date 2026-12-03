@@ -40,7 +40,10 @@ inline int ioctlsocket(SOCKET s, long cmd, u_long* v) {
     int n = 0; int r = ioctl(s, cmd, &n); *v = (u_long)n; return r;
 }
 inline int WSAIoctl(SOCKET, DWORD, void*, DWORD, void*, DWORD, DWORD*, void*, void*) { return 0; }
+#ifndef XBE_COMPAT_SLEEP  // windows.h's stand-in has it too
+#define XBE_COMPAT_SLEEP
 inline void Sleep(DWORD ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+#endif
 struct ws_fd_set { unsigned fd_count; SOCKET fd_array[64]; };
 #define fd_set ws_fd_set
 #undef FD_ZERO

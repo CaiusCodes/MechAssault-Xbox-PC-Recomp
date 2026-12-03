@@ -1263,6 +1263,7 @@ bool D3D12Backend::CreateDevice() {
             LOGR("D3D12 feature level %u_%u", unsigned(fl.MaxSupportedFeatureLevel) >> 12,
                  (unsigned(fl.MaxSupportedFeatureLevel) >> 8) & 0xF);
     }
+#ifdef _WIN32  // the debug layer and DXGI's adapter description are Windows only
     // mechassault-recomp patch: with XBE_D3D12_DEBUG, the debug layer's messages go to the log too (first 200)
     if (GetEnvironmentVariableW(L"XBE_D3D12_DEBUG", nullptr, 0)) {
         ComPtr<ID3D12InfoQueue1> iq;
@@ -1283,6 +1284,7 @@ bool D3D12Backend::CreateDevice() {
         LOGR("D3D12: integrated GPU (%llu MB dedicated), render scale Auto at most 2x",
              (unsigned long long)(ad.DedicatedVideoMemory >> 20));
     }
+#endif
     D3D12_COMMAND_QUEUE_DESC qd{};
     qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
     dev_->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue_));

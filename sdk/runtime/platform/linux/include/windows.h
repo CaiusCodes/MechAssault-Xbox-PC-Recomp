@@ -137,7 +137,10 @@ bool KeyDown(int vk);  // the keyboard and mouse as SDL last saw them
 void Close(void* window);
 }  // namespace win32compat
 
+#ifndef XBE_COMPAT_SLEEP  // winsock2.h's stand-in has it too
+#define XBE_COMPAT_SLEEP
 inline void Sleep(DWORD ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
+#endif
 inline ULONGLONG GetTickCount64() { return SDL_GetTicks(); }
 inline DWORD GetTickCount() { return DWORD(SDL_GetTicks()); }
 inline BOOL QueryPerformanceCounter(LARGE_INTEGER* c) {

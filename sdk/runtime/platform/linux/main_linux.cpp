@@ -137,13 +137,7 @@ void HostKey(int vk, bool repeat) {
         Get().perf_overlay = (Get().perf_overlay + 1) % 3;
         Save();
     }
-    if (vk == 0x77) {  // F8: a play tester marks a bug, and with a capture folder set takes the frame capture too
-        MarkBug();
-        if (!diag::CaptureDir().empty()) {
-            gpu::g_capture = true;
-            gpu::g_capture_log = true;
-        }
-    }
+    if (vk == 0x77) MarkBug();  // F8: a play tester marks a bug
 }
 
 // a Win32 message to the game's window hook (GameInfo::message), made of an SDL event
