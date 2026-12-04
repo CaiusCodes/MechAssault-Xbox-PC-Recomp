@@ -1079,7 +1079,11 @@ void Menu() {
         const update::Status u = update::Current();
         const bool busy = u.state == update::State::Checking || u.state == update::State::Installing ||
                           u.state == update::State::Installed;
-        if (u.state == update::State::Available && update::CanInstall()) {
+        if (update::ByLauncher()) {
+            // mechassault-recomp patch: started by RecompLauncher, which installs each release itself
+            foot_button("##update", "Updates: RecompLauncher",
+                        "RecompLauncher keeps MechAssault up to date: it installs each new version itself.");
+        } else if (u.state == update::State::Available && update::CanInstall()) {
             if (foot_button("##update", "Update to " + u.latest,
                             "Downloads the new version, closes the game and opens the setup, which gets it ready for your "
                             "PC. Your saves, settings and game stay as they are."))

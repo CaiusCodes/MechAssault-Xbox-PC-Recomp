@@ -37,6 +37,10 @@ void OpenPage() {
 }
 // no check of its own: the release page shows the newest version
 void Check() {
+    if (ByLauncher()) {  // mechassault-recomp patch: RecompLauncher installs the releases
+        LOGR("update: %s, no check", kByLauncherText);
+        return;
+    }
     {
         std::lock_guard<std::mutex> l(g_lock);
         g_status.state = State::UpToDate;
@@ -44,7 +48,9 @@ void Check() {
     }
     OpenPage();
 }
-void Install() { OpenPage(); }
+void Install() {
+    if (!ByLauncher()) OpenPage();
+}
 Status Current() {
     std::lock_guard<std::mutex> l(g_lock);
     return g_status;

@@ -405,12 +405,22 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     bool save_report = std::wcsstr(GetCommandLineW(), L"--save-report") != nullptr;
     // and --check-copy [path] ("Check my MechAssault copy.bat", src/common/check_copy.cpp)
     bool check_copy = std::wcsstr(GetCommandLineW(), L"--check-copy") != nullptr;
+    // and --prepare, RecompLauncher's setup step (app/prepare.cpp), logged on its own
+    bool prepare = std::wcsstr(GetCommandLineW(), L"--prepare") != nullptr;
     if (check_updates || install_update || save_report || check_copy) log += "-update";
+    if (prepare) log += "-prepare";
     logx::Init(app::Paths().logs.string(), log, relaunched);  // breakdown-recomp patch: Paths()
+    if (prepare) logx::FileOnly();  // mechassault-recomp patch: RecompLauncher reads its own lines only
     // mechassault-recomp patch: the build first
     LOGR("%s %s", app::kGame.log, *app::kGame.version ? app::kGame.version : "(no version: built outside git)");
     app::update::Cleanup();  // what an update left behind, at every start
     if (save_report) return app::ReportCommand();
+    if (prepare) {
+        app::Load();
+        int code = app::PrepareCommand();
+        logx::Flush();
+        return code;
+    }
     if (check_copy) {
         int argc = 0;
         LPWSTR* argv = CommandLineToArgvW(GetCommandLineW(), &argc);

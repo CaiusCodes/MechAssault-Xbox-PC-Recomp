@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <fstream>
+#include <functional>
 #include <string_view>
 #include <thread>
 
@@ -797,6 +798,37 @@ std::wstring StartGameCodeBuild(const GameFiles& game, void* hwnd, uint32_t msg)
         SetThreadExecutionState(ES_CONTINUOUS);
         PostMessageW(HWND(hwnd), msg, ok, 0);
     });
+    return {};
+}
+
+// mechassault-recomp patch: RecompLauncher's setup step (app/prepare.cpp) builds on its own thread with no window;
+// report is called about once a second while it works. Empty when built (or nothing was stale), else why not.
+std::wstring BuildGameCodeNoWindow(const GameFiles& game, const std::function<void(const GameCodeStatus&)>& report) {
+    JoinGameCodeBuild();
+    ResetProgress();
+    std::vector<Image> images = Images();
+    std::vector<Target> targets = StaleTargets(game, images);
+    if (targets.empty()) {
+        g_progress.stage = Stage::Ready;
+        return {};
+    }
+    if (std::wstring blocker = Blocker(targets); !blocker.empty()) return blocker;
+    for (const Target& target : targets) LOGR("Game code: building %ls.dll", target.image->exe.c_str());
+    std::atomic<bool> done{false};
+    bool ok = false;
+    std::thread worker([&] {
+        SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);  // no sleep while it works
+        ok = Build(targets);
+        SetThreadExecutionState(ES_CONTINUOUS);
+        done = true;
+    });
+    while (!done) {
+        report(GameCodeProgress());
+        for (int i = 0; i < 10 && !done; i++) Sleep(100);
+    }
+    worker.join();
+    if (!ok) return GameCodeFailure();
+    g_progress.stage = Stage::Ready;
     return {};
 }
 

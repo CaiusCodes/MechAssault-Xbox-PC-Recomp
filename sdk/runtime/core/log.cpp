@@ -18,6 +18,7 @@ namespace logx {
 static std::mutex g_mutex;
 static FILE* g_file = nullptr;
 static std::string g_path;
+static std::atomic<bool> g_file_only{false};  // mechassault-recomp patch: FileOnly()
 static auto g_start = std::chrono::steady_clock::now();
 
 constexpr int kKeep = 30;
@@ -90,8 +91,10 @@ void Write(Level lv, const char* fmt, ...) {
         // reset or a killed process still leaves the log complete
         if (lv >= Level::Warn || !kVerbose) std::fflush(g_file);
     }
-    std::fwrite(line, 1, size_t(n), stderr);
+    if (!g_file_only) std::fwrite(line, 1, size_t(n), stderr);
 }
+
+void FileOnly() { g_file_only = true; }
 
 void Flush() {
     std::lock_guard<std::mutex> lock(g_mutex);

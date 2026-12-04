@@ -14,6 +14,9 @@ void Init(const std::string& dir, const std::string& prefix, bool append = false
 void Write(Level lv, const char* fmt, ...) __attribute__((format(printf, 2, 3)));
 void Flush();
 const std::string& Path();
+// mechassault-recomp patch: lines go to the file only, not to stderr (--prepare: RecompLauncher shows what the step
+// prints, and the step's own lines say it)
+void FileOnly();
 
 #ifdef NDEBUG
 inline constexpr bool kVerbose = false;

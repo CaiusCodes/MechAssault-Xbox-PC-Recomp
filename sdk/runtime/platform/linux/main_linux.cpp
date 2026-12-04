@@ -337,11 +337,21 @@ int main(int argc, char** argv) {
     std::string log = app::kGame.log;
     if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
     if (app::Testing()) log += "-test";
+    const bool prepare = app::HasArg("--prepare");  // mechassault-recomp patch: RecompLauncher's setup step, its own log
+    if (prepare) log += "-prepare";
     logx::Init((app::Testing() ? app::TestOut() : app::Paths().logs).string(), log, relaunched);
+    if (prepare) logx::FileOnly();  // mechassault-recomp patch: RecompLauncher reads --prepare's own lines only
     // mechassault-recomp patch: the build first
     LOGR("%s %s, native Linux build", app::kGame.log, *app::kGame.version ? app::kGame.version : "(no version: built outside git)");
     app::Load();
     if (app::kGame.init) app::kGame.init();
+
+    // mechassault-recomp patch: --prepare[ --package=<copy>], RecompLauncher's setup step (app/prepare.cpp)
+    if (prepare) {
+        int code = app::PrepareCommand();
+        logx::Flush();
+        return code;
+    }
 
     app::GameFiles game;
     bool have_game = false;

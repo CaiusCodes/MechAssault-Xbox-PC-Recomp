@@ -336,6 +336,10 @@ Status Current() {
 }
 
 void Check() {
+    if (ByLauncher()) {  // mechassault-recomp patch: RecompLauncher installs the releases
+        LOGR("update: %s, no check", kByLauncherText);
+        return;
+    }
     if (g_busy.exchange(true)) return;
     Set(State::Checking);
     std::thread([] {
@@ -352,6 +356,7 @@ void Check() {
 }
 
 void Install() {
+    if (ByLauncher()) return;  // mechassault-recomp patch: RecompLauncher installs the releases
     if (!CanInstall() || Current().state != State::Available || g_busy.exchange(true)) return;
     Set(State::Installing);
     Progress(0);
@@ -404,6 +409,15 @@ void Cleanup() {
 }
 
 int CommandLine(bool install) {
+    // mechassault-recomp patch: under RecompLauncher it installs the releases; nothing is asked of GitHub
+    if (ByLauncher()) {
+        std::string line = std::string(kByLauncherText) + ": --check-updates and --install-update do nothing here.\n";
+        HANDLE out = GetStdHandle(STD_OUTPUT_HANDLE);
+        DWORD written = 0;
+        if (out && out != INVALID_HANDLE_VALUE) WriteFile(out, line.data(), DWORD(line.size()), &written, nullptr);
+        LOGR("update: %s, refused", kByLauncherText);
+        return 1;
+    }
     std::string latest, error;
     State s = DoCheck(latest, error);
     const char* what = s == State::UpToDate ? "up to date" : s == State::NoReleases ? "no releases yet"

@@ -3,9 +3,19 @@
 // and compiler copied over a portable install; resources\game, saves, settings and logs are never touched. The new
 // program starts with --setup --updated=<pid>, waits for this one to end, and its setup builds the game code again.
 #pragma once
+#include <cstdlib>
+#include <cstring>
 #include <string>
 
 namespace app::update {
+
+// mechassault-recomp patch: started by RecompLauncher (RECOMPLAUNCHER=1), which installs every release itself: the game
+// never updates itself then, nor asks GitHub (the F1 button says so, Check/Install/--check-updates do nothing)
+inline bool ByLauncher() {
+    const char* v = std::getenv("RECOMPLAUNCHER");
+    return v && std::strcmp(v, "1") == 0;
+}
+inline constexpr const char* kByLauncherText = "RecompLauncher keeps MechAssault up to date";
 
 enum class State { Idle, Checking, UpToDate, NoReleases, Failed, Available, Installing, Installed };
 

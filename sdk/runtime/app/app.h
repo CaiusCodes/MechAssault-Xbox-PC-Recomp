@@ -1,6 +1,7 @@
 #pragma once
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <mutex>
 #include <string>
 #include <utility>
@@ -165,6 +166,13 @@ struct GameCodeStatus {
 };
 GameCodeStatus GameCodeProgress();
 std::wstring GameCodeFailure();  // what failed, with the end of logs\compile.log
+// mechassault-recomp patch: the build on its own thread with no window (RecompLauncher's --prepare), report called about
+// once a second; empty when built or nothing was stale, else why not (Windows: game_code.cpp)
+std::wstring BuildGameCodeNoWindow(const GameFiles& game, const std::function<void(const GameCodeStatus&)>& report);
+// mechassault-recomp patch: --prepare[ --package=<copy>] (app/prepare.cpp), RecompLauncher's setup step: the setup's
+// import and game code build with no window, "progress <0..1> <text>" lines on stdout; the process exit code (0 ready,
+// 3 no copy given and none imported, 4 the copy given is not one the game takes, 1 anything else)
+int PrepareCommand();
 uint64_t CompilerFolderBytes();
 void DeleteCompilerFolder();
 int Instance();  // --instance N on the command line, 0 without: a second copy on this PC for system link tests
