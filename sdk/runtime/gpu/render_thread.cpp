@@ -24,6 +24,7 @@
 #include <vector>
 
 #include "core/diag.h"
+#include "core/hle_prof.h"
 #include "core/log.h"
 #include "gpu/backend.h"
 #include "gpu/simple_dirty.h"
@@ -117,6 +118,9 @@ public:
     bool Init(uint32_t width, uint32_t height) override { return inner_->Init(width, height); }
 
     void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) override {
+        // breakdown-recomp patch: timed for the title thread frame log (hle_prof.h)
+        static hleprof::Record draw_record{"renderer: a draw recorded"};
+        hleprof::Scope draw_scope{draw_record};
         auto t = Clock::now();
         SendState(s);
         Cmd c{Op::Draw};
@@ -136,6 +140,7 @@ public:
         Written(s.rt);
         if (cur_->cmds.size() >= kBatchCommands) Submit();
         g_perf_capture_ns += Ns(t);
+        g_title_record_ns += Ns(t);
     }
 
     void Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z, uint32_t stencil) override {
@@ -156,6 +161,7 @@ public:
         Use(s.zs.header);
         if (flags & kClearTarget) Written(s.rt);
         g_perf_capture_ns += Ns(t);
+        g_title_record_ns += Ns(t);
     }
 
     // rects and points are taken now; the copy itself, CPU or GPU, runs in order like the console's
@@ -174,6 +180,7 @@ public:
         Use(dst.header);
         Written(dst);
         g_perf_capture_ns += Ns(t);
+        g_title_record_ns += Ns(t);
     }
 
     void Present(const Surface& front) override {
@@ -185,6 +192,7 @@ public:
         Use(front.header);
         uint64_t id = Submit();
         g_perf_capture_ns += Ns(t);
+        g_title_record_ns += Ns(t);
         // the title records one frame while the one before it draws, on the GPU too: a GPU bound frame rate then paces
         // the game like a frame rate cap, and the frame times the game measures match the frames shown
         Wait(last_present_, WaitFor::Frame, nullptr);
@@ -401,6 +409,7 @@ private:
         }
         uint64_t ns = Ns(t);
         g_perf_wait_ns += ns;
+        g_title_renderer_wait_ns += ns;
         g_perf_wait_kind_ns[size_t(kind)] += ns;
         if (why) {
             g_perf_waits++;

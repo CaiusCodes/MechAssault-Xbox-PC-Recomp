@@ -7,6 +7,9 @@
 #endif
 #include <windows.h>
 #endif
+#ifdef XBE_GAME_CODE_SO  // breakdown-recomp patch (native Linux build)
+#include <dlfcn.h>
+#endif
 
 #include <atomic>
 #include <chrono>
@@ -17,6 +20,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "core/hle_prof.h"  // breakdown-recomp patch
 #include "core/log.h"
 #include "cpu/x86_ops.h"
 #include "kernel/kernel.h"
@@ -53,8 +57,9 @@ namespace {
 std::vector<X86Func*> g_table;  // one slot per code byte
 std::vector<bool> g_continuation;
 uint32_t g_lo = 0, g_hi = 0;
-#ifdef _WIN32
-// the recompiled code's tables, exported by the game code DLL
+#if defined(_WIN32) || defined(XBE_GAME_CODE_SO)
+// the recompiled code's tables, exported by the game code DLL (breakdown-recomp patch: or, in the native Linux release,
+// the game code's shared library, app/game_code_linux.cpp)
 const X86FuncMapping* g_mappings = nullptr;
 const uint32_t* g_continuations = nullptr;
 uint32_t g_entry = 0;
@@ -79,7 +84,25 @@ constexpr uint32_t kKernelThunkBase = 0xFE000000;
 
 namespace dispatch {
 
-#ifdef _WIN32
+#if defined(XBE_GAME_CODE_SO)
+// breakdown-recomp patch (native Linux build): the executable is linked against the game code's library by name
+// (libBreakdown-code.so, a stand-in until the player's is built); its tables are looked up by name in the process
+bool Load(const std::filesystem::path&) {
+    g_mappings = static_cast<const X86FuncMapping*>(dlsym(RTLD_DEFAULT, "X86FuncMappings"));
+    g_continuations = static_cast<const uint32_t*>(dlsym(RTLD_DEFAULT, "X86Continuations"));
+    auto* lo = static_cast<const uint32_t*>(dlsym(RTLD_DEFAULT, "X86CodeBase"));
+    auto* hi = static_cast<const uint32_t*>(dlsym(RTLD_DEFAULT, "X86CodeEnd"));
+    auto* entry = static_cast<const uint32_t*>(dlsym(RTLD_DEFAULT, "X86EntryPoint"));
+    if (!g_mappings || !g_continuations || !lo || !hi || !entry) {
+        LOGR("dispatch: the game code's tables were not found (%s)", dlerror());
+        return false;
+    }
+    g_lo = *lo;
+    g_hi = *hi;
+    g_entry = *entry;
+    return true;
+}
+#elif defined(_WIN32)
 // the game code DLL and its tables; data comes by name, as the delay loaded imports carry only functions
 bool Load(const std::filesystem::path& dll) {
     HMODULE m = LoadLibraryW(dll.c_str());
@@ -101,7 +124,7 @@ uint32_t EntryPoint() { return g_entry; }
 bool InCode(uint32_t va) { return va >= g_lo && va < g_hi; }
 
 void Init() {
-#ifndef _WIN32
+#if !defined(_WIN32) && !defined(XBE_GAME_CODE_SO)
     g_lo = X86CodeBase;
     g_hi = X86CodeEnd;
 #endif
@@ -186,6 +209,10 @@ void x86_resume(X86Context& ctx, uint8_t* base, const X86Resume& r) {
 
 void x86_kernel(X86Context& ctx, uint8_t* base, uint32_t ordinal) {
     if (ordinal < 400 && g_exports[ordinal].fn) {
+        static hleprof::Record records[400];  // breakdown-recomp patch: the title thread frame log
+        hleprof::Record& rec = records[ordinal];
+        if (!rec.name) rec.name = g_exports[ordinal].name;
+        hleprof::Scope scope{rec};
         g_exports[ordinal].fn(ctx, base);
         return;
     }

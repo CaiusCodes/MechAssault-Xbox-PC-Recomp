@@ -412,8 +412,13 @@ void PaintGame(HDC dc, int x, int y, int right) {
     Check(dc, kExtraFullscreen, in, cy, inr, g->fullscreen, L"Start in fullscreen",
           L"Borderless on your main display. Switch any time in the settings (F1).", can);
     cy += S(46);
-    Check(dc, kExtraShortcut, in, cy, inr, g->shortcut, L"Create a desktop shortcut",
-          L"A " + name + L" icon on your desktop that starts this copy.", can);
+    // mechassault-recomp patch (from Breakdown): under Wine the shortcut would be a Windows .lnk inside the Proton prefix
+    if (OnWine())
+        Check(dc, kExtraShortcut, in, cy, inr, false, L"Create a desktop shortcut",
+              L"Windows only. On Linux, add " + name + L".exe to Steam.", false);
+    else
+        Check(dc, kExtraShortcut, in, cy, inr, g->shortcut, L"Create a desktop shortcut",
+              L"A " + name + L" icon on your desktop that starts this copy.", can);
     cy += S(46);
     for (size_t i = 0; i < kGame.extras.size(); i++) {
         Check(dc, int(kExtraGame + int(i)), in, cy, inr, g->game_extras[i], kGame.extras[i].label,
@@ -778,7 +783,7 @@ void Toggle(int id) {
     if (id == kExtraDelete) g->delete_compiler = !g->delete_compiler;
     if (g->step == Step::Ready) return;  // the rest were applied
     if (id == kExtraFullscreen) g->fullscreen = !g->fullscreen;
-    else if (id == kExtraShortcut) g->shortcut = !g->shortcut;
+    else if (id == kExtraShortcut && !OnWine()) g->shortcut = !g->shortcut;
     else if (id == kLanguage && !kGame.languages.empty()) g->language = (g->language + 1) % kGame.languages.size();
     else if (id >= kExtraGame && size_t(id - kExtraGame) < g->game_extras.size())
         g->game_extras[size_t(id - kExtraGame)] = !g->game_extras[size_t(id - kExtraGame)];
@@ -955,7 +960,7 @@ bool RunSetup(const gameimport::Profile& profile, GameFiles& game, bool have_gam
     state.imported = gameimport::Imported(Paths().game, profile);
     state.source = state.imported ? Source::Imported : Source::None;
     state.fullscreen = Get().display_mode != DisplayMode::Windowed && !SetupTest();
-    if (SetupTest()) state.shortcut = false;  // mechassault-recomp patch
+    if (SetupTest() || OnWine()) state.shortcut = false;  // mechassault-recomp patch
     for (const auto& e : kGame.extras) state.game_extras.push_back(*e.flag);
     for (size_t i = 0; i < kGame.languages.size(); i++)
         if (kGame.languages[i].xc == Get().language) state.language = i;

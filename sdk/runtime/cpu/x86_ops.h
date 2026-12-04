@@ -23,7 +23,16 @@ typedef double __attribute__((aligned(1), may_alias)) x86_f64u;
 
 // The recompiled code is built on the player's PC into a DLL beside the executable (app/game_code.cpp). The executable
 // exports the runtime and its overrides, which the DLL imports; a function with no override links to its body.
-#ifdef X86_GAME_CODE
+#if defined(X86_GAME_CODE) && !defined(_WIN32)
+// breakdown-recomp patch (native Linux build): the game code is built on the player's PC into a shared library the
+// executable loads (app/game_code_linux.cpp). The runtime and its overrides come from the executable, which exports
+// its symbols; a function's own name is a weak alias of its body, so the executable's override of that name wins when
+// the library is loaded and every other call binds to the body.
+#define X86_HOST_API
+#define X86_HOST_EXPORT
+#define X86_WEAK_FUNC(name, impl) \
+    extern "C" __attribute__((weak, alias(#impl))) void name(X86Context& __restrict ctx, uint8_t* base);
+#elif defined(X86_GAME_CODE)
 #define X86_HOST_API __declspec(dllimport)
 #define X86_HOST_EXPORT
 #define X86_WEAK_FUNC(name, impl) __pragma(comment(linker, "/alternatename:" #name "=" #impl))

@@ -17,7 +17,12 @@ FetchContent_Declare(imgui GIT_REPOSITORY https://github.com/ocornut/imgui.git G
 set(SDL_SHARED OFF CACHE BOOL "" FORCE)
 set(SDL_STATIC ON CACHE BOOL "" FORCE)
 set(SDL_TEST_LIBRARY OFF CACHE BOOL "" FORCE)
-set(SDL_RENDER OFF CACHE BOOL "" FORCE)
+# breakdown-recomp patch (native Linux build): the first start's windows draw with SDL's renderer there
+if(WIN32)
+    set(SDL_RENDER OFF CACHE BOOL "" FORCE)
+else()
+    set(SDL_RENDER ON CACHE BOOL "" FORCE)
+endif()
 set(SDL_GPU OFF CACHE BOOL "" FORCE)
 set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-3.4.16 GIT_SHALLOW TRUE)
@@ -52,6 +57,7 @@ foreach(layout ${XBE_LAYOUTS})
     list(APPEND XBE_COPY_LAYOUTS COMMAND ${CMAKE_COMMAND} -E make_directory ${XBE_COMPILER_DIR}/xdk/${build}
          COMMAND ${CMAKE_COMMAND} -E copy_if_different ${layout} ${XBE_COMPILER_DIR}/xdk/${build})
 endforeach()
+if(WIN32)  # breakdown-recomp patch: the native Linux build links the game code in (below)
 add_custom_target(compiler_files ALL
     COMMAND ${CMAKE_COMMAND} -E make_directory ${XBE_COMPILER_DIR}/config ${XBE_COMPILER_DIR}/include/cpu
             ${XBE_COMPILER_DIR}/include/freestanding
@@ -62,6 +68,7 @@ add_custom_target(compiler_files ALL
     COMMAND ${CMAKE_COMMAND} -E copy_if_different ${XBE_FREESTANDING_HEADERS} ${XBE_COMPILER_DIR}/include/freestanding
     ${XBE_COPY_LAYOUTS}
     VERBATIM)
+endif()
 
 # x86 to C++ recompiler
 file(GLOB XBE_RECOMP_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/tools/recomp/*.cpp)
@@ -82,14 +89,21 @@ set(XBE_IMGUI_SOURCES
     ${imgui_SOURCE_DIR}/imgui_draw.cpp
     ${imgui_SOURCE_DIR}/imgui_tables.cpp
     ${imgui_SOURCE_DIR}/imgui_widgets.cpp
-    ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp
     ${imgui_SOURCE_DIR}/backends/imgui_impl_dx12.cpp)
+if(WIN32)
+    list(APPEND XBE_IMGUI_SOURCES ${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp)
+else()
+    list(APPEND XBE_IMGUI_SOURCES ${imgui_SOURCE_DIR}/backends/imgui_impl_sdl3.cpp
+                                  ${imgui_SOURCE_DIR}/backends/imgui_impl_sdlrenderer3.cpp)
+endif()
 
 # breakdown-recomp patch: the settings menu reads every controller through SDL (overlay.cpp), not XInput pad 1 here
 set_source_files_properties(${imgui_SOURCE_DIR}/backends/imgui_impl_win32.cpp PROPERTIES
     COMPILE_DEFINITIONS IMGUI_IMPL_WIN32_DISABLE_GAMEPAD)
 
 file(GLOB XBE_RUNTIME_SOURCES CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/*/*.cpp)
+# breakdown-recomp patch (native Linux build): runtime/platform/linux holds the Linux host; SDL3's sound output for Linux
+list(FILTER XBE_RUNTIME_SOURCES EXCLUDE REGEX "/audio/sdl_audio\.cpp$")
 # SDL's headers go to the input code alone (it is linked LINK_ONLY)
 set_source_files_properties(${XBE_SDK_DIR}/runtime/core/input.cpp PROPERTIES INCLUDE_DIRECTORIES "${sdl3_SOURCE_DIR}/include")
 
@@ -104,6 +118,10 @@ set_source_files_properties(${XBE_SDK_DIR}/runtime/core/input.cpp PROPERTIES INC
 # the default build's assets\ and generated\; the recompiler gets them as its xbe and out overrides
 set(XBE_ASSETS_DIR "${CMAKE_CURRENT_SOURCE_DIR}/assets" CACHE PATH "the folder with the xbe this build recompiles")
 set(XBE_GENERATED_DIR "${CMAKE_CURRENT_SOURCE_DIR}/generated" CACHE PATH "where the recompiled code is written")
+if(NOT WIN32)
+    include(${CMAKE_CURRENT_LIST_DIR}/XbeRecompLinux.cmake)
+    return()
+endif()
 function(add_xbe_image target xbe config partitions game_dir)
     set(GEN ${XBE_GENERATED_DIR}/${game_dir})
     set(GEN_SOURCES ${GEN}/x86_func_mapping.cpp)
@@ -137,7 +155,9 @@ function(add_xbe_image target xbe config partitions game_dir)
     set_target_properties(${target} PROPERTIES ENABLE_EXPORTS ON ARCHIVE_OUTPUT_DIRECTORY ${XBE_COMPILER_DIR})
     target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/src ${XBE_SDK_DIR}/runtime ${GEN})
     target_include_directories(${target} SYSTEM PRIVATE ${imgui_SOURCE_DIR})
-    target_compile_options(${target} PRIVATE -fno-strict-aliasing)
+    # breakdown-recomp patch: full debug info for the runtime (CodeView), so a profile or a crash offset names its
+    # internal functions too; it does not change the code, and the .pdb is not shipped
+    target_compile_options(${target} PRIVATE -fno-strict-aliasing -g)
     target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
     target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus $<LINK_ONLY:SDL3::SDL3-static> d3d12 dxgi dxguid d3dcompiler xaudio2 ole32 windowscodecs dbghelp winmm dwmapi ws2_32)
     target_link_libraries(${target} PRIVATE ${GEN}/code.lib delayimp)

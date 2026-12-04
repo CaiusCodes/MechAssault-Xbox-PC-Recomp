@@ -1,3 +1,4 @@
+#ifdef _WIN32
 // Button prompts for the keyboard and mouse. With no controller connected, the game's A, B, X, Y, Start and Back icons
 // (the textures its menus and popups draw beside "Select", "Back", "Continue", ...) are drawn as PC icons instead: A
 // and B as a mouse with its left or right button lit (in menus the left button selects and the right goes back,
@@ -337,3 +338,13 @@ int MenuHover() {
 }
 
 }  // namespace mechassault
+
+#else
+// mechassault-recomp patch (native Linux build): the PC button prompts are drawn with GDI+ (Windows only); without
+// them the game's own controller icons stay and clicks on prompts do nothing special
+namespace mechassault {
+void UpdatePrompts() {}
+int PromptUnderCursor() { return -1; }
+int MenuHover() { return 0; }
+}  // namespace mechassault
+#endif

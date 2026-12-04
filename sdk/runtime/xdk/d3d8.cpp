@@ -9,6 +9,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <bit>  // breakdown-recomp patch: std::popcount
 #include <cstdlib>
 #include <atomic>
 #include <chrono>
@@ -20,6 +21,7 @@
 
 #include "app/app.h"
 #include "core/frame_stats.h"  // breakdown-recomp patch
+#include "core/hle_prof.h"  // breakdown-recomp patch
 #include "core/diag.h"
 #include "gpu/backend.h"
 #include "gpu/shaders.h"
@@ -546,6 +548,7 @@ HLE_STDCALL(D3D_MakeRequestedSpace, 2) {
 // blank event does. A fixed 16 ms sleep added to the title's own frame time: Breakdown's menus, which call this
 // once a frame, ran at 56 fps instead of 60.
 HLE_STDCALL(D3DDevice_BlockUntilVerticalBlank, 0) {
+    d3d::BlankWaitTimer timer;  // breakdown-recomp patch: the title frame log
     if (!g_blank_thread) {
         std::this_thread::sleep_for(std::chrono::milliseconds(16));
         return 0;
@@ -658,7 +661,78 @@ namespace {
 std::atomic<uint32_t> g_presents{0};
 }  // namespace
 
+// breakdown-recomp patch (j, 2026-11-29, 60 fps on a Steam Deck: "I'd suggest better logging to optimise"): the
+// title thread's frames, Swap to Swap. Its work is everything but waiting for a blank, split into the kernel's waits
+// (events, sleeps), waiting for the renderer, recording draws for it, and the rest (the title's own code and the
+// runtime's emulation). With the perf or diagnostics log: a summary every 10 s, and each frame whose work alone took
+// more than a 60 Hz blank (it then waits for the next one: 33 ms on screen).
+namespace {
+struct TitleFrames {
+    std::chrono::steady_clock::time_point last{}, next_log{};
+    uint64_t blank0 = 0, wait0 = 0, rec0 = 0, rwait0 = 0, frame = 0, hle0 = 0;
+    double hle = 0;
+    uint32_t waits0 = 0;
+    bool have = false;
+    std::vector<float> work;
+    double kwait = 0, rec = 0, rwait = 0, blank = 0;
+    uint32_t kwaits = 0, over = 0, logged = 0;
+};
+void TitleFrame() {
+    using clock = std::chrono::steady_clock;
+    static TitleFrames f;
+    const bool on = app::Get().diagnostics_log || diag::Perf();
+    hleprof::tl_title = on;  // HLE calls on this thread are timed (core/hle_prof.h)
+    clock::time_point now = clock::now();
+    uint64_t hle_ticks = hleprof::tl_top_ticks;
+    uint64_t blank = d3d::ThreadBlankWaitNs(), wait = kernel::ThreadWaitNs();
+    uint32_t waits = kernel::ThreadWaits();
+    uint64_t rec = gpu::g_title_record_ns.load(), rwait = gpu::g_title_renderer_wait_ns.load();
+    f.frame++;
+    if (f.have && on) {
+        double frame_ms = std::chrono::duration<double, std::milli>(now - f.last).count();
+        double b = (blank - f.blank0) / 1e6, k = (wait - f.wait0) / 1e6, r = (rec - f.rec0) / 1e6, rw = (rwait - f.rwait0) / 1e6;
+        double work = std::max(0.0, frame_ms - b);
+        f.work.push_back(float(work));
+        f.kwait += k, f.kwaits += waits - f.waits0, f.rec += r, f.rwait += rw, f.blank += b;
+        f.hle += (hle_ticks - f.hle0) / hleprof::TicksPerMs();
+        if (work > 1000.0 / 60) f.over++;
+        if (work > 1000.0 / 60 && frame_ms > 20 && f.logged < 300) {
+            f.logged++;
+            LOGR("title frame %llu: %.1f ms between presents, work %.1f ms (kernel waits %.1f ms in %u, waiting for the "
+                 "renderer %.1f ms, recording %.1f ms, the rest %.1f ms), blank waits %.1f ms",
+                 (unsigned long long)f.frame, frame_ms, work, k, waits - f.waits0, rw, r, std::max(0.0, work - k - rw - r), b);
+        }
+    }
+    if (on && now >= f.next_log) {
+        if (!f.work.empty()) {
+            std::vector<float> w = f.work;
+            std::sort(w.begin(), w.end());
+            double sum = 0;
+            for (float x : w) sum += x;
+            double n = double(w.size());
+            LOGR("title thread: %zu frames, work avg %.1f ms, p95 %.1f, max %.1f, %u over 16.7 ms | per frame: kernel waits "
+                 "%.1f ms (%.1f waits), waiting for the renderer %.1f ms, recording %.1f ms, the rest %.1f ms, blank waits %.1f ms",
+                 w.size(), sum / n, w[size_t(n * 0.95)], w.back(), f.over, f.kwait / n, f.kwaits / n, f.rwait / n,
+                 f.rec / n, std::max(0.0, (sum - f.kwait - f.rwait - f.rec) / n), f.blank / n);
+            // the HLE's share of the work (recording and kernel waits inside it), and its costliest functions
+            double waiting = 0;
+            std::string top = hleprof::Report(uint32_t(n), 12, &waiting);
+            double hle_work = std::max(0.0, f.hle / n - waiting);
+            LOGR("title thread HLE: %.1f ms per frame of the work, the title's own code %.1f ms; most per frame: %s",
+                 hle_work, std::max(0.0, sum / n - hle_work), top.c_str());
+        }
+        f.work.clear();
+        f.kwait = f.rec = f.rwait = f.blank = f.hle = 0;
+        f.kwaits = f.over = 0;
+        f.next_log = now + std::chrono::seconds(10);
+    }
+    f.hle0 = hle_ticks;
+    f.last = now, f.blank0 = blank, f.wait0 = wait, f.waits0 = waits, f.rec0 = rec, f.rwait0 = rwait, f.have = true;
+}
+}  // namespace
+
 HLE_STDCALL(D3DDevice_Swap, 1) {
+    TitleFrame();  // breakdown-recomp patch
     app::SplashFirstFrame();
     // handed over from the previous instance: the window opens on the second frame, the first picture with
     // anything drawn over it right after
@@ -689,7 +763,10 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
         if (g_backend) g_backend->Present(SurfaceOf(g_buffers[1]));
         auto t1 = clock::now();
         framestats::Title().Present(uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()));
-        app::Pace();
+        {
+            d3d::BlankWaitTimer timer;  // breakdown-recomp patch: the title frame log counts the fps cap's sleep as waiting
+            app::Pace();
+        }
         framestats::Title().Paced(
             uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(clock::now() - t1).count()));
         static auto next_log = clock::now() + std::chrono::seconds(10);
@@ -983,8 +1060,10 @@ HLE_STDCALL(D3DDevice_CreateVertexShader, 4) {
         vs->program_type = hdr & 0xFFFF;
         uint32_t n = hdr >> 16;
         for (uint32_t i = 0; i < n * 4; i++) vs->program.push_back(R32(func + 4 + i * 4));
+        vs->source = func + 4;  // breakdown-recomp patch
     }
     gpu::ParseDeclaration(*vs);
+    if (vs->program_type == 0x2078) gpu::PrecompileVertexProgram(*vs);  // breakdown-recomp patch: a vertex program
     uint32_t rec = mem::AllocSystem(16, 16);
     vs->handle = rec | 1;
     g_vs[vs->handle] = vs;
@@ -1092,10 +1171,15 @@ uint32_t ElementBytes(uint32_t type) {
     return 4 * count;                              // floats
 }
 
-void StoreProgram(uint32_t slot, const std::vector<uint32_t>& words) {
+// breakdown-recomp patch: per slot, the guest address of the program stored starting there (0: unknown or overwritten)
+std::array<uint32_t, kProgramSlots> g_slot_source{};
+
+void StoreProgram(uint32_t slot, const std::vector<uint32_t>& words, uint32_t source = 0) {
     if (slot >= kProgramSlots) return;
     size_t room = g_program_memory.size() - slot * kInstructionDwords;
     std::copy_n(words.begin(), std::min(words.size(), room), g_program_memory.begin() + slot * kInstructionDwords);
+    for (size_t i = 0; i * kInstructionDwords < words.size() && slot + i < kProgramSlots; i++) g_slot_source[slot + i] = 0;
+    g_slot_source[slot] = source;
 }
 
 // a {type | count << 16, instructions} function's instructions
@@ -1107,14 +1191,14 @@ std::vector<uint32_t> FunctionWords(uint32_t function) {
 }
 
 // the instructions from slot to the last one
-std::vector<uint32_t> ProgramAt(uint32_t slot) {
-    std::vector<uint32_t> program;
+// breakdown-recomp patch (Steam Deck at 60 fps): into a vector the caller keeps, which keeps its capacity
+void ProgramAt(uint32_t slot, std::vector<uint32_t>& program) {
+    program.clear();
     for (; slot < kProgramSlots; slot++) {
         const uint32_t* insn = &g_program_memory[slot * kInstructionDwords];
         program.insert(program.end(), insn, insn + kInstructionDwords);
         if (insn[3] & kLastInstruction) break;
     }
-    return program;
 }
 
 // a guest made shader's inputs, as its object holds them
@@ -1145,9 +1229,15 @@ void ApplyShaderInputs(uint32_t handle, gpu::VertexShader& vs) {
 
 // one shader object per program and input layout; handle 0 keeps the bound shader's inputs
 std::shared_ptr<gpu::VertexShader> SelectedShader(uint32_t handle, uint32_t slot) {
-    gpu::VertexShader vs;
-    vs.program = ProgramAt(slot);
+    // breakdown-recomp patch (Steam Deck at 60 fps: Breakdown selects a few hundred programs a frame, and each built a
+    // shader object and its program on the heap only to find the one kept for them): built in one kept for the
+    // purpose, and copied only when it is new
+    static gpu::VertexShader vs;
+    ProgramAt(slot, vs.program);
+    vs.inputs = {};
+    vs.stream_stride = {};
     vs.program_type = kVertexProgramType;
+    vs.source = slot < kProgramSlots ? g_slot_source[slot] : 0;  // breakdown-recomp patch
     if (handle) {
         ApplyShaderInputs(handle, vs);
     } else {
@@ -1158,7 +1248,10 @@ std::shared_ptr<gpu::VertexShader> SelectedShader(uint32_t handle, uint32_t slot
     key = gpu::Hash(vs.inputs.data(), sizeof(vs.inputs), key);
     key = gpu::Hash(vs.stream_stride.data(), sizeof(vs.stream_stride), key);
     auto& kept = g_selected[key];
-    if (!kept) kept = std::make_shared<gpu::VertexShader>(std::move(vs));
+    if (!kept) {
+        kept = std::make_shared<gpu::VertexShader>(vs);
+        gpu::PrecompileVertexProgram(*kept);  // breakdown-recomp patch: shaders compiled ahead
+    }
     return kept;
 }
 }  // namespace
@@ -1171,14 +1264,14 @@ HLE_STDCALL(D3DDevice_LoadVertexShader, 2) {
         LOG_FIRST(8, "d3d: LoadVertexShader with unknown handle %08X", a[0]);
         return 0;
     }
-    StoreProgram(a[1], it->second->program);
+    StoreProgram(a[1], it->second->program, it->second->source);
     return 0;
 }
 
 // (function, slot)
 HLE_STDCALL(D3DDevice_LoadVertexShaderProgram, 2) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    StoreProgram(a[1], FunctionWords(a[0]));
+    StoreProgram(a[1], FunctionWords(a[0]), a[0] + 4);
     return 0;
 }
 
@@ -1386,12 +1479,14 @@ void DrawSlots(uint32_t prim, uint32_t count, uint32_t mask, const float* packed
         if (from) {
             m.vs->program = from->program;
             m.vs->program_type = from->program_type;
+            m.vs->source = from->source;
         }
         for (uint32_t s = 0; s < 16; s++)
             if (mask >> s & 1) {
                 m.vs->inputs[s] = {0, m.vs->stream_stride[0], 0x42};
                 m.vs->stream_stride[0] += 16;
             }
+        if (from) gpu::PrecompileVertexProgram(*m.vs);  // breakdown-recomp patch: shaders compiled ahead
     }
     g_state.vs = m.vs;
     g_state.vs_handle = handle | 1;
@@ -1406,10 +1501,14 @@ void EndPrimitive() {
     g_im_prim = 0;
     if (!prim || !count) return;
     if (!(handle & 1) && (handle & 0xE) == 4) LOG_FIRST(1, "d3d: pretransformed immediate mode vertices are not supported");
-    packed.clear();
+    packed.resize(size_t(count) * size_t(std::popcount(g_im_mask)) * 4);  // breakdown-recomp patch: written in place
+    float* out = packed.data();
     for (uint32_t v = 0; v < count; v++)
         for (uint32_t s = 0; s < 16; s++)
-            if (g_im_mask >> s & 1) packed.insert(packed.end(), &g_im_vertices[v * 64 + s * 4], &g_im_vertices[v * 64 + s * 4] + 4);
+            if (g_im_mask >> s & 1) {
+                std::memcpy(out, &g_im_vertices[v * 64 + s * 4], 16);
+                out += 4;
+            }
     DrawSlots(prim, count, g_im_mask, packed.data());
 }
 
@@ -1481,20 +1580,38 @@ struct RawArrays {
         std::memcpy(out, v, 16);
     }
     // vertices by index from the arrays
+    // breakdown-recomp patch (Steam Deck at 60 fps: these draws, the shadow and light passes, were a fifth of the title
+    // thread): written straight into a buffer sized once, and when the indices cover no more vertices than the draw has
+    // each vertex is decoded once and copied to its uses
     void DrawIndexed(uint32_t prim, const uint32_t* idx, uint32_t n) const {
-        static std::vector<float> packed;
+        static std::vector<float> packed, decoded;
         uint32_t mask = Mask();
-        packed.clear();
-        uint8_t* base[16] = {};
+        int slot[16];
+        uint32_t slots = 0;
+        const uint8_t* base[16] = {};
         for (int s = 0; s < 16; s++)
-            if (mask >> s & 1) base[s] = static_cast<uint8_t*>(HostPtr(mem::VirtualFromPhysical(offset[s] & 0x7FFFFFFF)));
-        for (uint32_t i = 0; i < n; i++)
-            for (int s = 0; s < 16; s++)
-                if (mask >> s & 1) {
-                    float o[4];
-                    Decode(format[s], base[s] + size_t(idx[i]) * (format[s] >> 8), o);
-                    packed.insert(packed.end(), o, o + 4);
-                }
+            if (mask >> s & 1) {
+                base[slots] = static_cast<uint8_t*>(HostPtr(mem::VirtualFromPhysical(offset[s] & 0x7FFFFFFF)));
+                slot[slots++] = s;
+            }
+        const size_t per = size_t(slots) * 4;  // floats a vertex
+        packed.resize(size_t(n) * per);
+        float* out = packed.data();
+        uint32_t lo = UINT32_MAX, hi = 0;
+        for (uint32_t i = 0; i < n; i++) lo = std::min(lo, idx[i]), hi = std::max(hi, idx[i]);
+        if (n && hi - lo < n) {
+            const size_t span = size_t(hi - lo) + 1;
+            decoded.resize(span * per);
+            float* d = decoded.data();
+            for (size_t v = 0; v < span; v++)
+                for (uint32_t k = 0; k < slots; k++, d += 4)
+                    Decode(format[slot[k]], base[k] + (lo + v) * (format[slot[k]] >> 8), d);
+            for (uint32_t i = 0; i < n; i++, out += per) std::memcpy(out, decoded.data() + (idx[i] - lo) * per, per * 4);
+        } else {
+            for (uint32_t i = 0; i < n; i++)
+                for (uint32_t k = 0; k < slots; k++, out += 4)
+                    Decode(format[slot[k]], base[k] + size_t(idx[i]) * (format[slot[k]] >> 8), out);
+        }
         DrawSlots(prim, n, mask, packed.data());
     }
     // inline vertices in the array formats, enabled slots in order, no padding
@@ -1506,14 +1623,14 @@ struct RawArrays {
         if (!bytes || (words.size() * 4) % bytes) return false;
         uint32_t count = uint32_t(words.size() * 4 / bytes);
         const uint8_t* p = reinterpret_cast<const uint8_t*>(words.data());
-        packed.clear();
+        packed.resize(size_t(count) * size_t(std::popcount(mask)) * 4);  // breakdown-recomp patch: written in place
+        float* out = packed.data();
         for (uint32_t i = 0; i < count; i++)
             for (int s = 0; s < 16; s++)
                 if (mask >> s & 1) {
-                    float o[4];
-                    Decode(format[s], p, o);
+                    Decode(format[s], p, out);
                     p += (Bytes(format[s]) + 3) & ~3u;
-                    packed.insert(packed.end(), o, o + 4);
+                    out += 4;
                 }
         DrawSlots(prim, count, mask, packed.data());
         return true;
@@ -1647,7 +1764,10 @@ HLE_STDCALL(D3DDevice_BeginPush, 1) {
         return Dev(kDevPush);
     }
     g_push_begin = ScratchPush(a[0] * 4);
-    if (std::getenv("XBE_PUSHDUMP")) LOG_FIRST(16, "d3d: BeginPush %u dwords from %08X", a[0], R32(ctx.esp));
+    // breakdown-recomp patch: read once; getenv on every BeginPush scanned the whole environment (Steam's is long),
+    // a few percent of the title thread on a Steam Deck
+    static const bool push_dump = std::getenv("XBE_PUSHDUMP") != nullptr;
+    if (push_dump) LOG_FIRST(16, "d3d: BeginPush %u dwords from %08X", a[0], R32(ctx.esp));
     return g_push_begin;
 }
 
@@ -1657,7 +1777,7 @@ static void DrawInline(uint32_t prim, const std::vector<uint32_t>& vertices) {
     uint32_t stride = VertexBytes();
     uint32_t bytes = uint32_t(vertices.size()) * 4;
     if (stride && bytes % stride == 0) DrawUp(prim, bytes / stride, vertices.data(), stride);
-    else if (std::getenv("XBE_PUSHDUMP")) {
+    else if ([] { static const bool d = std::getenv("XBE_PUSHDUMP") != nullptr; return d; }()) {  // breakdown-recomp patch: once
         static int n = 0;
         g_dump_on = true;
         if (n++ < 4)
@@ -1743,6 +1863,9 @@ static void RunCommands(uint32_t begin, uint32_t end) {
             if (m == kInlineArray) {
                 if (prim) vertices.push_back(v);
             } else if (m == kBeginEnd) {
+                // breakdown-recomp patch: timed for the title thread frame log (hle_prof.h)
+                static hleprof::Record draws_record{"pushed commands: their draws"};
+                hleprof::Scope draws_scope{draws_record};
                 if (!v && prim && !(raw.valid && raw.DrawInline(prim, vertices))) DrawInline(prim, vertices);
                 if (!v) arrays.Flush(prim, raw);
                 prim = v;
@@ -1841,46 +1964,106 @@ void SetArgAt(X86Context& c, std::vector<uint32_t>& stack, int loc, uint32_t v) 
     else stack[1 + loc] = v;
 }
 
-bool Record(X86Context& ctx, uint8_t*, const char* name, X86Func* self, int pops) {
-    if (g_replaying || !g_recording || ctx.thread_handle != g_rec_thread || !Recordable(name)) return false;
-    std::lock_guard<std::recursive_mutex> lock(g_lock);
-    Captured c;
-    c.fn = self;
-    c.name = name;
-    c.regs = ctx;
-    // the HLE reads at most 16 arguments; a cdecl or register call pops none but may read the stack
-    int n = std::max(pops, 8);
-    for (int i = 0; i <= n; i++) c.stack.push_back(R32(ctx.esp + 4 * uint32_t(i)));
-    auto it = PointerArgs().find(name);
-    if (it != PointerArgs().end())
-        for (const PtrArg& p : it->second) {
-            uint32_t src = ArgAt(ctx, p.loc);
-            if (!src) continue;
-            uint32_t count = p.count_loc < 0 ? 1 : ArgAt(ctx, p.count_loc);
-            uint32_t bytes = p.bytes * std::max<uint32_t>(count, 1);
-            uint32_t dst = mem::AllocSystem(bytes);
-            std::memcpy(HostPtr(dst), HostPtr(src), bytes);
-            SetArgAt(c.regs, c.stack, p.loc, dst);
-            c.copies.push_back(dst);
-        }
-    if (std::string_view(name) == "hle_D3DDevice_DrawVerticesUP") {
-        // (type, vertex count, data, stride)
-        uint32_t bytes = ArgAt(ctx, 1) * ArgAt(ctx, 3), src = ArgAt(ctx, 2);
-        if (src && bytes) {
-            uint32_t dst = mem::AllocSystem(bytes);
-            std::memcpy(HostPtr(dst), HostPtr(src), bytes);
-            SetArgAt(c.regs, c.stack, 2, dst);
-            c.copies.push_back(dst);
-        }
+// breakdown-recomp patch (Steam Deck at 60 fps: recording was a large part of the title thread): what Record needs to
+// know of a function, found once per HLE call site (its name is a string literal, so the pointer names the site) instead
+// of comparing and hashing the name on every call; Breakdown records its push buffers every frame
+struct RecordSite {
+    bool recordable = false, set_vs_input = false, set_ps = false, set_vs = false, draw = false, end = false, draw_up = false;
+    const std::vector<PtrArg>* ptr_args = nullptr;
+};
+// breakdown-recomp patch (Steam Deck at 60 fps: thousands of SetVertexShaderConstant calls a frame are recorded, each
+// with a copy of its constants): the copies a push buffer's recorded calls keep come from guest blocks of its own,
+// handed out in order and all given back when it records again, instead of an AllocSystem and FreeSystem each (a first
+// fit search over the system range's free list, which grew long)
+struct CopyArena {
+    std::vector<std::pair<uint32_t, uint32_t>> blocks;  // guest address, bytes
+    uint32_t used = 0;                                  // in the last block
+};
+std::unordered_map<uint32_t, CopyArena> g_copy_arenas;  // push buffer -> its arena
+uint32_t CopyAlloc(uint32_t pb, uint32_t bytes, uint32_t align = 16) {
+    CopyArena& a = g_copy_arenas[pb];
+    uint32_t at = a.blocks.empty() ? 0 : (a.used + align - 1) & ~(align - 1);
+    if (a.blocks.empty() || at + bytes > a.blocks.back().second) {
+        uint32_t size = std::max<uint32_t>(64 * 1024, (bytes + 0xFFF) & ~0xFFFu);
+        if (!a.blocks.empty()) size = std::max(size, a.blocks.back().second * 2);
+        a.blocks.push_back({mem::AllocSystem(size, 4096), size});
+        at = 0;
     }
+    a.used = at + bytes;
+    return a.blocks.back().first + at;
+}
+// a push buffer records again: its arena keeps only its largest block, empty
+void CopyReset(uint32_t pb) {
+    auto it = g_copy_arenas.find(pb);
+    if (it == g_copy_arenas.end()) return;
+    CopyArena& a = it->second;
+    if (a.blocks.size() > 1) {
+        for (size_t i = 0; i + 1 < a.blocks.size(); i++) mem::FreeSystem(a.blocks[i].first);
+        a.blocks.erase(a.blocks.begin(), a.blocks.end() - 1);
+    }
+    a.used = 0;
+}
+
+const RecordSite& SiteOf(const char* name) {
+    static std::unordered_map<const char*, RecordSite> sites;
+    auto [it, added] = sites.try_emplace(name);
+    if (added) {
+        RecordSite& r = it->second;
+        std::string_view n(name);
+        r.recordable = Recordable(n);
+        r.set_vs_input = n == "hle_D3DDevice_SetVertexShaderInput";
+        r.set_ps = n == "hle_D3DDevice_SetPixelShader";
+        r.set_vs = n == "hle_D3DDevice_SetVertexShader";
+        r.draw = n.rfind("hle_D3DDevice_Draw", 0) == 0;
+        r.end = n == "hle_D3DDevice_End";
+        r.draw_up = n == "hle_D3DDevice_DrawVerticesUP";
+        auto p = PointerArgs().find(n);
+        r.ptr_args = p != PointerArgs().end() ? &p->second : nullptr;
+    }
+    return it->second;
+}
+
+bool Record(X86Context& ctx, uint8_t*, const char* name, X86Func* self, int pops) {
+    if (g_replaying || !g_recording || ctx.thread_handle != g_rec_thread) return false;
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    const RecordSite& site = SiteOf(name);
+    if (!site.recordable) return false;
+    // the slot first, filled in place: its vectors keep their capacity from the last time it was used
     uint32_t index;
     if (!g_captured_free.empty()) {
         index = g_captured_free.back();
         g_captured_free.pop_back();
-        g_captured[index] = std::move(c);
     } else {
         index = uint32_t(g_captured.size());
-        g_captured.push_back(std::move(c));
+        g_captured.emplace_back();
+    }
+    Captured& c = g_captured[index];
+    c.fn = self;
+    c.name = name;
+    c.regs = ctx;
+    c.stack.clear();
+    c.copies.clear();
+    // the HLE reads at most 16 arguments; a cdecl or register call pops none but may read the stack
+    int n = std::max(pops, 8);
+    for (int i = 0; i <= n; i++) c.stack.push_back(R32(ctx.esp + 4 * uint32_t(i)));
+    if (site.ptr_args)
+        for (const PtrArg& p : *site.ptr_args) {
+            uint32_t src = ArgAt(ctx, p.loc);
+            if (!src) continue;
+            uint32_t count = p.count_loc < 0 ? 1 : ArgAt(ctx, p.count_loc);
+            uint32_t bytes = p.bytes * std::max<uint32_t>(count, 1);
+            uint32_t dst = CopyAlloc(g_recording, bytes);
+            std::memcpy(HostPtr(dst), HostPtr(src), bytes);
+            SetArgAt(c.regs, c.stack, p.loc, dst);
+        }
+    if (site.draw_up) {
+        // (type, vertex count, data, stride)
+        uint32_t bytes = ArgAt(ctx, 1) * ArgAt(ctx, 3), src = ArgAt(ctx, 2);
+        if (src && bytes) {
+            uint32_t dst = CopyAlloc(g_recording, bytes);
+            std::memcpy(HostPtr(dst), HostPtr(src), bytes);
+            SetArgAt(c.regs, c.stack, 2, dst);
+        }
     }
     g_captured_of[g_recording].push_back(index);
     if (static size_t logged = 0; g_captured.size() >= logged * 2 && g_captured.size() >= 4096) {
@@ -1957,6 +2140,9 @@ void Execute(X86Context& ctx, uint32_t begin, uint32_t stop) {
             if (m == kInlineArray) {
                 if (prim) vertices.push_back(v);
             } else if (m == kBeginEnd) {
+                // breakdown-recomp patch: timed for the title thread frame log (hle_prof.h)
+                static hleprof::Record draws_record{"pushed commands: their draws"};
+                hleprof::Scope draws_scope{draws_record};
                 if (!v && prim && !(raw.valid && raw.DrawInline(prim, vertices))) DrawInline(prim, vertices);
                 if (!v) arrays.Flush(prim, raw);
                 prim = v;
@@ -1994,12 +2180,18 @@ HLE_STDCALL(D3DDevice_BeginPushBuffer, 1) {
     // the buffer records again: what it captured before is dropped
     if (auto it = g_captured_of.find(pb); it != g_captured_of.end()) {
         for (uint32_t i : it->second) {
-            for (uint32_t c : g_captured[i].copies) mem::FreeSystem(c);
-            g_captured[i] = Captured{};
+            Captured& cap = g_captured[i];
+            for (uint32_t c : cap.copies) mem::FreeSystem(c);  // none since the arena (CopyAlloc)
+            // breakdown-recomp patch: emptied, not replaced, so its vectors keep their capacity for the next recording
+            cap.fn = nullptr;
+            cap.name = nullptr;
+            cap.stack.clear();
+            cap.copies.clear();
             g_captured_free.push_back(i);
         }
         it->second.clear();
     }
+    CopyReset(pb);  // breakdown-recomp patch: the copies its calls kept
     g_saved_push = Dev(kDevPush);
     g_saved_threshold = Dev(kDevThreshold);
     W32(pb, R32(pb) + 0x80000);  // the device holds it, as the library's does
@@ -2110,12 +2302,17 @@ HLE_STDCALL(D3DDevice_End, 0) {
 
 // breakdown-recomp patch: for title hooks that replace a spin on a count the title's vertical blank callback keeps
 namespace d3d {
+uint64_t& ThreadBlankWaitNs() {
+    thread_local uint64_t ns = 0;
+    return ns;
+}
 uint64_t BlanksDone() {
     std::lock_guard<std::mutex> blank(g_blank_mutex);
     return g_blanks_done;
 }
 bool WaitBlankDone(uint64_t seen, uint32_t timeout_ms) {
     if (!g_blank_thread) return false;
+    BlankWaitTimer timer;  // breakdown-recomp patch: the title frame log
     std::unique_lock<std::mutex> blank(g_blank_mutex);
     return g_blank_cv.wait_for(blank, std::chrono::milliseconds(timeout_ms), [&] { return g_blanks_done != seen; });
 }

@@ -440,6 +440,25 @@ void FvfInputs(uint32_t fvf, VertexShader& vs) {
     vs.stream_stride[0] = off;
 }
 
+// breakdown-recomp patch: as CollectRegs and AssembleRaw would see the declaration with all its streams bound
+bool PredictInputs(const VertexShader& layout, uint16_t& regs, uint64_t& decode) {
+    regs = 0;
+    decode = 0;
+    if (!kRawVertices) return false;
+    for (int r = 0; r < 16; r++) {
+        const auto& in = layout.inputs[size_t(r)];
+        if (in.stream < 0 || !in.type || in.type == kTypeNone) continue;
+        HostElement he = HostFormat(in.type);
+        uint32_t stride = layout.stream_stride[size_t(in.stream)];
+        bool readable = he.format && stride && stride % kStrideAlign == 0 && in.offset < kElementOffsetEnd &&
+                        in.offset % std::min<uint32_t>(he.bytes, 4) == 0;
+        if (!readable) return false;
+        regs |= uint16_t(1u << r);
+        decode |= uint64_t(he.decode) << (r * 4);
+    }
+    return regs != 0;
+}
+
 bool Assemble(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* ip, Assembled& out) {
     ResetAssembled(out);
     if (!count || prim < 1 || prim > 10) return false;

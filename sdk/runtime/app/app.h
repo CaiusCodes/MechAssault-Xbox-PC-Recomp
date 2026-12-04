@@ -92,6 +92,8 @@ void LogSystem();    // the machine and the settings, at a run's start
 // mechassault-recomp patch: --save-report (report.cpp): logs, crash dumps, settings and info.txt zipped onto the
 // Desktop (MECHASSAULT_REPORT_DIR for tests); 0 when written
 int ReportCommand();
+// mechassault-recomp patch (from Breakdown): running under Wine (Proton on Linux and the Steam Deck)
+bool OnWine();
 void ApplyDisplay();  // any thread
 struct Mode {
     uint32_t width, height;
@@ -235,6 +237,9 @@ struct GameInfo {
     const char* update_repo = nullptr;
     // mechassault-recomp patch: what an F8 bug mark records about the game (bug_mark.cpp): lines of text
     std::vector<std::string> (*bug_state)() = nullptr;
+    // mechassault-recomp patch: each file the title opens (its Xbox path, any thread), e.g. to name the part now loading
+    // for pipeline recipes (gpu::SetPipelineStage)
+    void (*file_opened)(const std::string& path) = nullptr;
 };
 extern const GameInfo kGame;
 

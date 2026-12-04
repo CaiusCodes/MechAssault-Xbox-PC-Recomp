@@ -3,6 +3,12 @@
 #include "build_info.h"  // MECHASSAULT_DESCRIBE, written at every build (cmake/build_info.cmake)
 #include "core/game_import.h"
 #include "core/input.h"
+#include "core/log.h"
+#include "gpu/backend.h"  // SetPipelineStage
+
+#include <cctype>
+#include <cstdlib>
+#include <string>
 
 #include <imgui.h>
 
@@ -70,6 +76,21 @@ void Pad(int port, input::Pad& pad) {
     if (port == 0) mechassault::RecordPad(pad);  // for F8 bug marks
 }
 
+// pipeline recipes (gpu::SetPipelineStage): the part of the game now loading names the stage, so its recorded shaders
+// and pipelines are built on worker threads while it loads (stutter under Proton, the Steam Deck). MechAssault keeps
+// each level's data in a file on the utility drive, z:\<8 hex digits>.cache (copied there from the level's .mgf on
+// the disc; Control.cache indexes them), and opens it as the level loads: its name is the stage.
+void FileOpened(const std::string& path) {
+    if (std::getenv("XBE_OPENLOG")) LOGR("file opened: %s", path.c_str());
+    size_t slash = path.find_last_of("\\/");
+    std::string base = path.substr(slash == std::string::npos ? 0 : slash + 1);
+    for (char& c : base) c = char(std::tolower(static_cast<unsigned char>(c)));
+    if (base.size() != 14 || base.compare(8, 6, ".cache") != 0) return;  // control.cache, other files
+    base.resize(8);
+    if (base.find_first_not_of("0123456789abcdef") != std::string::npos) return;
+    gpu::SetPipelineStage("z" + base);
+}
+
 }  // namespace
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
@@ -111,4 +132,5 @@ const app::GameInfo app::kGame = {
     .version = MECHASSAULT_DESCRIBE,
     .update_repo = "CaiusCodes/MechAssault-Xbox-PC-Recomp",  // its releases carry MechAssault.zip (app/update.h)
     .bug_state = mechassault::BugState,  // F8 (src/common/bug_state.cpp)
+    .file_opened = FileOpened,  // pipeline recipes per mission or map
 };

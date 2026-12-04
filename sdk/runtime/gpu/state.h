@@ -131,6 +131,9 @@ struct VertexShader {
     std::vector<uint32_t> program;  // 4 dwords per instruction
     uint32_t program_type = 0;      // 0x2078 vertex, 0x7378 state, 0x7778 read/write
     uint64_t hash = 0;
+    // breakdown-recomp patch: the guest address the program's instructions were read from, 0 when not one place; a
+    // pipeline recipe records it to find the program again before its first draw (d3d12.cpp "pipeline recipes")
+    uint32_t source = 0;
     // stream layout parsed from the declaration: register -> stream, offset, type
     struct Input {
         int stream = -1;

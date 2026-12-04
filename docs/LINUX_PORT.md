@@ -1,0 +1,47 @@
+# MechAssault on Linux and the Steam Deck: status
+
+Branch `linux-deck` (local only). Work of 2026-12-01 to 2026-12-03. "Seen" means tested and read from logs or
+screenshots; "reasoned" means written and checked by reading only.
+
+## Steam Deck results (SteamOS 3.8, RADV, desktop mode)
+
+| Test | Result |
+|---|---|
+| Wine's HLSL compiler (Proton 10) on the 39 shaders dumped on the PC (menus, splitscreen, SMAA) | seen: all compile, 0.9 s in all, worst 0.3 s |
+| Test zip under Proton 10: unzip, setup from the Rev 1 .iso, game code build under Wine | seen: zip unpacks (`/` names, modes), import 8 s, game code 70 s |
+| Under Proton: controller, sound, menus, two-player splitscreen on Colosseum | seen: Steam Deck pad found, sound peaks logged, 60 fps; title thread 6.2 to 7.0 ms of work a frame, renderer 3.7 ms |
+| Native build (own `ma-build` distrobox, clang 20, vkd3d-proton 3.1 copied from Breakdown's build) | seen: 11 compile errors fixed, runs on Wayland, splitscreen at 60 fps; title thread 5.2 to 5.5 ms, renderer 2.5 ms |
+| Native release tarball (138 MB, LLVM release clang/ld.lld) | seen: unpacks, `--import <iso>` imports and builds the game code in 68 s and exits, the game starts and plays |
+| Pipeline recipes on a fresh install (native, fresh Mesa and shader caches, splitscreen) | seen: freezes after the map appears 250 + 570 + 457 ms without, 130 + 329 ms with `config/pipelines.txt` |
+| System Link | seen: fails on Linux, native and Proton: UDP 1000/1001 are below 1024, which Linux keeps for root (`bind ... failed (10013)`) |
+| Game Mode, Steam Input's virtual pad (the Wine controller fix), j listening to native sound | not done |
+
+## Ported from Breakdown (all on the PC too)
+
+| Breakdown change | MechAssault |
+|---|---|
+| a4d1623 `1.#INF` as `asfloat(0x7F800000u)`, zip with `/` names, XBE_SHADER_SOURCES, long-frame log | ported |
+| 7a4f755 shaders compiled ahead, pipeline recipes, Wine updater/shortcut | ported; stage = the level's `z:\<hex>.cache` file through a new `GameInfo::file_opened` hook; `config/pipelines.txt` holds 1,391 recipes in 23 stages (all 20 missions, the front end, Colosseum) |
+| 25cbaf2 Steam's virtual pad under Wine; Exit game | ported |
+| 3d0c432 to 4963faf frame log, HLE call times, cheaper push buffer recording | ported |
+| 2ff5294, 3656f57, 7e5907e native Linux build | ported and adapted (below) |
+
+## Native build: MechAssault's own pieces
+
+- `src/common/app_build.h` MECHASSAULT_APP; keyboard_pad.cpp takes it; mouse_aim.cpp uses SDL's relative mouse.
+- Windows only for now: the PC button prompts (GDI+; the game's controller icons stay), `--check-copy`, the problem
+  report zip, updates in place (the release page opens), UPnP (the lobby goes through curl).
+- Monitors through SDL, network adapters through getifaddrs, F8 pictures through SDL.
+- `--import` imports, builds the game code and exits. Rev 1 only, as the Windows release.
+
+## Test aids
+
+- `XBE_CAMPAIGN_NODE=LEVEL05` makes that campaign node the one being played. `runs/sweep.ps1` (not in git) plays
+  every mission from Select Mission: the left stick moves the list there (`ly 300 -32767`); scripted d-pad presses don't.
+- `XBE_OPENLOG=1` logs every file the title opens.
+
+## Left
+
+1. System Link on Linux (a decision: move the ports above 1024 in every build, Linux only, or a sysctl for players).
+2. Game Mode through a Steam shortcut (Steam Input's virtual pad, gamescope), the multiplayer maps' recipes beyond
+   Colosseum, Proton 11 and Experimental, j's own play (mouse, keys, sound) on the native build.

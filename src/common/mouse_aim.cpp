@@ -29,6 +29,7 @@
 #include "core/log.h"
 #include "kernel/kernel.h"
 
+#include "common/app_build.h"  // MECHASSAULT_APP
 #ifdef _WIN32
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
@@ -36,6 +37,12 @@
 #include <imgui.h>
 #include "app/app.h"
 #include "app/overlay.h"
+#elif defined(XBE_NATIVE_LINUX)
+#include <windows.h>  // mechassault-recomp patch (native Linux build): the runtime's Win32 stand-ins on SDL3
+#include <imgui.h>
+#include "app/app.h"
+#include "app/overlay.h"
+#include "platform/linux/linux_host.h"
 #endif
 
 namespace mechassault {
@@ -170,6 +177,23 @@ void Release() {
     g_dx = 0;
     g_dy = 0;
 }
+#elif defined(XBE_NATIVE_LINUX)
+// mechassault-recomp patch (from Breakdown, native Linux build): SDL's relative mouse mode holds and hides the cursor
+bool g_captured = false;
+
+void Capture(SDL_Window* w) {
+    if (g_captured) return;
+    SDL_SetWindowRelativeMouseMode(w, true);
+    g_captured = true;
+}
+
+void Release() {
+    if (!g_captured) return;
+    if (SDL_Window* w = static_cast<SDL_Window*>(app::Window())) SDL_SetWindowRelativeMouseMode(w, false);
+    g_captured = false;
+    g_dx = 0;
+    g_dy = 0;
+}
 #endif
 
 }  // namespace
@@ -276,6 +300,42 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
             }
             break;
     }
+#elif defined(XBE_NATIVE_LINUX)
+    // mechassault-recomp patch (from Breakdown, native Linux build): the Linux host passes SDL's relative motion as
+    // WM_INPUT (linuxhost::MotionParam), and the window's focus, keys and wheel as their Win32 messages
+    (void)result;
+    SDL_Window* w = static_cast<SDL_Window*>(hwnd_);
+    switch (msg) {
+        case WM_INPUT: {
+            bool want = g_mouse_aim && !app::MenuOpen() && InPlay() && SDL_GetKeyboardFocus() == w;
+            if (!want) {
+                Release();
+                break;
+            }
+            if (!g_captured) {
+                Capture(w);  // the first movement takes the cursor; that one is not a turn
+                break;
+            }
+            int dx = 0, dy = 0;
+            linuxhost::MotionOf(lp, dx, dy);
+            g_dx += dx;
+            g_dy += dy;
+            break;
+        }
+        case WM_ACTIVATE:
+            if (LOWORD(wp) == WA_INACTIVE) Release();
+            break;
+        case WM_KEYDOWN:
+            if (wp == VK_F1) Release();  // the settings menu opens: the cursor is the menu's
+            break;
+        case WM_MOUSEWHEEL:
+            OnWheel(GET_WHEEL_DELTA_WPARAM(wp));  // d-pad presses (keyboard_pad.cpp)
+            break;
+        case WM_KILLFOCUS:
+        case WM_DESTROY:
+            Release();
+            break;
+    }
 #else
     (void)hwnd_, (void)msg, (void)wp, (void)lp, (void)result;
 #endif
@@ -284,7 +344,7 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
 
 // the F1 menu's Controls section
 void MouseMenu() {
-#ifdef _WIN32
+#ifdef MECHASSAULT_APP
     if (!app::MenuPage("Controls")) return;
     app::Row("Mouse look");
     bool changed = app::Toggle("##aim", g_mouse_aim);

@@ -12,12 +12,19 @@
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <windows.h>
+#ifdef _WIN32
 #include <winhttp.h>
 #include <natupnp.h>
 #include <oleauto.h>
+#else
+// mechassault-recomp patch (native Linux build): the list service through curl (SteamOS and desktops have it), no
+// router ports (no UPnP client here: a host outside the LAN forwards its ports by hand)
+#include <stdio.h>
+#endif
 
 #include <algorithm>
 #include <atomic>
+#include <cctype>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
@@ -77,6 +84,27 @@ std::string Url() {
 
 bool LocalLobby(const std::string& url) { return url.find("://127.") != std::string::npos; }
 
+#ifndef _WIN32
+// one request through curl; the body, or empty on any failure (logged once in a while)
+std::string Request(const std::string& url, const char* method, const std::string& path) {
+    std::string full = url + path;
+    for (char c : full)  // the address goes into a shell command: only what a URL needs
+        if (!std::isalnum(static_cast<unsigned char>(c)) && !std::strchr(":/.-_~?&=%+,@", c)) return {};
+    std::string cmd = std::string("curl -s -f -m 5 -A MechAssault-PC/1 -X ") + method + " '" + full + "' 2>/dev/null";
+    std::string body;
+    if (FILE* p = popen(cmd.c_str(), "r")) {
+        char buf[4096];
+        size_t n;
+        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) body.append(buf, n);
+        int code = pclose(p);
+        if (code != 0) {
+            LOG_FIRST(20, "online: %s %s failed (curl %d)", method, full.c_str(), code);
+            body.clear();
+        }
+    }
+    return body;
+}
+#else
 // one request; the body, or empty on any failure (logged once in a while)
 std::string Request(const std::string& url, const char* method, const std::string& path) {
     std::wstring full(url.begin(), url.end());
@@ -114,6 +142,7 @@ std::string Request(const std::string& url, const char* method, const std::strin
     if (s) WinHttpCloseHandle(s);
     return body;
 }
+#endif
 
 // "1.2.3.4" (or "1.2.3.4:5") into a network order address and port
 bool Parse(const std::string& text, Peer& p) {
@@ -143,8 +172,12 @@ uint32_t Stun() {
     freeaddrinfo(res);
     SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s == INVALID_SOCKET) return 0;
+#ifdef _WIN32
     DWORD timeout = 2000;
-    ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), sizeof(timeout));
+#else
+    timeval timeout{2, 0};  // mechassault-recomp patch (native Linux build): POSIX takes a timeval
+#endif
+    ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), int(sizeof(timeout)));
     uint8_t req[20] = {0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42};  // binding request, magic cookie
     for (int i = 8; i < 20; i++) req[i] = uint8_t(std::rand());
     uint32_t found = 0;
@@ -174,6 +207,12 @@ uint32_t Stun() {
 // the router's ports for the host's game, opened or closed (UPnP); the router keeps them until they are closed
 void RouterPorts(const std::vector<uint16_t>& ports, uint32_t local, bool open) {
     if (ports.empty()) return;
+#ifndef _WIN32
+    (void)local;
+    if (open) LOGW("online: no UPnP on Linux; players outside your network reach your games only if UDP %u and up "
+                   "are forwarded to this PC", ntohs(ports.front()));
+    return;
+#else
     IUPnPNAT* nat = nullptr;
     IStaticPortMappingCollection* maps = nullptr;
     if (FAILED(CoCreateInstance(__uuidof(UPnPNAT), nullptr, CLSCTX_ALL, __uuidof(IUPnPNAT), reinterpret_cast<void**>(&nat))) ||
@@ -202,10 +241,13 @@ void RouterPorts(const std::vector<uint16_t>& ports, uint32_t local, bool open) 
     SysFreeString(name);
     maps->Release();
     nat->Release();
+#endif
 }
 
 void Thread() {
+#ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
+#endif
     Clock::time_point beat{}, listed{}, asked{}, active_at{};
     std::vector<uint16_t> opened;
     uint32_t opened_for = 0;

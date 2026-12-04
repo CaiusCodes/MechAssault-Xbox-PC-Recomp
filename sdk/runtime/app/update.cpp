@@ -7,6 +7,7 @@
 #endif
 #include <windows.h>
 #include <winhttp.h>
+#include <shellapi.h>  // OpenPage
 
 #include <algorithm>
 #include <atomic>
@@ -35,6 +36,7 @@ namespace {
 std::mutex g_lock;
 Status g_status;
 std::string g_url;  // the newer release's <name>.zip
+std::string g_page;  // its page (html_url), for OpenPage under Wine
 std::atomic<bool> g_busy{false};
 
 void Set(State s, const std::string& error = {}) {
@@ -176,6 +178,9 @@ State DoCheck(std::string& latest, std::string& error) {
     {
         std::lock_guard<std::mutex> l(g_lock);
         g_url = zip;
+        // the release's own html_url comes before its author's in GitHub's answer
+        std::string page = JsonString(body, "html_url");
+        g_page = page.rfind("https://github.com/", 0) == 0 && page.find("/releases/") != std::string::npos ? page : "";
     }
     return State::Available;
 }
@@ -309,6 +314,22 @@ const std::string& Version() {
 
 bool DevelopmentLayout() { return !Paths().portable; }
 
+bool CanInstall() { return !DevelopmentLayout() && !OnWine(); }
+
+void OpenPage() {
+    std::string page;
+    {
+        std::lock_guard<std::mutex> l(g_lock);
+        page = g_page;
+    }
+    if (page.empty() && kGame.update_repo && *kGame.update_repo)
+        page = std::string("https://github.com/") + kGame.update_repo + "/releases/latest";
+    if (page.empty()) return;
+    LOGR("update: opening %s", page.c_str());
+    std::wstring w(page.begin(), page.end());
+    ShellExecuteW(nullptr, L"open", w.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
 Status Current() {
     std::lock_guard<std::mutex> l(g_lock);
     return g_status;
@@ -331,7 +352,7 @@ void Check() {
 }
 
 void Install() {
-    if (DevelopmentLayout() || Current().state != State::Available || g_busy.exchange(true)) return;
+    if (!CanInstall() || Current().state != State::Available || g_busy.exchange(true)) return;
     Set(State::Installing);
     Progress(0);
     std::thread([] {

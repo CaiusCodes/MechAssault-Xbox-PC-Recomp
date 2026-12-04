@@ -111,6 +111,32 @@ bool Private(uint32_t a) {
 
 uint64_t NatKey(uint32_t address, uint16_t port) { return uint64_t(address) << 16 | port; }
 
+// mechassault-recomp patch (j, 2026-12-03): Linux keeps ports below 1024 for root (Proton and the native build alike),
+// and MechAssault's System Link uses UDP 1000 and 1001. Every port below 1024 the game binds is kPortShift higher on
+// the host (1000 -> 21000), on every platform so all new copies agree; the game still sees its own numbers. A
+// datagram to such a port goes to the shifted port and to the old one, so copies from before the change (v0.6.3)
+// still hear new ones; a new copy does not hear an old one (old copies send to the old ports only).
+constexpr uint16_t kPortShift = 20000;
+// network order in, network order out
+uint16_t HostPort(uint16_t net) {
+    uint16_t p = ntohs(net);
+    return p > 0 && p < 1024 ? htons(uint16_t(p + kPortShift)) : net;
+}
+uint16_t GuestPort(uint16_t net) {
+    uint16_t p = ntohs(net);
+    return p > kPortShift && p < kPortShift + 1024 ? htons(uint16_t(p - kPortShift)) : net;
+}
+// sendto, and again to the old port when the port is a shifted one
+int SendBoth(SOCKET s, const uint8_t* data, int len, const sockaddr_in& to) {
+    int n = ::sendto(s, reinterpret_cast<const char*>(data), len, 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+    if (GuestPort(to.sin_port) != to.sin_port) {
+        sockaddr_in old = to;
+        old.sin_port = GuestPort(to.sin_port);
+        ::sendto(s, reinterpret_cast<const char*>(data), len, 0, reinterpret_cast<const sockaddr*>(&old), sizeof(old));
+    }
+    return n;
+}
+
 // mechassault-recomp patch: XBE_NO_LAN=1 (tests) keeps broadcasts off the LAN and the other loopback copies, so
 // only the join address and the games listed online hear a search; peers on loopback then count as remote ones
 bool NoLan() {
@@ -301,7 +327,11 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
         g_public.push_back(peer);
         if (g_public.size() > kMaxPublic) g_public.erase(g_public.begin());
     }
-    if (from) std::memcpy(HostPtr(from), &src, sizeof(src));
+    if (from) {
+        sockaddr_in shown = src;
+        shown.sin_port = GuestPort(src.sin_port);  // mechassault-recomp patch: kPortShift
+        std::memcpy(HostPtr(from), &shown, sizeof(shown));
+    }
     if (fromlen) W32(fromlen, sizeof(src));
     return done;
 }
@@ -309,6 +339,7 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
 int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
     if (!to) return ::send(s, reinterpret_cast<const char*>(data), len, 0);
     sockaddr_in d = *to;
+    d.sin_port = HostPort(d.sin_port);  // mechassault-recomp patch: kPortShift
     if (d.sin_addr.s_addr == INADDR_BROADCAST) {
         std::vector<sockaddr_in> also;
         // mechassault-recomp patch: Windows sends 255.255.255.255 out of one adapter only; the chosen one's own
@@ -341,7 +372,7 @@ int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
             }
         }
         for (const sockaddr_in& a : also) {
-            int n = ::sendto(s, reinterpret_cast<const char*>(data), len, 0, reinterpret_cast<const sockaddr*>(&a), sizeof(a));
+            int n = SendBoth(s, data, len, a);
             if (NetLog()) LOGR("xnet: broadcast copy %d of %d to %s", n, len, Addr(a).c_str());
         }
     } else {
@@ -354,11 +385,11 @@ int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
         for (int i = 1; i <= kLoopbackInstances; i++) {
             if (i == g_instance) continue;
             d.sin_addr.s_addr = htonl(0x7F000000u | uint32_t(i));
-            ::sendto(s, reinterpret_cast<const char*>(data), len, 0, reinterpret_cast<sockaddr*>(&d), sizeof(d));
+            SendBoth(s, data, len, d);
         }
         return len;
     }
-    return ::sendto(s, reinterpret_cast<const char*>(data), len, 0, reinterpret_cast<const sockaddr*>(&d), sizeof(d));
+    return SendBoth(s, data, len, d);
 }
 
 int Send(uint32_t sock, SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
@@ -687,6 +718,7 @@ HLE_STDCALL(getsockname, 3) {
     sockaddr_in me{};
     int len = sizeof(me);
     if (::getsockname(k.s, reinterpret_cast<sockaddr*>(&me), &len) != 0) return Fail(HostError());
+    me.sin_port = GuestPort(me.sin_port);  // mechassault-recomp patch: kPortShift
     std::memcpy(HostPtr(a[1]), &me, sizeof(me));
     W32(a[2], sizeof(me));
     return 0;
@@ -716,6 +748,7 @@ HLE_STDCALL(bind, 3) {
     if (k.s == INVALID_SOCKET) return Fail(WSAENOTSOCK);
     sockaddr_in at = GuestAddr(a[1]);
     if (g_instance && at.sin_addr.s_addr == INADDR_ANY) at.sin_addr.s_addr = g_local;
+    at.sin_port = HostPort(at.sin_port);  // mechassault-recomp patch: kPortShift
     if (::bind(k.s, reinterpret_cast<sockaddr*>(&at), sizeof(at)) != 0) {
         int e = HostError();
         LOGW("xnet: bind %X to %s failed (%d)", a[0], Addr(at).c_str(), e);
@@ -744,9 +777,14 @@ HLE_STDCALL(connect, 3) {
     Socket k = Find(a[0]);
     if (k.s == INVALID_SOCKET) return Fail(WSAENOTSOCK);
     sockaddr_in to = GuestAddr(a[1]);
+    // mechassault-recomp patch: kPortShift, and the old port when nothing listens on the new one
+    sockaddr_in old = to;
+    to.sin_port = HostPort(to.sin_port);
     if (NetLog()) LOGR("xnet: connect %X to %s", a[0], Addr(to).c_str());
     if (::connect(k.s, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == 0) return 0;
     int e = HostError();
+    if (e != WSAEWOULDBLOCK && old.sin_port != to.sin_port && ::connect(k.s, reinterpret_cast<sockaddr*>(&old), sizeof(old)) == 0)
+        return 0;
     if (e != WSAEWOULDBLOCK || k.nonblocking) return Fail(e);
     if (!Wait(k.s, true, 10000)) return Fail(WSAETIMEDOUT);
     int err = 0, len = sizeof(err);

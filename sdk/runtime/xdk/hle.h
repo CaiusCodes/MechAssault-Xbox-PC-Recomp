@@ -3,6 +3,7 @@
 #include <type_traits>
 
 #include "image_symbols.h"
+#include "core/hle_prof.h"  // breakdown-recomp patch
 #include "kernel/kernel.h"
 
 // Symbols are named in config/<image>.toml; the recompiler writes their addresses to image_symbols.h
@@ -106,6 +107,8 @@ inline Recorder g_recorder = nullptr;
     static uint32_t fn(X86Context& ctx, const A& a);     \
     X86_FUNC(guest) {                                    \
         (void)base;                                      \
+        static ::hleprof::Record hle_prof_record_{#fn};  \
+        ::hleprof::Scope hle_prof_scope_{hle_prof_record_}; \
         if (::hle::g_recorder && ::hle::g_recorder(ctx, base, #fn, &guest, (pops))) return; \
         A args{ctx};                                     \
         uint32_t r = fn(ctx, args);                      \

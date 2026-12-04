@@ -7,19 +7,51 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
+#ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>
 #include <iphlpapi.h>
+#else
+#include <arpa/inet.h>
+#include <ifaddrs.h>
+#include <net/if.h>
+#include <netinet/in.h>
+#endif
 
 #include <string>
 #include <vector>
 
 #include "app/app.h"
 
+#ifdef _WIN32
 #pragma comment(lib, "iphlpapi.lib")
+#endif
 
 namespace app {
 
+#ifndef _WIN32
+// mechassault-recomp patch (native Linux build): the IPv4 interfaces that are up, loopback left out
+std::vector<NetAdapter> NetworkAdapters() {
+    std::vector<NetAdapter> out;
+    ifaddrs* list = nullptr;
+    if (getifaddrs(&list) != 0) return out;
+    for (ifaddrs* a = list; a; a = a->ifa_next) {
+        if (!a->ifa_addr || a->ifa_addr->sa_family != AF_INET) continue;
+        if (!(a->ifa_flags & IFF_UP) || (a->ifa_flags & IFF_LOOPBACK)) continue;
+        char ip[INET_ADDRSTRLEN] = {};
+        inet_ntop(AF_INET, &reinterpret_cast<sockaddr_in*>(a->ifa_addr)->sin_addr, ip, sizeof(ip));
+        NetAdapter n{};
+        n.name = a->ifa_name ? a->ifa_name : "?";
+        n.ip = ip;
+        n.address = reinterpret_cast<sockaddr_in*>(a->ifa_addr)->sin_addr.s_addr;
+        uint32_t mask = a->ifa_netmask ? reinterpret_cast<sockaddr_in*>(a->ifa_netmask)->sin_addr.s_addr : 0;
+        n.broadcast = n.address | ~mask;
+        out.push_back(n);
+    }
+    freeifaddrs(list);
+    return out;
+}
+#else
 std::vector<NetAdapter> NetworkAdapters() {
     std::vector<NetAdapter> out;
     ULONG size = 16384;
@@ -47,5 +79,7 @@ std::vector<NetAdapter> NetworkAdapters() {
     }
     return out;
 }
+
+#endif
 
 }  // namespace app

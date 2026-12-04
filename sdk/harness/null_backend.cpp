@@ -189,5 +189,7 @@ private:
 }  // namespace
 
 std::unique_ptr<Backend> CreateBackend() { return std::make_unique<NullBackend>(); }
+void PrecompileVertexProgram(const VertexShader&) {}  // breakdown-recomp patch: no shaders to build here
+void SetPipelineStage(const std::string&) {}             // breakdown-recomp patch
 
 }  // namespace gpu

@@ -6,6 +6,7 @@
 // Energy Weapon, Y Select Ballistic Weapon, B Select Missile Weapon, left stick click Jump, right stick click Defense,
 // Back Start Menu, White Scoreboard, Black Toggle Global/Team Chat. Mouse aiming is src/game/mouse_aim.cpp.
 // Settings: the [bindings] table of settings.toml, by control name, each an array of key names ("W", "Mouse1", ...).
+#include "common/app_build.h"  // MECHASSAULT_APP (native Linux build too)
 #include <algorithm>
 #include <atomic>
 #include <chrono>
@@ -20,7 +21,7 @@
 #include "core/log.h"
 #include "gpu/widescreen.h"
 
-#ifdef _WIN32
+#ifdef MECHASSAULT_APP
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <imgui.h>
@@ -82,7 +83,7 @@ constexpr ControlInfo kInfo[kControls] = {
 
 constexpr int kSlots = 2;
 
-#ifdef _WIN32
+#ifdef MECHASSAULT_APP
 // Windows virtual-key codes; the mouse buttons are VK_LBUTTON (1), VK_RBUTTON (2), VK_MBUTTON (4), VK_XBUTTON1/2 (5, 6)
 // the mouse wheel as two keys on codes Windows leaves unassigned: each notch is a short press
 constexpr uint8_t kWheelUp = 0x0E, kWheelDown = 0x0F;
@@ -234,7 +235,7 @@ bool Held(int c) {
 
 // WM_MOUSEWHEEL (mouse_look.cpp passes it on): whole notches are queued, turning back drops the other way's
 void OnWheel(int delta) {
-#ifdef _WIN32
+#ifdef MECHASSAULT_APP
     std::lock_guard l(g_wheel_lock);
     g_wheel_rest += delta;
     int notches = g_wheel_rest / WHEEL_DELTA;
@@ -254,7 +255,7 @@ void OnWheel(int delta) {
 // the first key bound to a control (A 0, B 1, X 2, Y 3, Start 8, Back 9: Control's order) and its name, for the
 // button prompts (src/game/prompts.cpp); 0 and "" when unbound
 uint8_t BoundVk(int control) {
-#ifdef _WIN32
+#ifdef MECHASSAULT_APP
     if (control < 0 || control >= kControls) return 0;
     for (int s = 0; s < kSlots; s++)
         if (uint8_t vk = g_bind[control][s]) return vk;
@@ -264,7 +265,7 @@ uint8_t BoundVk(int control) {
     return 0;
 }
 std::string BoundName(int control) {
-#ifdef _WIN32
+#ifdef MECHASSAULT_APP
     return Name(BoundVk(control));
 #else
     (void)control;
@@ -273,7 +274,7 @@ std::string BoundName(int control) {
 }
 
 void KeyboardPad(int port, input::Pad& pad) {
-#ifdef _WIN32
+#ifdef MECHASSAULT_APP
     if (port != 0) return;
     // menus: left click selects (A), right click goes back (B); in play they keep their bindings (fire, cycle weapons).
     // A change counts once it has held for 0.1 s: the word flickers for a frame as one screen gives way to the next
@@ -339,7 +340,7 @@ void KeyboardPad(int port, input::Pad& pad) {
 
 // settings.toml [bindings]: a control missing there keeps its default; an empty array leaves it unbound
 void LoadBindings(const void* table) {
-#ifdef _WIN32
+#ifdef MECHASSAULT_APP
     const toml::table& t = *static_cast<const toml::table*>(table);
     const toml::table* b = t["bindings"].as_table();
     if (!b) return;
@@ -359,7 +360,7 @@ void LoadBindings(const void* table) {
 }
 
 void SaveBindings(void* table) {
-#ifdef _WIN32
+#ifdef MECHASSAULT_APP
     toml::table b;
     for (int c = 0; c < kControls; c++) {
         toml::array keys;
@@ -375,7 +376,7 @@ void SaveBindings(void* table) {
 
 // the F1 menu's Controls section, under the mouse settings: click a binding, then press a key or mouse button
 void BindingsMenu() {
-#ifdef _WIN32
+#ifdef MECHASSAULT_APP
     static int listen_control = -1, listen_slot = 0;
     static bool released = false;  // every key up since listening began, so the click that started it is not taken
     static double listen_start = 0;

@@ -7,6 +7,7 @@
 #include <fstream>
 #include <map>
 
+#include "app/app.h"  // mechassault-recomp patch: GameInfo::file_opened
 #include "kernel/disc.h"
 #include "kernel/kernel.h"
 #include "kernel/exports.h"
@@ -341,6 +342,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     (void)access;
     uint32_t root;
     std::string name = ObjectName(attrs, &root);
+    if (app::kGame.file_opened) app::kGame.file_opened(name);  // mechassault-recomp patch
     Target t = Resolve(name, root);
     if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, disposition, options);
     const std::string& host = t.host;
@@ -446,6 +448,7 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     uint32_t handle_out = a[0], attrs = a[2], iosb = a[3], options = a[5];
     uint32_t root;
     std::string name = ObjectName(attrs, &root);
+    if (app::kGame.file_opened) app::kGame.file_opened(name);  // mechassault-recomp patch
     Target t = Resolve(name, root);
     if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options);
     const std::string& host = t.host;

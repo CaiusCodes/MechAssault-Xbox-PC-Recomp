@@ -7,6 +7,17 @@
 #include <mutex>
 #include <utility>
 
+#ifdef _WIN32  // mechassault-recomp patch (from Breakdown): SteamVirtualGamepadInfo dropped under Wine
+#ifndef WIN32_LEAN_AND_MEAN
+#define WIN32_LEAN_AND_MEAN
+#endif
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#include <stdlib.h>
+#endif
+
 #include <SDL3/SDL.h>
 
 #include "app/app.h"
@@ -53,12 +64,18 @@ void UpdatePads() {
     uint64_t now = SDL_GetTicks();
     if (!g_sdl || now == last) return;
     last = now;
+#ifndef _WIN32
+    // breakdown-recomp patch (native Linux build): SDL owns the window here too, so the main thread pumps the events
+    // (and passes the controllers' comings and goings on, DeviceEvent); the pads' state is read fresh here
+    SDL_UpdateGamepads();
+#else
     SDL_PumpEvents();
     SDL_Event e;
     while (SDL_PeepEvents(&e, 1, SDL_GETEVENT, SDL_EVENT_FIRST, SDL_EVENT_LAST) == 1) {
         if (e.type == SDL_EVENT_GAMEPAD_ADDED) AddPad(e.gdevice.which);
         else if (e.type == SDL_EVENT_GAMEPAD_REMOVED) RemovePad(e.gdevice.which);
     }
+#endif
 }
 
 // breakdown-recomp patch: Back and Start together open the PC menu. Read under g_lock by the game's polls and the
@@ -97,6 +114,21 @@ void Init() {
     SDL_SetHint(SDL_HINT_JOYSTICK_RAWINPUT, "0");
     SDL_SetHint(SDL_HINT_XINPUT_ENABLED, "0");
     SDL_SetHint(SDL_HINT_JOYSTICK_DIRECTINPUT, "0");
+#ifdef _WIN32
+    // mechassault-recomp patch (from Breakdown, j 2026-11-29 on the Steam Deck in Game Mode: sticks crossed): started by
+    // Steam, the game gets Steam Input's virtual Xbox 360 pad (28DE:11FF) and SteamVirtualGamepadInfo, a file telling
+    // SDL to present it as the real controller (a "Steam Deck Controller", 28DE:1205). The Linux SDL skips it under
+    // Wine, but this Windows SDL reads it (the Unix path works from Z:) and the Deck's mapping applied to the 360 pad's
+    // report crosses the sticks and buttons. Under Wine the file is dropped, so the pad stays an Xbox 360 pad read
+    // through XInput as Proton games do (WGI off). Without Steam, HIDAPI still reads the Deck's own controls.
+    if (app::OnWine()) {
+        SetEnvironmentVariableA("SteamVirtualGamepadInfo", nullptr);
+        _putenv_s("SteamVirtualGamepadInfo", "");
+        SDL_SetHint(SDL_HINT_JOYSTICK_WGI, "0");
+        SDL_SetHint(SDL_HINT_XINPUT_ENABLED, "1");
+        LOGR("input: under Wine: XInput on, WGI off, SteamVirtualGamepadInfo dropped");
+    }
+#endif
     if (!SDL_Init(SDL_INIT_GAMEPAD)) {
         LOGE("input: SDL failed to start, no controllers: %s", SDL_GetError());
         return;
@@ -117,6 +149,16 @@ bool AnyController() {
     std::lock_guard lock(g_lock);
     return std::any_of(std::begin(g_pads), std::end(g_pads), [](SDL_Gamepad* p) { return p != nullptr; });
 }
+
+#ifndef _WIN32
+// mechassault-recomp patch (from Breakdown) (native Linux build): the main thread's event loop passes these on
+void DeviceEvent(uint32_t id, bool added) {
+    std::lock_guard lock(g_lock);
+    if (!g_sdl) return;
+    if (added) AddPad(SDL_JoystickID(id));
+    else RemovePad(SDL_JoystickID(id));
+}
+#endif
 
 Pad Poll(int port) {
     Pad p;

@@ -7,7 +7,14 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifdef _WIN32
 #include <psapi.h>
+#else
+#include <sys/resource.h>
+#include <filesystem>
+#include <thread>
+#include "platform/linux/linux_host.h"  // breakdown-recomp patch (native Linux build)
+#endif
 
 #include <algorithm>
 #include <cctype>
@@ -51,6 +58,74 @@ struct Resolution {
     bool operator==(const Resolution&) const = default;
 };
 
+#ifndef _WIN32
+// breakdown-recomp patch (native Linux build): the display's modes, refresh rates and the process's use through SDL and
+// /proc. Linux keeps the desktop's mode (a window cannot change it), so the sizes are render sizes.
+SDL_DisplayID GameDisplay() {
+    SDL_Window* w = static_cast<SDL_Window*>(Window());
+    SDL_DisplayID d = w ? SDL_GetDisplayForWindow(w) : 0;
+    return d ? d : SDL_GetPrimaryDisplay();
+}
+std::vector<Resolution> Resolutions() {
+    std::vector<Resolution> out;
+    int n = 0;
+    if (SDL_DisplayMode** modes = SDL_GetFullscreenDisplayModes(GameDisplay(), &n)) {
+        for (int i = 0; i < n; i++) {
+            Resolution r{uint32_t(modes[i]->w * modes[i]->pixel_density), uint32_t(modes[i]->h * modes[i]->pixel_density)};
+            if (r.w >= 640 && r.h >= 480 && std::find(out.begin(), out.end(), r) == out.end()) out.push_back(r);
+        }
+        SDL_free(modes);
+    }
+    std::sort(out.begin(), out.end(), [](const Resolution& a, const Resolution& b) {
+        return a.w != b.w ? a.w > b.w : a.h > b.h;
+    });
+    return out;
+}
+std::vector<uint32_t> RefreshRates(uint32_t, uint32_t) {
+    std::vector<uint32_t> out;
+    if (uint32_t hz = uint32_t(linuxhost::RefreshRate() + 0.5)) out.push_back(hz);
+    return out;
+}
+bool EvenFor60(uint32_t hz) {
+    for (uint32_t k = 1; k <= 4; k++)
+        if (hz + 1 >= 60 * k && hz <= 60 * k + 1) return true;
+    return false;
+}
+uint32_t RefreshHz() { return uint32_t(linuxhost::RefreshRate() + 0.5); }
+struct ProcessUse {
+    double cpu_percent = 0;
+    double cpu_cores = 0;
+    double working_mb = 0, private_mb = 0;
+};
+ProcessUse SampleProcess() {
+    static ProcessUse use;
+    static double last_wall = 0, last_cpu = 0;
+    static auto next = std::chrono::steady_clock::now();
+    auto now = std::chrono::steady_clock::now();
+    if (now < next) return use;
+    next = now + std::chrono::milliseconds(500);
+    rusage ru{};
+    getrusage(RUSAGE_SELF, &ru);
+    double cpu = ru.ru_utime.tv_sec + ru.ru_utime.tv_usec / 1e6 + ru.ru_stime.tv_sec + ru.ru_stime.tv_usec / 1e6;
+    double wall = std::chrono::duration<double>(now.time_since_epoch()).count();
+    if (last_wall && wall > last_wall) {
+        use.cpu_cores = (cpu - last_cpu) / (wall - last_wall);
+        use.cpu_percent = 100.0 * use.cpu_cores / std::max(1u, std::thread::hardware_concurrency());
+    }
+    last_wall = wall;
+    last_cpu = cpu;
+    if (FILE* f = std::fopen("/proc/self/statm", "r")) {
+        unsigned long size = 0, resident = 0, shared = 0;
+        if (std::fscanf(f, "%lu %lu %lu", &size, &resident, &shared) == 3) {
+            double page = double(sysconf(_SC_PAGESIZE)) / 1048576.0;
+            use.working_mb = resident * page;
+            use.private_mb = (resident - shared) * page;
+        }
+        std::fclose(f);
+    }
+    return use;
+}
+#else
 // the chosen monitor's modes, largest first, 640x480 and up (mechassault-recomp patch: ChosenMonitor, so a display
 // just picked lists its own before the window has moved there)
 std::vector<Resolution> Resolutions() {
@@ -144,6 +219,7 @@ ProcessUse SampleProcess() {
     }
     return use;
 }
+#endif
 
 void Changed(bool display = false) {
     Save();
@@ -580,6 +656,10 @@ void DisplayPage(Settings& s, const Settings& before) {
     for (auto& m : modes) res.push_back({std::to_string(m.w) + " x " + std::to_string(m.h), m});
     Resolution cur{s.width, s.height};
     if (!cur.w || !cur.h) {
+#ifndef _WIN32
+        Mode desk = Desktop();  // mechassault-recomp patch (native Linux build)
+        cur = {desk.width, desk.height};
+#else
         MONITORINFOEXW mi{};
         mi.cbSize = sizeof(mi);
         DEVMODEW dm{};
@@ -587,6 +667,7 @@ void DisplayPage(Settings& s, const Settings& before) {
         if (GetMonitorInfoW(static_cast<HMONITOR>(ChosenMonitor()), &mi) &&
             EnumDisplaySettingsW(mi.szDevice, ENUM_REGISTRY_SETTINGS, &dm))
             cur = {dm.dmPelsWidth, dm.dmPelsHeight};
+#endif
     }
     if (RowChoice<Resolution>("Resolution", cur, res,
                               "The size of the window or screen. How sharp the game is drawn is Render resolution, "
@@ -696,7 +777,7 @@ void NetworkPage(Settings& s) {
         s.join_ip = join;
         Changed();
     }
-    Hint("To join a host over the internet without a virtual LAN. The host forwards UDP ports 1000 to 1002. Host and "
+    Hint("To join a host over the internet without a virtual LAN. The host forwards UDP ports 21000 to 21002. Host and "
          "join from the game's own Multiplayer > System Link.");
     if (kGame.menu) kGame.menu();  // the game's rows on this page (online games)
 }
@@ -991,14 +1072,24 @@ void Menu() {
             bx -= 1.5f * em;
             return pressed;
         };
+        // mechassault-recomp patch (from Breakdown, j 2026-11-29: "there is no Exit game in the main menu"): the console
+        // game has no way out, which on a Steam Deck or a controller-only PC left the Steam menu or a keyboard
+        if (foot_button("##exit", "Exit game", "Closes MechAssault. Anything since your last save in the game is lost."))
+            PostMessageW(static_cast<HWND>(Window()), WM_CLOSE, 0, 0);
         const update::Status u = update::Current();
         const bool busy = u.state == update::State::Checking || u.state == update::State::Installing ||
                           u.state == update::State::Installed;
-        if (u.state == update::State::Available && !update::DevelopmentLayout()) {
+        if (u.state == update::State::Available && update::CanInstall()) {
             if (foot_button("##update", "Update to " + u.latest,
                             "Downloads the new version, closes the game and opens the setup, which gets it ready for your "
                             "PC. Your saves, settings and game stay as they are."))
                 update::Install();
+        } else if (u.state == update::State::Available && !update::DevelopmentLayout()) {
+            // mechassault-recomp patch (from Breakdown): under Proton, no tar.exe to unpack the update with
+            if (foot_button("##update", "Download " + u.latest,
+                            "Opens the release page in your browser. Unpack its MechAssault.zip over this folder; your "
+                            "saves, settings and game stay as they are."))
+                update::OpenPage();
         } else {
             std::string state = UpdateLine(u);  // Checking..., Up to date and so on, in the button's place
             if (foot_button("##update", state.empty() ? std::string("Check for updates") : state,
@@ -1211,12 +1302,28 @@ void BuildTag() {
 void LoadMenuFont() {
     ImGuiIO& io = ImGui::GetIO();
     std::string path;
+#ifdef _WIN32
     char dir[MAX_PATH];
     UINT n = GetWindowsDirectoryA(dir, MAX_PATH);
     if (n && n < MAX_PATH) {
-        path = std::string(dir) + "\\Fonts\\bahnschrift.ttf";  // as design A was drawn
-        if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) path = std::string(dir) + "\\Fonts\\segoeui.ttf";
+        path = std::string(dir) + "\Fonts\bahnschrift.ttf";  // as design A was drawn
+        if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) path = std::string(dir) + "\Fonts\segoeui.ttf";
     }
+#else
+    // mechassault-recomp patch (from Breakdown, native Linux build): a sans serif the system has (the release may ship
+    // its own resources/menu.ttf)
+    for (const char* f : {"resources/menu.ttf", "/usr/share/fonts/noto/NotoSans-Regular.ttf",
+                          "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
+                          "/usr/share/fonts/google-noto/NotoSans-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
+                          "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"}) {
+        std::filesystem::path p = f[0] == '/' ? std::filesystem::path(f) : ExeDir() / f;
+        std::error_code ec;
+        if (std::filesystem::is_regular_file(p, ec)) {
+            path = p.string();
+            break;
+        }
+    }
+#endif
     if (const char* f = std::getenv("MA_MENU_FONT")) path = f;  // another font
     if (path.empty() || GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) return;
     ImFontConfig cfg;

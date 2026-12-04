@@ -10,8 +10,12 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
+#ifdef _WIN32
 #include <wincodec.h>
 #include <wrl/client.h>
+#else
+#include <SDL3/SDL.h>  // mechassault-recomp patch (native Linux build): the picture through SDL
+#endif
 
 #include <algorithm>
 #include <atomic>
@@ -30,10 +34,14 @@
 #include "app/update.h"
 #include "core/log.h"
 
+#ifdef _WIN32
 #pragma comment(lib, "windowscodecs.lib")
+#endif
 
 namespace fs = std::filesystem;
+#ifdef _WIN32
 using Microsoft::WRL::ComPtr;
+#endif
 
 namespace app {
 
@@ -76,6 +84,14 @@ void Prune(const fs::path& dir) {
 
 // BGRA rows, top down, to a .png (WIC), on a thread of its own so the frame does not wait
 void WritePng(fs::path file, std::vector<uint8_t> px, uint32_t w, uint32_t h) {
+#ifndef _WIN32
+    std::thread([file = std::move(file), px = std::move(px), w, h]() mutable {
+        for (size_t i = 3; i < px.size(); i += 4) px[i] = 255;  // opaque
+        SDL_Surface* s = SDL_CreateSurfaceFrom(int(w), int(h), SDL_PIXELFORMAT_ARGB8888, px.data(), int(w * 4));
+        if (!s || !SDL_SavePNG(s, file.string().c_str())) LOGR("bug mark: the picture could not be saved (%s)", file.string().c_str());
+        if (s) SDL_DestroySurface(s);
+    }).detach();
+#else
     std::thread([file = std::move(file), px = std::move(px), w, h] {
         HRESULT co = CoInitializeEx(nullptr, COINIT_MULTITHREADED);
         {
@@ -99,6 +115,7 @@ void WritePng(fs::path file, std::vector<uint8_t> px, uint32_t w, uint32_t h) {
         }
         if (SUCCEEDED(co)) CoUninitialize();
     }).detach();
+#endif
 }
 
 }  // namespace
