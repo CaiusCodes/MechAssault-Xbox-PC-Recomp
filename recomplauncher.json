@@ -35,11 +35,11 @@
       "label": "Display Mode",
       "group": "Video",
       "choices": [
-        { "label": "Borderless", "set": { "display_mode": "\"borderless\"" } },
-        { "label": "Fullscreen", "set": { "display_mode": "\"fullscreen\"" } },
-        { "label": "Windowed", "set": { "display_mode": "\"windowed\"" } }
+        { "label": "Borderless", "set": { "display_mode": "'borderless'" } },
+        { "label": "Fullscreen", "set": { "display_mode": "'fullscreen'" } },
+        { "label": "Windowed", "set": { "display_mode": "'windowed'" } }
       ],
-      "defaults": { "display_mode": "\"borderless\"" }
+      "defaults": { "display_mode": "'borderless'" }
     },
     {
       "id": "fps_cap",
