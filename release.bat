@@ -15,7 +15,7 @@ if not exist "%OUT%\sdk_dir.txt" echo %OUT%\sdk_dir.txt was not written, update 
 set /p SDK=<"%OUT%\sdk_dir.txt"
 del /q "%GAME_EXE%.zip" 2>nul
 rem mechassault-recomp: the portable layout
-rem   MechAssault\MechAssault.exe, README.txt, licenses\, resources\{game,settings,saves,logs,runtime\compiler}
+rem   MechAssault\MechAssault.exe, README.txt, recomplauncher.json, licenses\, resources\{game,settings,saves,logs,runtime\compiler}
 rem The executable links the C runtime statically (MECHASSAULT_STATIC_CRT), so the root holds one file to start.
 set "PKG=%OUT%\package\%GAME_EXE%"
 rd /s /q "%OUT%\package" 2>nul
@@ -23,6 +23,8 @@ mkdir "%PKG%\licenses" "%PKG%\resources\game" "%PKG%\resources\settings" "%PKG%\
 copy /y "%OUT%\%GAME_EXE%.exe" "%PKG%\" >nul || exit /b 1
 copy /y docs\release\README.txt "%PKG%\README.txt" >nul
 copy /y "docs\release\ANTIVIRUS.txt" "%PKG%\" >nul || exit /b 1
+rem mechassault-recomp: RecompLauncher reads recomplauncher.json from the top of the release, beside the program
+copy /y recomplauncher.json "%PKG%\" >nul || exit /b 1
 copy /y "%SDK%\THIRD_PARTY.txt" "%PKG%\licenses\" >nul
 copy /y "%SDK%\LICENSE" "%PKG%\licenses\XboxXBE-Recomp-LICENSE.txt" >nul
 copy /y "%SDK%\tools\LLVM-LICENSE.txt" "%PKG%\licenses\" >nul

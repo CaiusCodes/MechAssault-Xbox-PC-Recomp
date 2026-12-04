@@ -1,0 +1,122 @@
+{
+  "$schema": "https://recomplauncher.com/schema/recomplauncher.json",
+  "format": 1,
+  "name": "MechAssault Xbox PC Recomp",
+  "repo": "CaiusCodes/MechAssault-Xbox-PC-Recomp",
+  "inputs": [
+    {
+      "id": "game",
+      "label": "Your MechAssault (USA) Rev 1 disc image (.iso) or its extracted game folder",
+      "help": "Made from your own original Xbox disc. The folder is the one with default.xbe and the .mgf files in it.",
+      "formats": [{ "type": "file", "extensions": ["iso"] }, { "type": "folder" }],
+      "dumps": [{ "name": "USA (Rev 1)", "size": 7825162240, "crc32": "212a1e21" }]
+    }
+  ],
+  "prepare": {
+    "program": ["MechAssault.exe", "MechAssault"],
+    "args": ["--prepare", "--package={input:game}"],
+    "label": "Game files from your copy, and the game's code built for your PC",
+    "done": ["{install}/resources/runtime/prepared.txt"],
+    "keeps_copy": true
+  },
+  "start": {
+    "program": ["MechAssault.exe", "MechAssault"]
+  },
+  "config": [
+    {
+      "id": "main",
+      "format": "toml",
+      "file": [{ "path": "{install}/resources/settings/settings.toml" }]
+    }
+  ],
+  "settings": [
+    {
+      "id": "display_mode",
+      "label": "Display Mode",
+      "group": "Video",
+      "choices": [
+        { "label": "Borderless", "set": { "display_mode": "\"borderless\"" } },
+        { "label": "Fullscreen", "set": { "display_mode": "\"fullscreen\"" } },
+        { "label": "Windowed", "set": { "display_mode": "\"windowed\"" } }
+      ],
+      "defaults": { "display_mode": "\"borderless\"" }
+    },
+    {
+      "id": "fps_cap",
+      "label": "Frame Rate",
+      "group": "Video",
+      "help": "The game times everything itself, so its speed stays the same.",
+      "choices": [
+        { "label": "60 FPS", "set": { "fps_cap": "60" } },
+        { "label": "120 FPS", "set": { "fps_cap": "120" } },
+        { "label": "Monitor's rate", "set": { "fps_cap": "1" } },
+        { "label": "Unlimited", "set": { "fps_cap": "0" } }
+      ],
+      "defaults": { "fps_cap": "60" }
+    },
+    {
+      "id": "vsync",
+      "label": "VSync",
+      "group": "Video",
+      "choices": [
+        { "label": "On", "set": { "vsync": "true" } },
+        { "label": "Off", "set": { "vsync": "false" } }
+      ],
+      "defaults": { "vsync": "true" }
+    },
+    {
+      "id": "anti_aliasing",
+      "label": "Anti-aliasing",
+      "group": "Video",
+      "choices": [
+        { "label": "FXAA", "set": { "anti_aliasing": "1" } },
+        { "label": "SMAA", "set": { "anti_aliasing": "2" } },
+        { "label": "Off", "set": { "anti_aliasing": "0" } }
+      ],
+      "defaults": { "anti_aliasing": "1" }
+    },
+    {
+      "id": "fov_percent",
+      "label": "Field of View",
+      "group": "Game",
+      "help": "Percent of the game's own view; 100 is the original.",
+      "slider": { "key": "fov_percent", "min": 80, "max": 130, "step": 5, "format": "%g" },
+      "defaults": { "fov_percent": "100" }
+    },
+    {
+      "id": "draw_distance",
+      "label": "Draw Distance",
+      "group": "Game",
+      "help": "Percent of the game's own; farther costs a little speed.",
+      "slider": { "key": "draw_distance", "min": 100, "max": 300, "step": 10, "format": "%g" },
+      "defaults": { "draw_distance": "100" }
+    },
+    {
+      "id": "language",
+      "label": "Language",
+      "group": "Game",
+      "choices": [
+        { "label": "English", "set": { "language": "1" } },
+        { "label": "Français", "set": { "language": "4" } },
+        { "label": "Deutsch", "set": { "language": "3" } }
+      ],
+      "defaults": { "language": "1" }
+    },
+    {
+      "id": "mouse_aim",
+      "label": "Mouse Aim",
+      "group": "Controls",
+      "choices": [
+        { "label": "On", "set": { "mouse_aim": "true" } },
+        { "label": "Off", "set": { "mouse_aim": "false" } }
+      ],
+      "defaults": { "mouse_aim": "true" }
+    }
+  ],
+  "saves": ["{install}/resources/saves", "{install}/resources/settings"],
+  "folders": {
+    "game": [{ "path": "{install}/resources/game" }],
+    "logs": [{ "path": "{install}/resources/logs" }]
+  },
+  "actions": [{ "id": "logs", "label": "Open Logs Folder", "open": "logs" }]
+}

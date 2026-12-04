@@ -1,6 +1,6 @@
 #!/bin/bash
 # make_linux_release.sh <build dir> <out dir>: the native Linux release from a release build, the portable layout
-#   MechAssault/MechAssault, README.txt, lib/, licenses/, resources/{game,settings,saves,logs,runtime/compiler}
+#   MechAssault/MechAssault, README.txt, recomplauncher.json, lib/, licenses/, resources/{game,settings,saves,logs,runtime/compiler}
 # into <out>/MechAssault and <out>/MechAssault-linux.tar.gz (NAME=<target> for another game). VKD3D_PROTON_LICENSE and
 # VKD3D_LICENSE name the two libraries' licence files (their source folders' LICENSE / COPYING). The build: cmake
 # -DXBE_LINUX_GAME_SO=ON -DXBE_LINUX_TOOLCHAIN=<static clang and ld.lld> (sdk/cmake/XbeRecompLinux.cmake). Ships no
@@ -39,6 +39,8 @@ strip "$P/resources/runtime/compiler/xbe_recomp"
 [ -f "$R/config/pipelines.txt" ] && cp "$R/config/pipelines.txt" "$P/resources/runtime/"
 [ -f "$R/res/$LOWER.png" ] && cp "$R/res/$LOWER.png" "$P/resources/"
 cp "$R/docs/release/README-linux.txt" "$P/README.txt"
+# RecompLauncher reads recomplauncher.json from the top of the release, beside the program
+cp "$R/recomplauncher.json" "$P/"
 cp "$R/sdk/THIRD_PARTY.txt" "$P/licenses/"
 cp "$R/sdk/LICENSE" "$P/licenses/XboxXBE-Recomp-LICENSE.txt"
 cp "$R/sdk/tools/LLVM-LICENSE.txt" "$P/licenses/"
