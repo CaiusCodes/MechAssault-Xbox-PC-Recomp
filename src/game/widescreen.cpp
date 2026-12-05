@@ -131,6 +131,11 @@ constexpr uint64_t kKnownHud[] = {
     0xDBECD2B504EA2821, 0x172B8530A90C9B89, 0x055F834E100B9A37, 0x987DCB98A936DF1C,
 };
 const bool g_known_hud_set = (gpu::wide::SetKnownHud(kKnownHud, std::size(kKnownHud)), true);
+// never learned as HUD: the tutorial box's frame pieces and its Continue button, learned as a box faded out when a frame
+// of the fade had no text (j 2026-12-05 on the Steam Deck under Proton: Basic Controls' A button moved onto
+// "Continue"; that session's log learned exactly these four at once, the frame timing deciding whether it happens)
+constexpr uint64_t kNotHud[] = {0x4E4034D0647321C1, 0x05485B0E98157786, 0x904EF74ABC06DB2F, 0x08AEEDFDAFABA127};
+const bool g_not_hud_set = (gpu::wide::SetNotHud(kNotHud, std::size(kNotHud)), true);
 // the title screen's MechAssault logo (two 571x223 pictures): the version tag shows on it alone (app/overlay.cpp)
 constexpr uint64_t kTitleLogo[] = {0x2FCED92B25BABC2D, 0x187968C885F9A187};
 const bool g_title_set = (gpu::wide::SetTitlePictures(kTitleLogo, std::size(kTitleLogo)), true);

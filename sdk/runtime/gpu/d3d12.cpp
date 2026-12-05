@@ -3699,6 +3699,8 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
         hud_rects_now_.push_back({lo, top, hi, bottom, shift, 1.0f});
         return shift;
     }
+    // mechassault-recomp patch: a popup's pieces the title lists as never HUD (wide::SetNotHud) keep the 4:3 layout
+    if (wide::NotHud(HudSignature(tex))) return 0;
     float shift = !edges ? 0.0f : lo > 0.5f && hi <= 0.36f * w ? -out : hi < w - 0.5f && lo >= 0.64f * w ? out : 0.0f;
     bool known = hud_sticky_.count(tex) != 0;
     if (!edges && !text) return 0;  // only text by a splitscreen player's piece moves without HUD at the edges
@@ -5091,7 +5093,8 @@ void D3D12Backend::Present(const Surface& front) {
     if (!hud_play_) hud_sticky_.clear();
     if (!hud_text_)
         for (uint32_t t : hud_learn_now_)
-            if (hud_sticky_.insert(t).second) {  // mechassault-recomp patch: what the title can list (wide::SetKnownHud)
+            if (!wide::NotHud(HudSignature(t)) && hud_sticky_.insert(t).second) {  // mechassault-recomp patch: NotHud
+                 // mechassault-recomp patch: what the title can list (wide::SetKnownHud)
                 static std::unordered_set<uint64_t> logged;
                 if (uint64_t sig = HudSignature(t); logged.insert(sig).second) LOGR("hud: learned %016llX", (unsigned long long)sig);
             }

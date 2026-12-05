@@ -30,6 +30,18 @@ void SetKnownHud(const uint64_t* sigs, size_t count) {
 bool KnownHud(uint64_t sig) { return sig && std::binary_search(Known().begin(), Known().end(), sig); }
 
 namespace {
+std::vector<uint64_t>& NotHudList() {
+    static std::vector<uint64_t> list;
+    return list;
+}
+}  // namespace
+void SetNotHud(const uint64_t* sigs, size_t count) {
+    NotHudList().assign(sigs, sigs + count);
+    std::sort(NotHudList().begin(), NotHudList().end());
+}
+bool NotHud(uint64_t sig) { return sig && std::binary_search(NotHudList().begin(), NotHudList().end(), sig); }
+
+namespace {
 std::vector<uint64_t>& Title() {
     static std::vector<uint64_t> title;
     return title;
