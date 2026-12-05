@@ -130,3 +130,13 @@ call = "MechAssaultMainMenuLoaded"
 [[hook]]
 at = 0x87A77  # 2002: 0x84C97
 call = "MechAssaultMainMenuChosen"
+
+# Menu items take the highlight as soon as the mouse is on them (src/game/menu_hover.cpp): the menu text widget's draw
+[[hook]]
+at = 0x8F5A0
+call = "MechAssaultMenuItemDrawn"
+
+# ... and the game's select, which tells it the menus (src/game/menu_hover.cpp)
+[[hook]]
+at = 0x6A2A0
+call = "MechAssaultMenuSelect"

@@ -1,0 +1,122 @@
+// Menu items take the highlight the moment the mouse is on them (j 2026-12-05: on the title menu the highlight came
+// about a second after the cursor). Before, the highlight was walked to the cursor one d-pad press at a time
+// (MenuHover in src/game/prompts.cpp, a press every 140 ms), so four items down took the best part of a second.
+//
+// A [[hook]] (config/mechassault.toml) at the start of the menu text widget's draw (Rev 1 0x8F5A0, vtable 0x313288
+// slot 13, ecx the widget) checks, while the mouse is moving, whether the cursor is on this widget and it is an item
+// the menu's own navigation could pick: shown and selectable (flags +0x70 bits 1 and 5, as the game's own
+// first-item search at 0x6A430 checks) and not greyed out (state +0x48 5). The widget's rect (+0x58 x, +0x5C y,
+// +0x60 w, +0x64 h) is in the menus' 640x480 space, as is the cursor prompts.cpp publishes. Its menu object keeps the
+// widget's screen (+0x44) in a vector at +4..+8, the highlighted item at +0x10 and the pressed one at +0x14; a second
+// hook on the game's select (0x6A2A0, thiscall on the menu: the item and 0) learns the menus as they open. With
+// nothing pressed, that select moves the highlight to the item under the cursor, as the d-pad would.
+// Lists the game scrolls itself (Select Mission and the like) still follow the cursor by the d-pad walk.
+#include <array>
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#include "core/log.h"
+#include "cpu/x86_context.h"
+#include "kernel/kernel.h"
+#include "kernel/memory.h"
+
+namespace mechassault {
+bool MenuPointer(float& mx, float& my);  // src/game/prompts.cpp
+void MenuPointerTaken();
+}  // namespace mechassault
+
+namespace {
+
+constexpr uint32_t kSelect = 0x6A2A0;
+
+// XBE_HOVER_AT=<s>:<x>,<y>;... (test aid): the cursor at menu point x,y from s seconds after start to the next entry
+const auto g_start = std::chrono::steady_clock::now();
+bool TestPointer(float& mx, float& my) {
+    struct At {
+        float s, x, y;
+    };
+    static const std::vector<At> at = [] {
+        std::vector<At> v;
+        const char* e = std::getenv("XBE_HOVER_AT");
+        for (const char* p = e; p && *p;) {
+            At a{};
+            if (std::sscanf(p, "%f:%f,%f", &a.s, &a.x, &a.y) == 3) v.push_back(a);
+            p = std::strchr(p, ';');
+            if (p) p++;
+        }
+        return v;
+    }();
+    if (at.empty()) return false;
+    const float now = std::chrono::duration<float>(std::chrono::steady_clock::now() - g_start).count();
+    const At* hit = nullptr;
+    for (const At& a : at)
+        if (now >= a.s) hit = &a;
+    if (!hit) return false;
+    mx = hit->x;
+    my = hit->y;
+    return true;
+}
+
+bool Ok(uint32_t va, uint32_t size) { return va >= 0x10000 && mem::IsCommitted(va) && mem::IsCommitted(va + size - 1); }
+
+// menus the game has selected items on (MechAssaultMenuSelect): each keeps its screens' roots in a vector at +4..+8,
+// the highlighted item at +0x10 and the pressed one at +0x14
+std::mutex g_menus_lock;
+std::array<uint32_t, 32> g_menus{};
+size_t g_next = 0;
+
+uint32_t MenuOf(uint32_t root) {
+    if (!Ok(root, 4)) return 0;
+    std::lock_guard lock(g_menus_lock);
+    for (uint32_t m : g_menus) {
+        if (!Ok(m, 0x18)) continue;
+        const uint32_t b = kernel::R32(m + 4), e = kernel::R32(m + 8);
+        if (b > e || e - b > 64 * 4 || (e > b && !Ok(b, e - b))) continue;
+        for (uint32_t p = b; p < e; p += 4)
+            if (kernel::R32(p) == root) return m;
+    }
+    return 0;
+}
+
+}  // namespace
+
+void MechAssaultMenuItemDrawn(X86Context& ctx, uint8_t*) {
+    float mx, my;
+    const bool test = TestPointer(mx, my);
+    if (!test && !mechassault::MenuPointer(mx, my)) return;
+    const uint32_t w = ctx.ecx;
+    if (!Ok(w, 0x80)) return;
+    const uint32_t flags = kernel::R32(w + 0x70);
+    if ((flags & 0x22) != 0x22 || kernel::R32(w + 0x48) == 5) return;
+    const float x = float(int32_t(kernel::R32(w + 0x58))), y = float(int32_t(kernel::R32(w + 0x5C)));
+    const float ww = float(int32_t(kernel::R32(w + 0x60))), wh = float(int32_t(kernel::R32(w + 0x64)));
+    if (mx < x || mx >= x + ww || my < y || my >= y + wh) return;
+    const uint32_t root = kernel::R32(w + 0x44);
+    const uint32_t menu = MenuOf(root);
+    if (!menu) return;
+    const uint32_t focus = kernel::R32(menu + 0x10);
+    mechassault::MenuPointerTaken();
+    if (focus == w || kernel::R32(menu + 0x14) != 0) return;  // already highlighted, or an item being pressed
+    if (focus && (!Ok(focus, 0x48) || kernel::R32(focus + 0x44) != root)) return;
+    if (test) LOGR("menu hover: %08X -> %08X at %.0f,%.0f", focus, w, mx, my);
+    const uint32_t ecx = ctx.ecx;
+    ctx.ecx = menu;
+    kernel::CallGuest(ctx, kSelect, {w, 0});
+    ctx.ecx = ecx;
+}
+
+// the game's select (0x6A2A0) is called on a menu (ecx) as it opens and as its highlight moves: kept to find a
+// widget's menu by its screen
+void MechAssaultMenuSelect(X86Context& ctx, uint8_t*) {
+    const uint32_t menu = ctx.ecx;
+    std::lock_guard lock(g_menus_lock);
+    for (uint32_t m : g_menus)
+        if (m == menu) return;
+    g_menus[g_next++ % g_menus.size()] = menu;
+}

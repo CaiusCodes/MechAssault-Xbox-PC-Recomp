@@ -16,6 +16,7 @@
 #include <objidl.h>  // IStream, which GDI+ needs and the lean Windows header leaves out
 
 #include <algorithm>
+#include <atomic>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -293,6 +294,23 @@ int PromptUnderCursor() {
 // the chosen item), d-pad presses walk the bar to the item under it, one press every kPeriod ms held kHold ms. A
 // press the bar does not follow, or one that sends it the other way (a list wrapping round past its end), stops the
 // walk until the mouse moves again. Returns the d-pad direction to hold this poll: -1 up, 1 down, 0 none.
+// The cursor in the menus' own 640x480 space (4:3, in the middle of a wider picture), for the menus' items to take
+// the highlight straight away (src/game/menu_hover.cpp): published on every poll the mouse moves in, read on the game
+// thread; a menu item there sets g_direct_until, which keeps the d-pad walk below out of its way
+namespace {
+std::atomic<uint64_t> g_pointer{0};  // x and y as 16.16 fixed point
+std::atomic<ULONGLONG> g_pointer_moved{0}, g_direct_until{0};
+}  // namespace
+
+bool MenuPointer(float& mx, float& my) {
+    if (GetTickCount64() - g_pointer_moved.load(std::memory_order_relaxed) > 250) return false;
+    const uint64_t v = g_pointer.load(std::memory_order_relaxed);
+    mx = float(int32_t(uint32_t(v >> 32))) / 65536.0f;
+    my = float(int32_t(uint32_t(v))) / 65536.0f;
+    return true;
+}
+void MenuPointerTaken() { g_direct_until.store(GetTickCount64() + 400, std::memory_order_relaxed); }
+
 int MenuHover() {
     constexpr ULONGLONG kHold = 60, kPeriod = 140, kActive = 1500;
     static POINT last{};
@@ -305,6 +323,19 @@ int MenuHover() {
         last = pt;
         active_until = now + kActive;
         stalls = 0;
+        float px, py;
+        gpu::PromptFrame pf;
+        if (CursorOnPicture(px, py, pf) && pf.h > 0) {
+            const float menu_w = pf.h * 4.0f / 3.0f, off = (pf.w - menu_w) * 0.5f;
+            const float mx = (px * pf.w - off) / menu_w * 640.0f, my = py * 480.0f;
+            g_pointer.store(uint64_t(uint32_t(int32_t(mx * 65536.0f))) << 32 | uint32_t(int32_t(my * 65536.0f)),
+                            std::memory_order_relaxed);
+            g_pointer_moved.store(now, std::memory_order_relaxed);
+        }
+    }
+    if (now < g_direct_until.load(std::memory_order_relaxed)) {
+        dir = 0;
+        return 0;
     }
     if (dir && now - pressed_at < kHold) return dir;  // the press being held
     if (now > active_until || now - pressed_at < kPeriod) return 0;
@@ -346,5 +377,7 @@ namespace mechassault {
 void UpdatePrompts() {}
 int PromptUnderCursor() { return -1; }
 int MenuHover() { return 0; }
+bool MenuPointer(float&, float&) { return false; }
+void MenuPointerTaken() {}
 }  // namespace mechassault
 #endif
