@@ -64,8 +64,6 @@ Free and open-source.
 3. Select your copy of the game: a disc image (`.iso`) or a folder of extracted game files. A copy inside or next to the MechAssault folder is found automatically.
 4. Choose your options and click **Play** (on Linux, click **Import**; all options are in the in-game settings).
 
-<p align="center"><img src="docs/screenshots/setup.png" alt="The setup window" width="360"></p>
-
 The first launch prepares the game for your PC. It takes a minute or two (a few minutes on a Steam Deck) and only happens once. Your original copy is never changed and isn't needed afterwards.
 
 **To reopen setup:** on Windows, start `MechAssault.exe --setup`. On Linux, setup only imports the game; to import a different copy, delete `resources/game` and launch again.
