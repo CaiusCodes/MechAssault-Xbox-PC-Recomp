@@ -334,12 +334,23 @@ int main(int argc, char** argv) {
     SDL_SetHint(SDL_HINT_APP_NAME, name.c_str());
 
     bool relaunched = app::HasArg("--relaunched");
+    // mechassault-recomp patch: --check-updates and --install-update are runs of their own, logged apart, as on
+    // Windows (app/update.h; update_linux.cpp)
+    bool check_updates = app::HasArg("--check-updates"), install_update = app::HasArg("--install-update");
     std::string log = app::kGame.log;
     if (app::Instance() > 1) log += "-" + std::to_string(app::Instance());
     if (app::Testing()) log += "-test";
+    if (check_updates || install_update) log += "-update";
     logx::Init((app::Testing() ? app::TestOut() : app::Paths().logs).string(), log, relaunched);
     // mechassault-recomp patch: the build first
     LOGR("%s %s, native Linux build", app::kGame.log, *app::kGame.version ? app::kGame.version : "(no version: built outside git)");
+    app::update::Cleanup();  // what an update left behind, at every start
+    if (check_updates || install_update) {
+        app::Load();
+        int code = app::update::CommandLine(install_update);
+        logx::Flush();
+        return code;
+    }
     app::Load();
     if (app::kGame.init) app::kGame.init();
 

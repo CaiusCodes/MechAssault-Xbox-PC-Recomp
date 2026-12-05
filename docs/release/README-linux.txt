@@ -35,7 +35,11 @@ F8 marks a bug. Settings are in resources/settings/settings.toml, saves in resou
 Run in a terminal, ./MechAssault prints a crash's call stack; the log has it too.
 
 Not in this version yet: the keyboard and mouse button pictures in the game's menus (the controller's are shown),
-opening router ports for online games (forward the game's UDP ports by hand to host for players outside your
-network), "Check for updates" (it opens the release page instead) and the problem report zip (send the logs folder).
+opening router ports for online games (forward UDP 21000-21002 by hand to host for players outside your network)
+and the problem report zip (send the logs folder).
+
+Updates: F1 > Check for updates downloads the new version and installs it over this folder (curl and tar, which
+SteamOS and most desktops have); your game, saves, settings and logs stay. The first start after it builds the
+game's code again.
 
 MechAssault is a trademark of Microsoft. This project is not affiliated with or endorsed by Microsoft.
