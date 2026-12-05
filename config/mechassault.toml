@@ -120,3 +120,13 @@ call = "MechAssaultVoiceEndDone"
 [[hook]]
 at = 0x877BD  # 2002: 0x849FD
 call = "MechAssaultMultiMenuShown"
+
+# EXIT GAME on the title menu: its hidden developer entry (id 5) shown as EXIT GAME when the menu loads, and closing
+# the game when it is chosen (src/game/main_menu_exit.cpp)
+[[hook]]
+at = 0x87A29  # 2002: 0x84C46
+call = "MechAssaultMainMenuLoaded"
+
+[[hook]]
+at = 0x87A77  # 2002: 0x84C97
+call = "MechAssaultMainMenuChosen"
