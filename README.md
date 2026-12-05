@@ -1,16 +1,13 @@
 <div align="center">
-
 # MechAssault Xbox PC Recomp
 
 <img src="docs/screenshots/main-menu.jpg" alt="MechAssault title screen in 16:9" width="100%">
 
-A native Windows and Linux PC port of **MechAssault**, Day 1 Studios' 2002 'Mech combat game for the original Xbox, built using static recompilation.
+A native Windows and Linux PC port of **MechAssault** for the original Xbox, built using static recompilation.
 
-Real widescreen, up to 4x the original resolution, **up to 144 FPS**, full keyboard and mouse controls, and split-screen and System Link multiplayer. No emulator required.
+Widescreen, up to 4x the original resolution, **up to 144 FPS**, full keyboard and mouse controls.
 
 ### [Download&nbsp;for&nbsp;Windows](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault.zip) &nbsp;·&nbsp; [Download&nbsp;for&nbsp;Linux](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz)
-
-[All releases](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases)
 
 <em>Requires your own copy of MechAssault for the original Xbox.<br>No original game files or assets are included.</em>
 
@@ -24,11 +21,11 @@ Free and open-source.
 
 ### Graphics & Performance
 
-- **Real widescreen:** 16:9, 21:9 or your screen's own shape, with nothing stretched and the HUD at the screen's edges
-- **Render scaling:** 2x, 3x or 4x the original resolution, or Auto to match your display
-- **High frame rates:** 60 FPS by default, or 120, 144, your refresh rate or uncapped, at the game's normal speed
+- **Real widescreen:** 16:9, 21:9 or your screen's own shape and the HUD at the screen's edges
+- **Render scaling:** 2x, 3x or 4x the original resolution
+- **High frame rates:** 60 FPS by default or 120, 144 or uncapped at the game's normal speed
 - **Image quality:** FXAA or SMAA, FSR 1 upscaling, sharpening, anisotropic filtering and enhanced texture detail
-- **Draw distance:** up to 3x the original, with adjustable field of view and brightness
+- **Draw distance:** up to 3x the original with adjustable field of view and brightness
 - **Display options:** fullscreen, borderless or windowed, V-Sync, FPS limit and FPS counter
 
 ### Controls & Quality of Life
@@ -50,10 +47,6 @@ Free and open-source.
 ## Screenshots
 
 <table>
-  <tr>
-    <td width="50%"><img src="docs/screenshots/gameplay.jpg" alt="A 'Mech in the field"></td>
-    <td width="50%"><img src="docs/screenshots/burning-mech.jpg" alt="A 'Mech in flames"></td>
-  </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/splitscreen.jpg" alt="Two-player split-screen"></td>
     <td width="50%"><img src="docs/screenshots/open-sky.jpg" alt="A 'Mech under an open sky"></td>
