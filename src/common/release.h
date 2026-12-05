@@ -19,6 +19,7 @@ struct GameRelease {
     uint32_t in_play;       // a word that is 0 on every front-end screen and in the pause menu (src/game/campaign.cpp)
     uint32_t memcpy;        // the game's CRT memcpy (src/game/selftest.cpp)
     uint32_t set_widget_state;  // a menu widget's state setter (thiscall, the state: 1 normal, 3 chosen, 5 greyed out)
+    uint32_t set_widget_text;   // a menu text widget's SetText (thiscall, a wide string it copies into the game's heap)
 };
 
 // the release in memory, from the image's own header (0x10000); Rev 1 until the image is loaded

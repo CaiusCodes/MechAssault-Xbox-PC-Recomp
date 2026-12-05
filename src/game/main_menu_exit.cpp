@@ -7,6 +7,12 @@
 // in esi, where a second hook closes the window as F1 > Exit game does, on Windows and Linux alike. The entry sits
 // where the dev one always was (36 px under Options, the same spacing), and the controller, keys and mouse reach it
 // as they do the others.
+//
+// The label is given to the widget through its own text setter (Rev 1 0x8F520, 2002 0x8CED0; thiscall, the wide
+// string), which frees the old text, copies the new one into the game's heap and sets +0xDC/+0xDD as above. v0.7 put
+// its own string (system memory, outside the game's heap) into +0xAC; the widget's destructor (0x8FB40) frees +0xAC
+// with the game's operator delete (0x1E060 -> 0x1FE50), which read a header before that string and crashed in
+// sub_0001FE50 as the title menu was torn down on the way into Campaign or Colosseum (issues #5, #6).
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -19,6 +25,7 @@
 #include <cstring>
 
 #include "app/app.h"
+#include "common/release.h"
 #include "cpu/x86_context.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -35,7 +42,8 @@ bool IsDevEntry(uint32_t w) {
     return std::memcmp(kernel::HostPtr(name), kDevName, sizeof(kDevName)) == 0;
 }
 
-// the label in the game's language (Settings::language: 1 English, 3 German, 4 French), in guest memory
+// the label in the game's language (Settings::language: 1 English, 3 German, 4 French), in guest memory: only the
+// source of SetText's copy, never the widget's own text
 uint32_t Label() {
     static uint32_t text = 0;
     if (!text) text = mem::AllocSystem(64);
@@ -61,9 +69,11 @@ void MechAssaultMainMenuLoaded(X86Context& ctx, uint8_t*) {
         const uint32_t text = Label();
         if (!text) return;
         kernel::W32(w + 0x70, kernel::R32(w + 0x70) | 2);  // shown
-        kernel::W32(w + 0xAC, text);
-        kernel::G<uint8_t>(w + 0xDC) = 0;
-        kernel::G<uint8_t>(w + 0xDD) = 1;
+        const uint32_t ecx = ctx.ecx;
+        ctx.ecx = w;
+        // a copy in the game's heap, which the widget frees itself
+        kernel::CallGuest(ctx, mechassault::Current().set_widget_text, {text});
+        ctx.ecx = ecx;
         return;
     }
 }

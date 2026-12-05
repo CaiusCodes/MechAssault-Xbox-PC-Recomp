@@ -418,6 +418,9 @@ int main(int argc, char** argv) {
         }
         if (!app::Testing() && !imported) {
             if (!linuxhost::RunSetup(*profile, game)) return 0;
+            // mechassault-recomp patch: the setup only imports; the copy it made is read here, or the first build
+            // translated an empty default.xbe ("default.xbe: not an XBE", issue #5)
+            if (!app::FindGame(game)) return 1;
             have_game = true;
         }
     }
