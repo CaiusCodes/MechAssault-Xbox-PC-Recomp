@@ -29,6 +29,10 @@ inline std::atomic<float> g_fog_scale{1.0f};
 // without waiting for a frame with no text to learn them (a mission opens with its objective on screen)
 void SetKnownHud(const uint64_t* sigs, size_t count);
 bool KnownHud(uint64_t sig);
+// mechassault-recomp patch: pictures that are never HUD pieces however they are drawn (a tutorial box's frame and
+// button, which a frame of its fade-out without text would otherwise teach as HUD, moving them to the edges)
+void SetNotHud(const uint64_t* sigs, size_t count);
+bool NotHud(uint64_t sig);
 
 // mechassault-recomp patch: the title screen, known by its logo's pictures (as KnownHud's): SetTitlePictures once,
 // then TitleShown says whether the last frame drew one (the version tag shows there alone, app/overlay.cpp)
