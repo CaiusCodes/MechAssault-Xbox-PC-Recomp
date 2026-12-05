@@ -311,6 +311,27 @@ bool MenuPointer(float& mx, float& my) {
 }
 void MenuPointerTaken() { g_direct_until.store(GetTickCount64() + 400, std::memory_order_relaxed); }
 
+// the side arrows of the highlighted setting (New Game: << 5 >>) under the cursor, from the game thread (-1 left,
+// 1 right, 0 none): a click there steps the setting (keyboard_pad.cpp)
+namespace {
+std::atomic<int> g_arrow{0};
+std::atomic<ULONGLONG> g_arrow_at{0};
+}  // namespace
+bool MenuCursor(float& mx, float& my) {
+    if (!g_pointer_moved.load(std::memory_order_relaxed)) return false;
+    const uint64_t v = g_pointer.load(std::memory_order_relaxed);
+    mx = float(int32_t(uint32_t(v >> 32))) / 65536.0f;
+    my = float(int32_t(uint32_t(v))) / 65536.0f;
+    return true;
+}
+void SetMenuArrow(int dir) {
+    g_arrow.store(dir, std::memory_order_relaxed);
+    g_arrow_at.store(GetTickCount64(), std::memory_order_relaxed);
+}
+int MenuArrow() {
+    return GetTickCount64() - g_arrow_at.load(std::memory_order_relaxed) < 200 ? g_arrow.load(std::memory_order_relaxed) : 0;
+}
+
 int MenuHover() {
     constexpr ULONGLONG kHold = 60, kPeriod = 140, kActive = 1500;
     static POINT last{};
@@ -379,5 +400,8 @@ int PromptUnderCursor() { return -1; }
 int MenuHover() { return 0; }
 bool MenuPointer(float&, float&) { return false; }
 void MenuPointerTaken() {}
+bool MenuCursor(float&, float&) { return false; }
+void SetMenuArrow(int) {}
+int MenuArrow() { return 0; }
 }  // namespace mechassault
 #endif

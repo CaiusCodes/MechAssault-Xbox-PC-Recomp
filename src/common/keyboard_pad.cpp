@@ -34,6 +34,7 @@ namespace mechassault {
 bool InPlay();  // src/game/campaign.cpp: a mission is being played (not a menu or the pause menu)
 int PromptUnderCursor();  // src/game/prompts.cpp: the control whose button prompt is under the cursor, -1 none
 int MenuHover();          // src/game/prompts.cpp: the d-pad direction that walks a menu's highlight to the cursor
+int MenuArrow();          // src/game/prompts.cpp: the side arrow (-1, 1) of the highlighted setting under the cursor
 }
 
 namespace mechassault {
@@ -313,11 +314,16 @@ void KeyboardPad(int port, input::Pad& pad) {
     static int clicked = -1;
     static bool was_down = false;
     bool down = Down(VK_LBUTTON);
-    if (g_menu && down && !was_down) clicked = PromptUnderCursor();
+    if (g_menu && down && !was_down) {
+        clicked = PromptUnderCursor();
+        if (clicked < 0)
+            if (int arrow = MenuArrow()) clicked = arrow < 0 ? kDLeft : kDRight;  // a setting's << or >>: steps it
+    }
     if (!down) clicked = -1;
     was_down = down;
     if (g_menu && down) {
-        if (clicked == kStart || clicked == kBack) pad.buttons |= uint16_t(1u << (4 + clicked - kStart));
+        if (clicked == kDLeft || clicked == kDRight) pad.buttons |= uint16_t(1u << (2 + clicked - kDLeft));
+        else if (clicked == kStart || clicked == kBack) pad.buttons |= uint16_t(1u << (4 + clicked - kStart));
         else if (clicked >= kA && clicked <= kRT) pad.analog[clicked] = 0xFF;
         else pad.analog[kA] = 0xFF;
     }

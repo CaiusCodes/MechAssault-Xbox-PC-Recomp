@@ -29,6 +29,8 @@
 
 namespace mechassault {
 bool MenuPointer(float& mx, float& my);  // src/game/prompts.cpp
+bool MenuCursor(float& mx, float& my);   // the last cursor, moving or not
+void SetMenuArrow(int dir);
 void MenuPointerTaken();
 }  // namespace mechassault
 
@@ -85,16 +87,38 @@ uint32_t MenuOf(uint32_t root) {
     return 0;
 }
 
+// A setting row (New Game: Kill Limit << 20 >>) is an item that is only its value column, drawn with << just left of
+// it and >> just right of it while it is highlighted: the cursor there, level with the row, is on that arrow
+void Arrows(uint32_t menu, float mx, float my, bool test) {
+    int dir = 0;
+    const uint32_t focus = kernel::R32(menu + 0x10);
+    if (Ok(focus, 0x80) && kernel::R32(menu + 0x14) == 0) {
+        const float x = float(int32_t(kernel::R32(focus + 0x58))), y = float(int32_t(kernel::R32(focus + 0x5C)));
+        const float w = float(int32_t(kernel::R32(focus + 0x60))), h = float(int32_t(kernel::R32(focus + 0x64)));
+        if (h <= 40 && w <= 300 && my >= y - 4 && my < y + h + 4) {
+            if (mx >= x - 40 && mx < x + 4) dir = -1;
+            else if (mx > x + w - 4 && mx <= x + w + 40) dir = 1;
+        }
+    }
+    static int logged = 0;
+    if (test && dir != logged) LOGR("menu hover: arrow %d at %.0f,%.0f", dir, mx, my);
+    logged = dir;
+    mechassault::SetMenuArrow(dir);
+}
+
 }  // namespace
 
 void MechAssaultMenuItemDrawn(X86Context& ctx, uint8_t*) {
     float mx, my;
     const bool test = TestPointer(mx, my);
-    if (!test && !mechassault::MenuPointer(mx, my)) return;
+    const bool moving = test || mechassault::MenuPointer(mx, my);
+    if (!moving && !mechassault::MenuCursor(mx, my)) return;
     const uint32_t w = ctx.ecx;
     if (!Ok(w, 0x80)) return;
     const uint32_t menu = MenuOf(kernel::R32(w + 0x44));
     if (!menu) return;
+    Arrows(menu, mx, my, test);
+    if (!moving) return;
     // once a frame or so for each menu, whichever of its text widgets is drawn first
     static uint32_t last_menu = 0;
     static auto last_at = std::chrono::steady_clock::time_point{};
