@@ -1,121 +1,145 @@
+<div align="center">
+
 # MechAssault Xbox PC Recomp
 
-Play the original Xbox **MechAssault** natively on Windows. No emulator.
+<img src="docs/screenshots/main-menu.jpg" alt="MechAssault title screen in 16:9" width="100%">
 
-60 FPS, real widescreen, sharper graphics, keyboard and mouse, split-screen and LAN multiplayer.
+A native Windows and Linux PC port of **MechAssault**, Day 1 Studios' 2002 'Mech combat game for the original Xbox, built using static recompilation.
 
-**Free and open-source.** If you enjoy it, you can [support me on Ko-fi](https://ko-fi.com/caiuscodes).
+Real widescreen, up to 4x the original resolution, **up to 144 FPS**, full keyboard and mouse controls, and split-screen and System Link multiplayer. No emulator required.
+
+### [Download&nbsp;for&nbsp;Windows](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault.zip) &nbsp;·&nbsp; [Download&nbsp;for&nbsp;Linux](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz)
+
+[All releases](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases)
+
+<em>Requires your own copy of MechAssault for the original Xbox.<br>No original game files or assets are included.</em>
+
+Free and open-source.
 
 [![Support me on Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/caiuscodes)
 
-![Main menu](docs/screenshots/main-menu.jpg)
-
-> **You need your own copy of MechAssault for the original Xbox.** This download contains no game files. The setup
-> copies what it needs from your own disc image or game folder.
-
-## How to install
-
-**[Download the latest release](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest)**
-
-1. Extract the **MechAssault** folder anywhere you like (not inside Program Files).
-2. Run **MechAssault.exe**.
-3. Pick your MechAssault disc image (`.iso`) or game folder, or drag it onto the window.
-4. Choose your options (fullscreen, desktop shortcut, language, where to keep saves) and press **Play**.
-
-The first start takes about a minute while it sets the game up for your PC. After that, just run `MechAssault.exe`.
-Your disc image isn't needed any more.
-
-![Setup](docs/screenshots/setup.png)
-
-### What you need
-
-- Windows 10 or 11 (64-bit)
-- A graphics card that supports DirectX 12 (laptop graphics work too)
-- **MechAssault (USA) Rev 1**, the version most copies are. Region-free and hard-drive copies work too. If the setup
-  says your copy isn't supported, it saves `MechAssault-copy-check.txt` on your Desktop saying which version you have.
-
-![Crew in the 'Mech hangar](docs/screenshots/hangar.jpg)
+</div>
 
 ## Features
 
-- **Smooth:** 60 FPS (the Xbox ran at 30), without speeding the game up. 120 FPS works too.
-- **Real widescreen:** see more of the battlefield at 16:9 or 21:9, with the HUD at the screen's edges
-- **Sharper:** up to 4x the Xbox's resolution, anti-aliasing, FSR upscaling and sharpening
-- **See further:** adjustable draw distance, field of view and brightness
-- **Keyboard and mouse:** mouse look and aim, mouse in the menus, and you can change every key
-- **Controllers:** Xbox and other gamepads work as on the console
-- **English, French or German**, text and speech
-- **Unlock the whole campaign:** play any mission from Select Mission (optional)
-- **Settings any time:** press **F1**, changes apply straight away
-- **Updates built in:** F1 > Check for updates keeps your game, saves and settings
+### Graphics & Performance
 
-![Gameplay](docs/screenshots/gameplay.jpg)
+- **Real widescreen:** 16:9, 21:9 or your screen's own shape, with nothing stretched and the HUD at the screen's edges
+- **Render scaling:** 2x, 3x or 4x the original resolution, or Auto to match your display
+- **High frame rates:** 60 FPS by default, or 120, 144, your refresh rate or uncapped, at the game's normal speed
+- **Image quality:** FXAA or SMAA, FSR 1 upscaling, sharpening, anisotropic filtering and enhanced texture detail
+- **Draw distance:** up to 3x the original, with adjustable field of view and brightness
+- **Display options:** fullscreen, borderless or windowed, V-Sync, FPS limit and FPS counter
 
-![Settings menu (F1)](docs/screenshots/settings.jpg)
+### Controls & Quality of Life
 
-![A 'Mech under an open sky](docs/screenshots/open-sky.jpg)
+- **Keyboard and mouse:** mouse look and aim, fully rebindable keys and mouse buttons, and mouse support in menus
+- **Dynamic input prompts:** on-screen prompts show your keys when no controller is plugged in (Windows)
+- **Controller support:** any XInput or SDL controller, with the original console layout
+- **Settings at any time:** press F1, and changes apply straight away
+- **Built-in updater** and **Exit Game** on the title menu
+- **Portable installation:** saves and settings stay in the game folder
 
-## Controls (keyboard and mouse)
+### Multiplayer & Extras
+
+- **Split-screen:** two players on one PC, the second with a controller
+- **System Link:** over a home network, or online with a virtual LAN or direct address ([how to play online](docs/multiplayer.md))
+- **Unlock the whole campaign:** every mission and movie playable from Select Mission
+- **Three languages:** text and speech in English, Français and Deutsch
+
+## Screenshots
+
+<table>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/gameplay.jpg" alt="A 'Mech in the field"></td>
+    <td width="50%"><img src="docs/screenshots/burning-mech.jpg" alt="A 'Mech in flames"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/splitscreen.jpg" alt="Two-player split-screen"></td>
+    <td width="50%"><img src="docs/screenshots/open-sky.jpg" alt="A 'Mech under an open sky"></td>
+  </tr>
+  <tr>
+    <td width="50%"><img src="docs/screenshots/hangar.jpg" alt="Crew in the 'Mech hangar"></td>
+    <td width="50%"><img src="docs/screenshots/mission-select.jpg" alt="Select Mission"></td>
+  </tr>
+</table>
+
+## Download & Installation
+
+1. Download the [Windows](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault.zip) or [Linux](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz) release and extract the **MechAssault** folder anywhere you can write to (not Program Files).
+2. Run `MechAssault.exe` on Windows or `MechAssault` on Linux.
+3. Select your copy of the game: a disc image (`.iso`) or a folder of extracted game files. A copy inside or next to the MechAssault folder is found automatically.
+4. Choose your options and click **Play** (on Linux, click **Import**; all options are in the in-game settings).
+
+<p align="center"><img src="docs/screenshots/setup.png" alt="The setup window" width="360"></p>
+
+The first launch prepares the game for your PC. It takes a minute or two (a few minutes on a Steam Deck) and only happens once. Your original copy is never changed and isn't needed afterwards.
+
+**To reopen setup:** on Windows, start `MechAssault.exe --setup`. On Linux, setup only imports the game; to import a different copy, delete `resources/game` and launch again.
+
+Playing on a Steam Deck? See [Steam Deck setup](docs/steam-deck.md).
+
+### System Requirements
+
+- **Windows:** Windows 10 or 11 (64-bit) with a DirectX 12 compatible graphics card
+- **Linux:** 64-bit (x86-64) with Vulkan 1.3 drivers and glibc 2.39 or newer
+- Your own copy of **MechAssault (USA) Rev 1**, the 2003 reissue most copies are. Region-free and HDD-ready copies work; the original 2002 disc isn't supported yet
+
+## Controls
+
+Press **F1** at any time to open the PC settings, or on a controller hold **View** (Back) and press **Menu** (Start). Keys and mouse buttons can be customised under **F1 → Controls**, and controllers use the original console controls.
+
+<img src="docs/screenshots/settings.jpg" alt="The F1 settings menu" width="100%">
+
+<details>
+<summary><b>Default keyboard and mouse controls</b></summary>
+
+<br>
 
 | Key | Action |
 |---|---|
-| W A S D | Move |
-| Mouse | Turn and aim |
-| Left click | Fire |
-| Right click, Q or mouse wheel | Change weapon |
+| W, A, S, D | Move |
+| Mouse (or I, J, K, L) | Turn and aim |
+| Left Click / Enter | Fire |
+| Right Click / Q / Mouse Wheel | Cycle weapons |
 | 1, 2, 3 | Energy, ballistic, missile weapon |
 | Space (hold) | Jump jets |
-| Shift or F | Defense |
+| Left Shift / F | Defence |
 | Tab | Scoreboard |
+| T | Team chat |
+| M | Start menu |
+| Arrow Keys | D-pad |
+| Enter / Backspace | Confirm / back in menus |
 | Esc | Pause |
-| F1 | Settings |
-| F2 | FPS counter |
-| F8 | Mark a bug |
+| F1 / F2 / F8 | Settings / FPS counter / mark a bug |
 
-You can change the keys in **F1 > Controls**. Controllers use the original console controls.
+</details>
 
-## Multiplayer
+## Updates
 
-- **Split-screen:** two players on one PC (Multiplayer > Local Xbox).
-- **LAN or virtual LAN:** play over a home network, or over the internet with a virtual LAN such as Radmin VPN,
-  ZeroTier, Hamachi or Tailscale (Multiplayer > System Link).
+Use **F1 → Check for updates**. The update installs in a click and keeps your game, saves and settings. On Linux it needs `curl` and `tar`, which SteamOS and most desktops include.
 
-To play over a virtual LAN:
+## Known Limitations
 
-1. Everyone uses the same version of this port and a Rev 1 copy of the game.
-2. Everyone joins the same virtual LAN, then picks it in **F1 > Network**.
-3. One player hosts in **Multiplayer > System Link**, and the others join from the games list.
+- Not every campaign mission has been played through on this version yet.
+- The Linux version has mostly been tested on the Steam Deck, and its menus show controller prompts only.
+- System Link only finds games hosted with the same version of this port.
+- Windows SmartScreen or your antivirus may warn about the unsigned executable; `ANTIVIRUS.txt` in the folder explains how to allow it.
 
-Windows Firewall may ask to allow MechAssault the first time. Xbox Live no longer exists, so it isn't offered.
+## Reporting Issues
 
-![Split-screen](docs/screenshots/splitscreen.jpg)
+Press **F8** the moment a bug happens. It saves a screenshot and a note of where you were and what you were doing. Then close the game and:
 
-![Select Mission](docs/screenshots/mission-select.jpg)
+- **Windows:** after a crash, the game offers to save a problem report ZIP on your Desktop. To make one at any time, start `MechAssault.exe --save-report`.
+- **Linux:** zip the `resources/logs` folder.
 
-## Something wrong?
+[Open a GitHub Issue](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues), describe what happened and attach the ZIP. Nothing is ever sent automatically.
 
-1. If something looks wrong while you play, press **F8** to mark the moment (it saves a picture and a note).
-2. After a crash, the game offers to save a problem report on your Desktop. Otherwise, start
-   `MechAssault.exe --save-report`.
-3. [Open an issue](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues) and attach the report's zip.
+Setup won't accept your copy, or something else isn't working? See [Troubleshooting](docs/troubleshooting.md).
 
-Nothing is ever sent automatically.
+## Building from Source
 
-**Antivirus or SmartScreen warning?** The game isn't code-signed, so Windows may warn you. `ANTIVIRUS.txt` in the
-folder explains how to allow it safely.
-
-**Good to know:** only the Rev 1 disc is supported for now (not the original 2002 disc), and not every campaign mission
-has been played through on this version yet.
-
-![A 'Mech in flames](docs/screenshots/burning-mech.jpg)
-
-## For developers
-
-<details>
-<summary>Building from source</summary>
-
-You need Visual Studio 2022 or later with the C++ workload, LLVM clang, CMake and Ninja. Put your Rev 1 game files in
-`game_files\MechAssault (USA) (En,Fr,De) (Rev 1)\` (ignored by git), then:
+**Windows:** you'll need Visual Studio 2022 or later with the C++ workload, LLVM clang, CMake, Ninja and your own Rev 1 copy of the game. Put the game files in `game_files\MechAssault (USA) (En,Fr,De) (Rev 1)\`, then run:
 
 ```
 scripts\b.bat cmake --preset release -B out/build/rev1 "-DXBE_ASSETS_DIR=%CD%/game_files/MechAssault (USA) (En,Fr,De) (Rev 1)" -DXBE_GENERATED_DIR=%CD%/generated-rev1
@@ -123,25 +147,22 @@ scripts\b.bat cmake --build out/build/rev1 -j 6
 release.bat rev1
 ```
 
-`release.bat rev1` makes the download package. It contains no game code: each player's PC builds it from their own
-copy on the first start. A native Linux / Steam Deck build is described in [docs/LINUX_PORT.md](docs/LINUX_PORT.md).
-More notes are in the [docs](docs) folder.
+**Linux:** the native version builds with CMake and clang through `sdk/cmake/XbeRecompLinux.cmake`, which lists what it needs, and `tools/make_linux_release.sh` packages it. See the [Linux notes](docs/LINUX_PORT.md).
 
-</details>
+Releases contain no game code: each player's PC builds it from their own copy on the first launch.
 
-## Credits
+## Development & Credits
 
-- [XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) by TGP482, the Xbox recompilation toolkit this is built on
-- The Breakdown Xbox PC port, which shares its setup, graphics, input and updater
-- [SMAA](https://github.com/iryoku/smaa) by Jorge Jimenez et al. (anti-aliasing) and AMD FidelityFX Super Resolution 1
-  (upscaling)
-- [Dear ImGui](https://github.com/ocornut/imgui) and [SDL](https://github.com/libsdl-org/SDL) (settings menu and
-  controllers)
+- [XboxXBE-Recomp](https://github.com/TGP482/XboxXBE-Recomp) by TGP482 – Original Xbox static recompilation framework.
+- [Breakdown Xbox PC Recomp](https://github.com/CaiusCodes/Breakdown-Xbox-PC-Recomp) – Shared setup, graphics, input, Linux and update code.
+- [XbSymbolDatabase](https://github.com/Cxbx-Reloaded/XbSymbolDatabase) by the Cxbx-Reloaded team – Xbox library symbol data.
+- [LLVM](https://llvm.org) – Builds the game on your PC.
+- [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) and [vkd3d](https://gitlab.winehq.org/wine/vkd3d) – DirectX 12 on Vulkan for the Linux version.
+- [SDL3](https://www.libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui), [toml++](https://github.com/marzer/tomlplusplus), [Zydis](https://github.com/zyantific/zydis) and [SMAA](https://github.com/iryoku/smaa).
+- AMD FidelityFX Super Resolution 1 – Upscaling algorithm.
 
-The port's own code is released under [The Unlicense](LICENSE). The SDK and third-party parts keep their own licences
-([sdk/LICENSE](sdk/LICENSE), [sdk/THIRD_PARTY.txt](sdk/THIRD_PARTY.txt)).
+The port's own code is released under [The Unlicense](LICENSE). The SDK and third-party components keep their own licences: see [sdk/LICENSE](sdk/LICENSE), [sdk/THIRD_PARTY.txt](sdk/THIRD_PARTY.txt) and the `licenses` folder in the release.
 
 ---
 
-*MechAssault, BattleTech, Xbox and Microsoft are trademarks of their respective owners. This is a fan project and is
-not affiliated with or endorsed by them.*
+*MechAssault and Xbox are trademarks of Microsoft. BattleTech is a trademark of its respective owner. This is an independent fan project and is not affiliated with or endorsed by Microsoft, Day 1 Studios or any trademark holder.*

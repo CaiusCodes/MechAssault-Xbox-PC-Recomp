@@ -1,0 +1,21 @@
+# Playing online
+
+MechAssault's System Link works on a home network as it did on the Xbox. Over the internet you can use a virtual LAN or a direct address. Everyone needs the same version of this port and a Rev 1 copy of the game.
+
+## With a virtual LAN
+
+1. Everyone joins the same virtual LAN, such as Radmin VPN, ZeroTier, Hamachi or Tailscale.
+2. Everyone picks that network's adapter under **F1 → Network**.
+3. One player hosts from **Multiplayer → System Link**, and the others join from the games list.
+
+## With a direct address
+
+1. The host forwards UDP ports 21000 to 21002 on their router to their PC.
+2. The other players enter the host's public address under **F1 → Network → Join address**.
+3. The host hosts from **Multiplayer → System Link**, and the others join from the games list.
+
+Windows Firewall may ask to allow MechAssault the first time you host or join. Xbox Live no longer exists, so it stays greyed out.
+
+## Split-screen
+
+Two players can play on one PC from **Multiplayer → Local Xbox**. The first player can use the keyboard and mouse or a controller; the second player needs a controller.
