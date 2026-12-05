@@ -14,9 +14,9 @@ screenshots; "reasoned" means written and checked by reading only.
 | Native release tarball (138 MB, LLVM release clang/ld.lld) | seen: unpacks, `--import <iso>` imports and builds the game code in 68 s and exits, the game starts and plays |
 | Pipeline recipes on a fresh install (native, fresh Mesa and shader caches, splitscreen) | seen: freezes after the map appears 250 + 570 + 457 ms without, 130 + 329 ms with `config/pipelines.txt` |
 | System Link | seen: fails on Linux, native and Proton: UDP 1000/1001 are below 1024, which Linux keeps for root (`bind ... failed (10013)`) |
-| Game Mode, launched by Steam from two test shortcuts ("MechAssault (Proton test)", "MechAssault (native test)") | seen 2026-12-05: Proton 10 gets Steam Input's virtual pad as XInput Controller #1 (28DE:11FF), sound plays (PipeWire stream, peaks logged), splitscreen at 60 fps; native gets "Steam Deck Controller" (28DE:1205, SDL type unknown), sound stream open, splitscreen at 60 fps, title thread 5.3 to 5.7 ms |
+| Game Mode, launched by Steam from two test shortcuts ("MechAssault (Proton test)", "MechAssault (native test)"), Deck otherwise idle | seen 2026-12-05: Proton 10 gets Steam Input's virtual pad as XInput Controller #1 (28DE:11FF), sound plays, splitscreen on Colosseum at 60 fps, title thread 5.9 to 6.6 ms, 0 frames over 16.7 ms; native gets "Steam Deck Controller" (28DE:1205, SDL type unknown), sound stream open, splitscreen at 60 fps, title thread 5.6 to 5.9 ms, 0 over |
 | Stick and button mapping with a person's hands, j listening to the native sound | not done |
-| Proton first start (zip at 367cfe1) | one crash (C0000005 in guest function 0001A036, a write to 0x200000000) right after the game code build, while another project compiled on all cores; three later starts, two with a full rebuild, ran fine. Not understood yet (runs/deck-proton-crash-gp1.log) |
+| Proton first start (zip at 367cfe1) | one crash (C0000005 in guest function 0001A036, a write to 0x200000000) right after the game code build, while another project compiled on all cores; eight later starts ran fine, four with a full rebuild and two of those with all eight cores loaded (1 in 9). Not understood yet (runs/deck-proton-crash-gp1.log) |
 
 ## Ported from Breakdown (all on the PC too)
 
