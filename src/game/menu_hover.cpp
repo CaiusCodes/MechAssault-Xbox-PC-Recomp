@@ -3,14 +3,15 @@
 // (MenuHover in src/game/prompts.cpp, a press every 140 ms), so four items down took the best part of a second.
 //
 // A [[hook]] (config/mechassault.toml) at the start of the menu text widget's draw (Rev 1 0x8F5A0, vtable 0x313288
-// slot 13, ecx the widget) checks, while the mouse is moving, whether the cursor is on this widget and it is an item
-// the menu's own navigation could pick: shown and selectable (flags +0x70 bits 1 and 5, as the game's own
-// first-item search at 0x6A430 checks) and not greyed out (state +0x48 5). The widget's rect (+0x58 x, +0x5C y,
-// +0x60 w, +0x64 h) is in the menus' 640x480 space, as is the cursor prompts.cpp publishes. Its menu object keeps the
-// widget's screen (+0x44) in a vector at +4..+8, the highlighted item at +0x10 and the pressed one at +0x14; a second
-// hook on the game's select (0x6A2A0, thiscall on the menu: the item and 0) learns the menus as they open. With
-// nothing pressed, that select moves the highlight to the item under the cursor, as the d-pad would.
-// Lists the game scrolls itself (Select Mission and the like) still follow the cursor by the d-pad walk.
+// slot 13, ecx the widget) serves as the menus' tick while the mouse is moving: about once a frame for each menu it
+// looks through every item of that menu for the one under the cursor. A menu object keeps its screens' roots in a
+// vector at +4..+8 (widgets from root +0x30, next at +0x40; a root is shown with bits 0 and 1 of +0x40), the
+// highlighted item at +0x10 and the pressed one at +0x14; a second hook on the game's select (0x6A2A0, thiscall on
+// the menu: the item and 0) learns the menus as they open. An item is one the menu's own navigation could pick: shown
+// and selectable (flags +0x70 bits 1 and 5, as the game's first-item search at 0x6A430 checks), not greyed out
+// (state +0x48 5). Its rect (+0x58 x, +0x5C y, +0x60 w, +0x64 h) is in the menus' 640x480 space, as is the cursor
+// prompts.cpp publishes. With nothing pressed, the game's select moves the highlight there, as the d-pad would.
+// A scrolling list (Select Mission, the profiles) is a single item: within it the d-pad walk still follows the cursor.
 #include <array>
 #include <chrono>
 #include <cstdint>
@@ -92,22 +93,56 @@ void MechAssaultMenuItemDrawn(X86Context& ctx, uint8_t*) {
     if (!test && !mechassault::MenuPointer(mx, my)) return;
     const uint32_t w = ctx.ecx;
     if (!Ok(w, 0x80)) return;
-    const uint32_t flags = kernel::R32(w + 0x70);
-    if ((flags & 0x22) != 0x22 || kernel::R32(w + 0x48) == 5) return;
-    const float x = float(int32_t(kernel::R32(w + 0x58))), y = float(int32_t(kernel::R32(w + 0x5C)));
-    const float ww = float(int32_t(kernel::R32(w + 0x60))), wh = float(int32_t(kernel::R32(w + 0x64)));
-    if (mx < x || mx >= x + ww || my < y || my >= y + wh) return;
-    const uint32_t root = kernel::R32(w + 0x44);
-    const uint32_t menu = MenuOf(root);
+    const uint32_t menu = MenuOf(kernel::R32(w + 0x44));
     if (!menu) return;
+    // once a frame or so for each menu, whichever of its text widgets is drawn first
+    static uint32_t last_menu = 0;
+    static auto last_at = std::chrono::steady_clock::time_point{};
+    const auto now = std::chrono::steady_clock::now();
+    if (menu == last_menu && now - last_at < std::chrono::milliseconds(8)) return;
+    last_menu = menu;
+    last_at = now;
+    // the item under the cursor, over all the menu's shown screens (the smallest, where items overlap); in lists
+    // whose items are only their value column (New Game: Kill Limit 20), the one item level with the cursor
+    static uint32_t logged = 0;
+    const bool log = test && logged != menu;
+    logged = menu;
+    const uint32_t b = kernel::R32(menu + 4), e = kernel::R32(menu + 8);
+    uint32_t hit = 0, row = 0;  // the item under the cursor; one level with it (the settings lists, label on its left)
+    float hit_area = 0;
+    for (uint32_t p = b; p < e; p += 4) {
+        const uint32_t root = kernel::R32(p);
+        if (!Ok(root, 0x44) || (kernel::R32(root + 0x40) & 3) != 3) continue;
+        uint32_t it = kernel::R32(root + 0x30);
+        for (int guard = 0; it && guard < 1024; guard++, it = kernel::R32(it + 0x40)) {
+            if (!Ok(it, 0x80)) break;
+            if ((kernel::R32(it + 0x70) & 0x22) != 0x22 || kernel::R32(it + 0x48) == 5) continue;
+            const float x = float(int32_t(kernel::R32(it + 0x58))), y = float(int32_t(kernel::R32(it + 0x5C)));
+            const float iw = float(int32_t(kernel::R32(it + 0x60))), ih = float(int32_t(kernel::R32(it + 0x64)));
+            if (log) LOGR("menu hover: menu %08X item %08X vt %08X id %u rect %.0f %.0f %.0f %.0f", menu, it,
+                          kernel::R32(it), kernel::R32(it + 0x68), x, y, iw, ih);
+            if (my < y || my >= y + ih) continue;
+            if (mx >= x && mx < x + iw) {
+                if (!hit || iw * ih < hit_area) {
+                    hit = it;
+                    hit_area = iw * ih;
+                }
+            } else {
+                row = row ? ~0u : it;  // a second one beside it makes the row ambiguous
+            }
+        }
+    }
+    if (!hit && row != ~0u && mx >= 32 && mx < 608) hit = row;
+    if (!hit) return;
+    // already highlighted (a scrolling list is one item: the d-pad walk moves within it), or an item being pressed
     const uint32_t focus = kernel::R32(menu + 0x10);
-    mechassault::MenuPointerTaken();
-    if (focus == w || kernel::R32(menu + 0x14) != 0) return;  // already highlighted, or an item being pressed
-    if (focus && (!Ok(focus, 0x48) || kernel::R32(focus + 0x44) != root)) return;
-    if (test) LOGR("menu hover: %08X -> %08X at %.0f,%.0f", focus, w, mx, my);
+    if (focus == hit || kernel::R32(menu + 0x14) != 0) return;
+    if (focus && !Ok(focus, 0x48)) return;
+    mechassault::MenuPointerTaken();  // the d-pad walk waits while the highlight slides over
+    if (test) LOGR("menu hover: %08X -> %08X at %.0f,%.0f", focus, hit, mx, my);
     const uint32_t ecx = ctx.ecx;
     ctx.ecx = menu;
-    kernel::CallGuest(ctx, kSelect, {w, 0});
+    kernel::CallGuest(ctx, kSelect, {hit, 0});
     ctx.ecx = ecx;
 }
 
