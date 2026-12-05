@@ -1310,8 +1310,8 @@ void LoadMenuFont() {
     char dir[MAX_PATH];
     UINT n = GetWindowsDirectoryA(dir, MAX_PATH);
     if (n && n < MAX_PATH) {
-        path = std::string(dir) + "\Fonts\bahnschrift.ttf";  // as design A was drawn
-        if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) path = std::string(dir) + "\Fonts\segoeui.ttf";
+        path = std::string(dir) + "\\Fonts\\bahnschrift.ttf";  // as design A was drawn
+        if (GetFileAttributesA(path.c_str()) == INVALID_FILE_ATTRIBUTES) path = std::string(dir) + "\\Fonts\\segoeui.ttf";
     }
 #else
     // mechassault-recomp patch (from Breakdown, native Linux build): a sans serif the system has (the release may ship
