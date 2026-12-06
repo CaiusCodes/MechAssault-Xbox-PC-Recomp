@@ -148,3 +148,7 @@ call = "MechAssaultWholeMs"
 [[hook]]
 at = 0x1F3FF
 call = "MechAssaultWholeMs"
+
+[[hook]]
+at = 0xF35B9
+call = "MechAssaultJetKick"

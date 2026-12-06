@@ -18,6 +18,7 @@ Switches for unattended test runs of the Windows build. None of them changes how
 | `XBE_GPU_CAPTURE=<seconds>` | Times one frame on the GPU at that time, a time stamp after every draw, copy and clear: the costliest items and the time by kind |
 | `XBE_PRESENTLOG=1` | Logs every change of the presented surface's size and the window's |
 | `XBE_MS_CARRY=0` | The frame clock's whole-millisecond step goes back to dropping its fraction each frame (`src/game/frame_clock.cpp`; for comparisons) |
+| `XBE_JET_KICK=0`, `XBE_JETLOG=1` | Jump jets start with the frame rate's own kick again (`src/game/jet_kick.cpp`; for comparisons); log every frame the jets burn |
 | `MECHASSAULT_UPDATE_URL=<url>` | The updater asks this address instead of GitHub's `releases/latest` for the newest release |
 | `MECHASSAULT_REPORT_DIR=<folder>` | `MechAssault.exe --save-report` ("Make a problem report.bat") writes its zip there instead of the Desktop; exit 0 when written |
 

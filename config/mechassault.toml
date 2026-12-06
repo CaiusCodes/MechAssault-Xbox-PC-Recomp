@@ -167,3 +167,9 @@ call = "MechAssaultWholeMs"
 [[hook]]
 at = 0x2064F  # 2002: 0x1F3FF
 call = "MechAssaultWholeMs"
+
+# Jump jets lift a 'Mech as high at any frame rate as at 30 fps (src/game/jet_kick.cpp): the fadd of thrust * dt (st0)
+# to the old vertical speed at [esp+0x18] in the 'Mech's update (0xFF080)
+[[hook]]
+at = 0xFF1A9  # 2002: 0xF35B9
+call = "MechAssaultJetKick"

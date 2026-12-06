@@ -114,7 +114,14 @@ functions, 23,160 in total, 845,169 instructions over 2.72 MB of the 2.98 MB of 
 - Bink movies keep their own clock and play at the correct speed at 60 fps.
 - The clock also stores the step and the game time in whole milliseconds (`__ftol`, Rev 1 0x38D740 and 0x38D750),
   and the 'Mech's update (0xFEAD0) and a few others step by the whole-millisecond step: each frame lost its
-  fraction (4% at 60 fps, 14% at 144). `src/game/frame_clock.cpp` carries the fractions over.
+  fraction (4% at 60 fps, 14% at 144). `src/game/frame_clock.cpp` carries the fractions over. The physics' gravity
+  (100 units/s^2) is one of them, while the jump jets' thrust (112) uses the exact step, so before the fix a hop went
+  higher the more each frame lost (60 fps 17.5 units, 144 up to 25.5, the console's 30 fps 16.5).
+- Jump jets (0xFF080, a 'Mech method; 2002 0xF3490): fuel +0x510 (max +0x518, 5 s, recharge +0x514 a second),
+  burning +0x50A, thrust +0x554 * +0x51C added to the body's (+0xA0) vertical speed +0x1B0 each frame, a soft ceiling
+  above +0x540 (+0x528). On a burn's first frame the ground takes that frame's gravity, so the burn starts with a kick
+  of thrust * step: 3.7 units/s at 30 fps, 1.9 at 60, 0.5 at 240, which alone made hops 15.6 high at 30 fps and 12.7
+  at 240. `src/game/jet_kick.cpp` gives the first frame a 30 fps frame's kick: 15.6-15.9 at every rate.
 
 ## Audio
 
