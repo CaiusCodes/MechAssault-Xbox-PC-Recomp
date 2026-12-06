@@ -16,7 +16,9 @@
 //   threshold no longer comes and goes;
 // - a first delay: a push points for its first frame (the move), then reads as centred until it has been held
 //   kFirstRepeat, and from then on points as the game would have it (each menu's own repeat). A push shorter than
-//   that moves one item, however long the menu's own repeat.
+//   that moves one item, however long the menu's own repeat. As the hold comes back, last frame's pair (0x37ECE0 +
+//   8 * slot) is set to it too, so the menus see a held stick and not a second push: the setting rows (New Game:
+//   Game Type << Grinder >>), which step once a push and never repeat, still step once however long it is held.
 // Slot 0 is worked out again from the reshaped controllers, as the game does.
 #include <chrono>
 #include <cstdint>
@@ -30,6 +32,7 @@
 namespace {
 
 constexpr uint32_t kDirs = 0x37ECB8;     // int x, y per slot (0 any controller, 1..4)
+constexpr uint32_t kLast = 0x37ECE0;     // last frame's pairs, as kDirs
 constexpr uint32_t kFloats = 0x37EEB8;   // controller 1's stick floats (x +0, y +0xC), each controller 0xF0 on
 constexpr float kRelease = 0.3f;         // the game points at 0.5
 constexpr auto kFirstRepeat = std::chrono::milliseconds(400);
@@ -55,7 +58,7 @@ void MechAssaultMenuStick(X86Context&, uint8_t*) {
     if (off) return;
     const auto now = std::chrono::steady_clock::now();
     int any[2] = {0, 0};
-    bool have[2] = {false, false};
+    bool have[2] = {false, false}, any_held[2] = {false, false};
     for (int pad = 0; pad < 4; pad++) {
         for (int a = 0; a < 2; a++) {
             const uint32_t slot = kDirs + 8 * uint32_t(pad + 1) + 4 * uint32_t(a);
@@ -69,11 +72,14 @@ void MechAssaultMenuStick(X86Context&, uint8_t*) {
                 s.since = now;
             }
             int out = 0;
+            bool resumed = false;  // the hold comes back after the first delay: no second push
             if (dir && !s.shown) {
                 out = dir;  // the push: the menu moves now
                 s.shown = true;
             } else if (dir && now - s.since >= kFirstRepeat) {
                 out = dir;  // held on: the menu's own repeat from here
+                resumed = int32_t(kernel::R32(slot + (kLast - kDirs))) == 0;
+                if (resumed) kernel::W32(slot + (kLast - kDirs), uint32_t(out));
             }
             if (log && out != int32_t(kernel::R32(slot)))
                 LOGR("menu stick: pad %d %c %d -> %d (%.2f)", pad + 1, a ? 'y' : 'x', int32_t(kernel::R32(slot)), out, f);
@@ -81,9 +87,12 @@ void MechAssaultMenuStick(X86Context&, uint8_t*) {
             if (out && !have[a]) {
                 any[a] = out;
                 have[a] = true;
+                any_held[a] = resumed;
             }
         }
     }
-    kernel::W32(kDirs, uint32_t(any[0]));
-    kernel::W32(kDirs + 4, uint32_t(any[1]));
+    for (int a = 0; a < 2; a++) {
+        kernel::W32(kDirs + 4 * uint32_t(a), uint32_t(any[a]));
+        if (any_held[a] && int32_t(kernel::R32(kLast + 4 * uint32_t(a))) == 0) kernel::W32(kLast + 4 * uint32_t(a), uint32_t(any[a]));
+    }
 }
