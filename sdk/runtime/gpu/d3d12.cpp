@@ -211,6 +211,13 @@ struct Perf {
     uint64_t shaders_cached = 0;  // breakdown-recomp patch: loaded from the disk cache
     uint64_t raw = 0;
     uint64_t lates = 0;
+    // mechassault-recomp patch (overnight audit, from Breakdown's perf pass): the GPU's own time, from time stamps
+    // around each command list
+    double gpu = 0;           // ms, frames whose time stamps were read
+    uint64_t gpu_frames = 0;  // those frames
+    double gpu_max = 0;       // the longest of them
+    uint64_t barriers = 0;    // resource transitions recorded
+    uint64_t rt_binds = 0;    // render target changes (BindTargets that set new ones)
 };
 Perf g_perf;
 struct PerfScope {
@@ -797,6 +804,7 @@ private:
         uint64_t fence = 0;
         std::vector<ComPtr<ID3D12Resource>> garbage;
         uint32_t srv = 0;
+        uint32_t ts_used = 0;  // mechassault-recomp patch (overnight audit): time stamps written in this frame's slot range
     };
     struct Alloc {
         ID3D12Resource* res;
@@ -1171,6 +1179,39 @@ private:
     ComPtr<ID3D12QueryHeap> query_heap_;
     ComPtr<ID3D12Resource> query_rb_;
     const uint64_t* query_counts_ = nullptr;
+    // mechassault-recomp patch (overnight audit, from Breakdown's perf pass): GPU time stamps with XBE_PERF, a range of
+    // kTimeStamps per frame slot; a command list gets one at its start (Begin) and one at its end (Submit), read once
+    // the frame's fence has passed
+    static constexpr uint32_t kTimeStamps = 128;
+    ComPtr<ID3D12QueryHeap> ts_heap_;
+    ComPtr<ID3D12Resource> ts_rb_;
+    const uint64_t* ts_ = nullptr;
+    double ts_ms_ = 0;      // milliseconds a tick
+    bool ts_open_ = false;  // the open command list has its start time stamp
+    bool ts_failed_ = false;
+    void TimeStamp(bool start);
+    void ReadTimeStamps(Frame& f);
+    // mechassault-recomp patch (overnight audit): XBE_GPU_CAPTURE=seconds times one frame on the GPU at that time,
+    // a time stamp after every draw, copy and clear; the log gets the costliest items and the time by kind
+    struct GpuMarkLabel {
+        const char* what;
+        uint32_t n, bytes, w, h, draw;
+    };
+    static constexpr uint32_t kGpuMarks = 16384;
+    ComPtr<ID3D12QueryHeap> gm_heap_;
+    ComPtr<ID3D12Resource> gm_rb_;
+    const uint64_t* gm_ = nullptr;
+    double gm_ms_ = 0;
+    std::vector<GpuMarkLabel> gm_labels_;
+    int gm_state_ = 0;  // 0 waiting, 1 marking this frame, 2 waiting for its fence, 3 done
+    double gm_at_ = -1;
+    uint32_t gm_resolved_ = 0;
+    uint64_t gm_fence_ = 0;
+    uint32_t gm_draw_ = 0;
+    std::chrono::steady_clock::time_point gm_t0_ = std::chrono::steady_clock::now();
+    void GpuMark(const char* what, uint32_t n = 0, uint32_t bytes = 0, const Target* t = nullptr);
+    void GpuMarkFrame();
+    void GpuMarkResolve();
     uint32_t query_next_ = 0;
     std::vector<Query> counted_;  // since the last ClearReport
     std::deque<Report> reports_;
@@ -1427,11 +1468,178 @@ void D3D12Backend::Begin() {
     cl_->SetGraphicsRootSignature(root_.Get());
     bound_rt_ = bound_ds_ = nullptr;
     binds_ = {};
+    TimeStamp(true);  // mechassault-recomp patch (overnight audit)
+    GpuMark("list start");  // mechassault-recomp patch (overnight audit)
+}
+
+// mechassault-recomp patch (overnight audit): XBE_GPU_CAPTURE (see GpuMarkLabel)
+void D3D12Backend::GpuMark(const char* what, uint32_t n, uint32_t bytes, const Target* t) {
+    if (gm_state_ != 1 || gm_labels_.size() >= kGpuMarks) return;
+    cl_->EndQuery(gm_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, uint32_t(gm_labels_.size()));
+    gm_labels_.push_back({what, n, bytes, t ? t->w : 0, t ? t->h : 0, gm_draw_});
+}
+
+void D3D12Backend::GpuMarkResolve() {
+    if (gm_state_ != 1) return;
+    GpuMark("list end");
+    uint32_t n = uint32_t(gm_labels_.size());
+    if (n > gm_resolved_)
+        cl_->ResolveQueryData(gm_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, gm_resolved_, n - gm_resolved_, gm_rb_.Get(),
+                              uint64_t(gm_resolved_) * 8);
+    gm_resolved_ = n;
+}
+
+// at a frame's start, its command list open: starts the capture, ends it a frame later, logs it once it has run
+void D3D12Backend::GpuMarkFrame() {
+    if (gm_state_ == 0) {
+        if (gm_at_ < 0) {
+            const char* v = std::getenv("XBE_GPU_CAPTURE");
+            if (!v || !*v) {
+                gm_state_ = 3;
+                return;
+            }
+            gm_at_ = std::atof(v);
+        }
+        if (std::chrono::duration<double>(std::chrono::steady_clock::now() - gm_t0_).count() < gm_at_) return;
+        D3D12_QUERY_HEAP_DESC qd{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kGpuMarks, 0};
+        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};
+        D3D12_RESOURCE_DESC bd = BufferDesc(uint64_t(kGpuMarks) * sizeof(uint64_t));
+        void* p = nullptr;
+        UINT64 freq = 0;
+        if (FAILED(dev_->CreateQueryHeap(&qd, IID_PPV_ARGS(&gm_heap_))) ||
+            FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                 IID_PPV_ARGS(&gm_rb_))) ||
+            FAILED(gm_rb_->Map(0, nullptr, &p)) || FAILED(queue_->GetTimestampFrequency(&freq)) || !freq) {
+            LOGR("gpu capture: no time stamps");
+            gm_state_ = 3;
+            return;
+        }
+        gm_ = static_cast<const uint64_t*>(p);
+        gm_ms_ = 1000.0 / double(freq);
+        gm_labels_.clear();
+        gm_resolved_ = 0;
+        gm_draw_ = 0;
+        gm_state_ = 1;
+        GpuMark("frame start");
+        return;
+    }
+    if (gm_state_ == 1) {
+        gm_state_ = 2;  // the frame's last list went in with fence_value_
+        gm_fence_ = fence_value_;
+        return;
+    }
+    if (gm_state_ != 2 || fence_->GetCompletedValue() < gm_fence_) return;
+    gm_state_ = 3;
+    uint32_t n = gm_resolved_;
+    struct Item {
+        double ms;
+        uint32_t i;
+    };
+    std::vector<Item> items;
+    std::vector<std::pair<std::string, double>> kinds;
+    double total = 0, idle = 0;
+    for (uint32_t i = 1; i < n; i++) {
+        double ms = gm_[i] > gm_[i - 1] ? double(gm_[i] - gm_[i - 1]) * gm_ms_ : 0;
+        const char* w = gm_labels_[i].what;
+        if (!std::strcmp(w, "list start")) {  // the GPU waited for the CPU's next list
+            idle += ms;
+            continue;
+        }
+        total += ms;
+        items.push_back({ms, i});
+        auto k = std::find_if(kinds.begin(), kinds.end(), [&](const auto& e) { return e.first == w; });
+        if (k == kinds.end()) kinds.push_back({w, ms});
+        else k->second += ms;
+    }
+    std::sort(kinds.begin(), kinds.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    std::string ks;
+    for (auto& k : kinds) {
+        char b[96];
+        std::snprintf(b, sizeof(b), "%s%s %.3f", ks.empty() ? "" : ", ", k.first.c_str(), k.second);
+        ks += b;
+    }
+    LOGR("gpu capture: %u marks, %u draws, %.3f ms busy, %.3f ms between lists | %s", n, gm_draw_, total, idle,
+         ks.c_str());
+    std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.ms > b.ms; });
+    for (size_t k = 0; k < items.size() && k < 40; k++) {
+        const GpuMarkLabel& l = gm_labels_[items[k].i];
+        LOGR("gpu capture: %7.3f ms #%u %s count %u bytes %u target %ux%u (after draw %u)", items[k].ms, items[k].i,
+             l.what, l.n, l.bytes, l.w, l.h, l.draw);
+    }
+    // the frame in order, a line per 64 marks: where the time goes over the frame
+    std::string run;
+    for (uint32_t i = 1; i < n; i += 64) {
+        double ms = 0;
+        for (uint32_t j = i; j < n && j < i + 64; j++)
+            if (gm_[j] > gm_[j - 1] && std::strcmp(gm_labels_[j].what, "list start")) ms += double(gm_[j] - gm_[j - 1]) * gm_ms_;
+        char b[32];
+        std::snprintf(b, sizeof(b), " %.2f", ms);
+        run += b;
+    }
+    LOGR("gpu capture: ms per 64 marks:%s", run.c_str());
+    gm_heap_.Reset();
+    gm_rb_.Reset();
+    gm_ = nullptr;
+}
+
+// mechassault-recomp patch (overnight audit, from Breakdown's perf pass): with XBE_PERF, a time stamp at a command
+// list's start or end into the frame slot's range; the pairs are summed once the slot's fence has passed
+// (ReadTimeStamps)
+void D3D12Backend::TimeStamp(bool start) {
+    if (!diag::Perf() || ts_failed_) return;
+    if (!ts_heap_) {
+        D3D12_QUERY_HEAP_DESC qd{D3D12_QUERY_HEAP_TYPE_TIMESTAMP, kTimeStamps * kFrames, 0};
+        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_READBACK};
+        D3D12_RESOURCE_DESC bd = BufferDesc(uint64_t(kTimeStamps) * kFrames * sizeof(uint64_t));
+        void* p = nullptr;
+        UINT64 freq = 0;
+        if (FAILED(dev_->CreateQueryHeap(&qd, IID_PPV_ARGS(&ts_heap_))) ||
+            FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                 IID_PPV_ARGS(&ts_rb_))) ||
+            FAILED(ts_rb_->Map(0, nullptr, &p)) || FAILED(queue_->GetTimestampFrequency(&freq)) || !freq) {
+            ts_failed_ = true;
+            LOGR("perf: no GPU time stamps");
+            return;
+        }
+        ts_ = static_cast<const uint64_t*>(p);
+        ts_ms_ = 1000.0 / double(freq);
+    }
+    Frame& f = CurrentFrame();
+    if (start) {
+        ts_open_ = f.ts_used + 2 <= kTimeStamps;
+        if (!ts_open_) return;
+    } else if (!ts_open_) {
+        return;
+    }
+    uint32_t q = uint32_t(&f - frames_) * kTimeStamps + f.ts_used++;
+    cl_->EndQuery(ts_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q);
+    if (!start) {
+        cl_->ResolveQueryData(ts_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q - 1, 2, ts_rb_.Get(), uint64_t(q - 1) * 8);
+        ts_open_ = false;
+    }
+}
+
+// the GPU time of a frame slot whose fence has passed: the sum of its command lists' spans
+void D3D12Backend::ReadTimeStamps(Frame& f) {
+    if (!ts_ || f.ts_used < 2) {
+        f.ts_used = 0;
+        return;
+    }
+    const uint64_t* t = ts_ + uint32_t(&f - frames_) * kTimeStamps;
+    double ms = 0;
+    for (uint32_t i = 0; i + 1 < f.ts_used; i += 2)
+        if (t[i + 1] > t[i]) ms += double(t[i + 1] - t[i]) * ts_ms_;
+    f.ts_used = 0;
+    g_perf.gpu += ms;
+    g_perf.gpu_frames++;
+    g_perf.gpu_max = std::max(g_perf.gpu_max, ms);
 }
 
 void D3D12Backend::Submit(bool wait) {
     last_vsc_gpu_ = 0;
     last_dc_gpu_ = 0;
+    TimeStamp(false);  // mechassault-recomp patch (overnight audit)
+    GpuMarkResolve();  // mechassault-recomp patch (overnight audit)
     cl_->Close();
     ID3D12CommandList* lists[] = {cl_.Get()};
     queue_->ExecuteCommandLists(1, lists);
@@ -1514,6 +1722,7 @@ uint32_t D3D12Backend::AllocSrvSlots(uint32_t n) {
 
 void D3D12Backend::Transition(ID3D12Resource* r, D3D12_RESOURCE_STATES& cur, D3D12_RESOURCE_STATES want) {
     if (cur == want) return;
+    g_perf.barriers++;  // mechassault-recomp patch (overnight audit): counted for the perf log
     D3D12_RESOURCE_BARRIER b{};
     b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
     b.Transition.pResource = r;
@@ -1571,10 +1780,12 @@ bool D3D12Backend::CreateTargetView(Target& t) {
         dev_->CreateDepthStencilView(t.res.Get(), &dv, Cpu(dsv_heap_.Get(), t.view, dsv_inc_));
         cl_->ClearDepthStencilView(Cpu(dsv_heap_.Get(), t.view, dsv_inc_),
                                    D3D12_CLEAR_FLAG_DEPTH | D3D12_CLEAR_FLAG_STENCIL, kDepthFar, 0, 0, nullptr);
+        GpuMark("clear new depth");  // mechassault-recomp patch (overnight audit)
     } else {
         dev_->CreateRenderTargetView(t.res.Get(), nullptr, Cpu(rtv_heap_.Get(), t.view, rtv_inc_));
         float black[4] = {0, 0, 0, 0};
         cl_->ClearRenderTargetView(Cpu(rtv_heap_.Get(), t.view, rtv_inc_), black, 0, nullptr);
+        GpuMark("clear new target");  // mechassault-recomp patch (overnight audit)
     }
     return true;
 }
@@ -1689,6 +1900,7 @@ bool D3D12Backend::BindTargets(const State& s) {
         D3D12_CPU_DESCRIPTOR_HANDLE rh = rt ? Cpu(rtv_heap_.Get(), rt->view, rtv_inc_) : D3D12_CPU_DESCRIPTOR_HANDLE{};
         D3D12_CPU_DESCRIPTOR_HANDLE dh = ds ? Cpu(dsv_heap_.Get(), ds->view, dsv_inc_) : D3D12_CPU_DESCRIPTOR_HANDLE{};
         cl_->OMSetRenderTargets(rt ? 1 : 0, rt ? &rh : nullptr, FALSE, ds ? &dh : nullptr);
+        g_perf.rt_binds++;  // mechassault-recomp patch (overnight audit): counted for the perf log
         bound_rt_ = rt;
         bound_ds_ = ds;
     }
@@ -1799,6 +2011,7 @@ ComPtr<ID3D12Resource> D3D12Backend::CreatePixelTexture(const std::vector<uint8_
     src.PlacedFootprint.Offset = a.off;
     src.PlacedFootprint.Footprint = {DXGI_FORMAT_B8G8R8A8_UNORM, w, h, 1, row};
     cl_->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    GpuMark("pixel texture");  // mechassault-recomp patch (overnight audit)
     D3D12_RESOURCE_STATES st = D3D12_RESOURCE_STATE_COPY_DEST;
     Transition(tex.Get(), st, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     return tex;
@@ -1873,6 +2086,7 @@ void D3D12Backend::DrawFullScreen(ID3D12PipelineState* pso, D3D12_GPU_VIRTUAL_AD
     cl_->SetGraphicsRootDescriptorTable(3, Gpu(smp_heap_.Get(), si, smp_inc_));
     cl_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
     cl_->DrawInstanced(3, 1, 0, 0);
+    GpuMark("full screen pass");  // mechassault-recomp patch (overnight audit)
 }
 
 void D3D12Backend::Blit(ID3D12Resource* src, DXGI_FORMAT fmt, const float uvrect[4], const BlitOptions& o) {
@@ -2256,6 +2470,7 @@ ID3D12Resource* D3D12Backend::Feedback(Target& t) {
     Transition(t.res.Get(), t.state, D3D12_RESOURCE_STATE_COPY_SOURCE);
     Transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_COPY_DEST);
     cl_->CopyResource(t.fb.Get(), t.res.Get());
+    GpuMark("feedback copy");  // mechassault-recomp patch (overnight audit)
     Transition(t.fb.Get(), t.fb_state, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
     return t.fb.Get();
 }
@@ -2883,6 +3098,7 @@ void D3D12Backend::UploadTextureLevel(Tex& tx, uint32_t f, uint32_t l, const std
     D3D12_TEXTURE_COPY_LOCATION sl{a.res, D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT};
     sl.PlacedFootprint = fp;
     cl_->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
+    GpuMark("texture upload", 0, uint32_t(px.size()));  // mechassault-recomp patch (overnight audit)
 }
 
 void D3D12Backend::UploadTexture(Tex& tx, const TextureDesc& d, const FormatInfo& fi, const uint8_t* p,
@@ -3128,6 +3344,7 @@ Target* D3D12Backend::SubCopy(Target& p, const TextureDesc& d, uint32_t x0, uint
     src.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
     D3D12_BOX box{sx, sy, 0, sx + w, sy + h, 1};
     cl_->CopyTextureRegion(&dst, 0, 0, 0, &src, &box);
+    GpuMark("sub copy");  // mechassault-recomp patch (overnight audit)
     if (cap_) fprintf(cap_, "%04u sub copy of target %08X (%u, %u) %ux%u for texture %08X\n", cap_i_++, p.data, x0, y0,
                       d.width, d.height, d.data);
     return &c;
@@ -4047,6 +4264,12 @@ void D3D12Backend::DrawGeometry(const Assembled& a) {
     } else {
         cl_->DrawInstanced(a.draw_count, 1, 0, 0);
     }
+    if (gm_state_ == 1) {  // mechassault-recomp patch (overnight audit)
+        uint32_t vb = 0;
+        for (uint32_t i = 0; i < a.buffer_count; i++) vb += a.buffers[i].bytes;
+        GpuMark("draw", a.index_count ? a.index_count : a.draw_count, vb, bound_rt_);
+        gm_draw_++;
+    }
 }
 
 // calls the extension's EndDraw on every return from Draw once made
@@ -4270,6 +4493,7 @@ void D3D12Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
         float reversed = 1 - std::clamp(c.z, 0.0f, 1.0f);
         cl_->ClearDepthStencilView(Cpu(dsv_heap_.Get(), t.view, dsv_inc_), cf, reversed, UINT8(c.stencil),
                                    UINT(rs.size()), rs.data());
+        GpuMark("clear depth", 0, 0, &t);  // mechassault-recomp patch (overnight audit)
     } else {
         // pixels the CPU wrote before this clear go in first, a later upload would paint over the clear
         if (LatchCpuWrite(t)) UploadTarget(t, s.rt);
@@ -4281,6 +4505,7 @@ void D3D12Backend::ClearTarget(Target& t, const State& s, const ClearArgs& c, st
         uint8_t mask = uint8_t((c.flags & kClearTarget) >> 4);
         if (mask == D3D12_COLOR_WRITE_ENABLE_ALL) {
             cl_->ClearRenderTargetView(Cpu(rtv_heap_.Get(), t.view, rtv_inc_), col, UINT(rs.size()), rs.data());
+            GpuMark("clear colour", 0, 0, &t);  // mechassault-recomp patch (overnight audit)
         } else {
             ClearChannels(t, col, mask, rs);
         }
@@ -4483,6 +4708,7 @@ void D3D12Backend::CopyByRegion(const Target& src_t, ID3D12Resource* src_res, D3
         b.right = std::min<UINT>(b.right, b.left + dst_t.w - dx);
         b.bottom = std::min<UINT>(b.bottom, b.top + dst_t.h - dy);
         cl_->CopyTextureRegion(&dl, dx, dy, 0, &sl, &b);
+        GpuMark("copy region");  // mechassault-recomp patch (overnight audit)
     }
     dst_t.drawn = true;
     bound_rt_ = bound_ds_ = nullptr;
@@ -4607,6 +4833,7 @@ void D3D12Backend::UploadGammaRamp() {
     sl.PlacedFootprint.Offset = a.off;
     sl.PlacedFootprint.Footprint = {DXGI_FORMAT_B8G8R8A8_UNORM, 256, 1, 1, kRampBytes};
     cl_->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
+    GpuMark("gamma ramp");  // mechassault-recomp patch (overnight audit)
 }
 
 // res: the frame, h tall, in the pixel shader resource state
@@ -4949,6 +5176,7 @@ void D3D12Backend::DrawFrame(Target* t, uint32_t bi) {
     D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), kRtvCount + bi, rtv_inc_);
     float black[4] = {0, 0, 0, 1};
     cl_->ClearRenderTargetView(rh, black, 0, nullptr);
+    GpuMark("frame clear");  // mechassault-recomp patch (overnight audit)
     cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
     bound_rt_ = bound_ds_ = nullptr;
     if (frame) BlitFrame(frame, frame_fmt, frame->GetDesc().Height);
@@ -4979,12 +5207,14 @@ void D3D12Backend::ResetFrame() {
         WaitFence(f.fence);
         g_perf.wait += PerfMs(perf_wait);
     }
+    ReadTimeStamps(f);  // mechassault-recomp patch (overnight audit)
     f.alloc->Reset();
     f.garbage.clear();
     f.used = 0;
     f.srv = 0;
     cl_->Reset(f.alloc.Get(), nullptr);
     Begin();
+    GpuMarkFrame();  // mechassault-recomp patch (overnight audit)
 }
 
 void D3D12Backend::CountFps() {
@@ -5040,6 +5270,12 @@ void LogPerf() {
              n * 1000.0 / el, el / n, host / n, p.draw / n, p.assemble / n, p.bind / n, p.sig / n, p.texup / n,
              p.compile / n, p.clear / n, p.copy / n, p.sync / n, p.present / n, p.swap / n, p.wait / n,
              (el - host) / n);
+        // mechassault-recomp patch (overnight audit, from Breakdown's perf pass): the GPU's own time (time stamps
+        // around each command list)
+        if (p.gpu_frames)
+            LOGR("perf: gpu %.2f ms/frame, max %.2f (%llu frames) | per frame %.1f barriers, %.1f target changes",
+                 p.gpu / double(p.gpu_frames), p.gpu_max, (unsigned long long)p.gpu_frames, p.barriers / n,
+                 p.rt_binds / n);
         LOGR("perf: title thread per frame: recording %.2f ms, waiting %.2f ms (%.1f waits: read-back %.2f "
              "resource %.2f fence %.2f flush %.2f copy %.2f, next frame %.2f) | read-backs waited for: %.1f lock, "
              "%.1f NOOVERWRITE",
@@ -5309,6 +5545,7 @@ void D3D12Backend::RecordLateCopy(Late& l, uint32_t slot, ID3D12Resource* src) {
     dl.PlacedFootprint = fp;
     D3D12_TEXTURE_COPY_LOCATION sl{src, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
     cl_->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
+    GpuMark("late copy");  // mechassault-recomp patch (overnight audit)
     l.row_pitch = fp.Footprint.RowPitch;
     l.fence[slot] = fence_value_ + 1;  // the next Submit carries it
     l.frame[slot] = presents_;
@@ -5386,6 +5623,7 @@ bool D3D12Backend::ReadBack(ID3D12Resource* res, uint32_t w, uint32_t h, std::ve
     dl.PlacedFootprint = fp;
     D3D12_TEXTURE_COPY_LOCATION sl{res, D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX};
     cl_->CopyTextureRegion(&dl, 0, 0, 0, &sl, nullptr);
+    GpuMark("readback");  // mechassault-recomp patch (overnight audit)
     Flush();
     uint8_t* p = nullptr;
     rb->Map(0, nullptr, reinterpret_cast<void**>(&p));

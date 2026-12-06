@@ -26,6 +26,7 @@
 #include "core/diag.h"
 #include "core/hle_prof.h"
 #include "core/log.h"
+#include "core/sampler.h"  // mechassault-recomp patch (overnight audit): XBE_PROFILE
 #include "gpu/backend.h"
 #include "gpu/simple_dirty.h"
 #include "kernel/kernel.h"
@@ -195,8 +196,21 @@ public:
         g_title_record_ns += Ns(t);
         // the title records one frame while the one before it draws, on the GPU too: a GPU bound frame rate then paces
         // the game like a frame rate cap, and the frame times the game measures match the frames shown
+        auto wr = Clock::now();  // mechassault-recomp patch (overnight audit)
         Wait(last_present_, WaitFor::Frame, nullptr);
-        if (presents_) inner_->WaitGpuFrame(presents_ - 1);
+        uint64_t wr_ns = Ns(wr);
+        if (presents_) {
+            // mechassault-recomp patch (overnight audit): the wait for the GPU counts as waiting for the renderer in
+            // the title frame log (it showed as the title's own work: a GPU bound frame looked like slow game code)
+            auto g = Clock::now();
+            inner_->WaitGpuFrame(presents_ - 1);
+            uint64_t ns = Ns(g);
+            g_perf_wait_ns += ns;
+            g_title_renderer_wait_ns += ns;
+            g_perf_wait_kind_ns[size_t(WaitFor::Frame)] += ns;
+            if (diag::Perf() && (ns > 8000000 || wr_ns > 8000000))
+                if (static int n = 0; n++ < 64) LOGR("render thread: present %llu waited %.2f ms for the renderer, %.2f ms for the GPU", (unsigned long long)presents_, wr_ns / 1e6, ns / 1e6);
+        }
         presents_++;
         last_present_ = id;
     }
@@ -422,6 +436,7 @@ private:
         if (auto set = reinterpret_cast<SetDescription>(
                 reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription"))))
             set(GetCurrentThread(), L"render");
+        sampler::Watch("render");  // mechassault-recomp patch (overnight audit): XBE_PROFILE
         for (;;) {
             Batch* b;
             {
@@ -431,7 +446,27 @@ private:
                 b = queue_.front();
                 queue_.pop_front();
             }
-            for (const Cmd& c : b->cmds) Execute(*b, c);
+            // mechassault-recomp patch (overnight audit): with XBE_PERF, a batch that took the renderer over 8 ms is
+            // logged with its time by command kind
+            if (diag::Perf()) {
+                auto bt = Clock::now();
+                uint64_t op_ns[11] = {}, op_n[11] = {};
+                for (const Cmd& c : b->cmds) {
+                    auto ct = Clock::now();
+                    Execute(*b, c);
+                    op_ns[size_t(c.op)] += Ns(ct);
+                    op_n[size_t(c.op)]++;
+                }
+                if (uint64_t ns = Ns(bt); ns > 8000000) {
+                    static const char* names[] = {"state", "draw", "clear", "copy", "present", "sync", "late", "flush", "gamma", "clear report", "report"};
+                    std::string k;
+                    for (size_t i = 0; i < 11; i++)
+                        if (op_ns[i] > 500000) k += std::string(k.empty() ? "" : ", ") + names[i] + " " + std::to_string(op_n[i]) + " " + std::to_string(op_ns[i] / 100000 / 10.0).substr(0, 5) + " ms";
+                    if (static int n = 0; n++ < 64) LOGR("render thread: batch %llu took %.2f ms, %zu commands: %s", (unsigned long long)b->id, ns / 1e6, b->cmds.size(), k.c_str());
+                }
+            } else {
+                for (const Cmd& c : b->cmds) Execute(*b, c);
+            }
             uint64_t id = b->id;
             b->cmds.clear();
             b->bytes.clear();

@@ -4,6 +4,7 @@
 #include <cstdlib>
 #include <memory>
 
+#include "core/sampler.h"  // mechassault-recomp patch (overnight audit)
 #include "kernel/kernel.h"
 
 #ifdef _WIN32
@@ -90,6 +91,7 @@ void NameHostThread(const char* name) {
     using Fn = HRESULT(WINAPI*)(HANDLE, PCWSTR);
     static Fn set = reinterpret_cast<Fn>(reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "SetThreadDescription")));
     if (set) set(GetCurrentThread(), w);
+    sampler::Watch(name);  // mechassault-recomp patch (overnight audit): XBE_PROFILE samples every named thread
 #else
     pthread_setname_np(pthread_self(), name);
 #endif
