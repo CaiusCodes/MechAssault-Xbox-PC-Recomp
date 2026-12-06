@@ -112,6 +112,9 @@ functions, 23,160 in total, 845,169 instructions over 2.72 MB of the 2.98 MB of 
   (30 fps), but at 60 fps the game simply takes 1/60 s steps. A scripted walk at a 30 fps cap and at 60 fps ended in
   the same spot (captures `captures\215438` and `215558`).
 - Bink movies keep their own clock and play at the correct speed at 60 fps.
+- The clock also stores the step and the game time in whole milliseconds (`__ftol`, Rev 1 0x38D740 and 0x38D750),
+  and the 'Mech's update (0xFEAD0) and a few others step by the whole-millisecond step: each frame lost its
+  fraction (4% at 60 fps, 14% at 144). `src/game/frame_clock.cpp` carries the fractions over.
 
 ## Audio
 

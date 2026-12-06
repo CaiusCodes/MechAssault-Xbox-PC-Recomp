@@ -20,6 +20,8 @@ struct GameRelease {
     uint32_t memcpy;        // the game's CRT memcpy (src/game/selftest.cpp)
     uint32_t set_widget_state;  // a menu widget's state setter (thiscall, the state: 1 normal, 3 chosen, 5 greyed out)
     uint32_t set_widget_text;   // a menu text widget's SetText (thiscall, a wide string it copies into the game's heap)
+    uint32_t frame_ms;          // the frame clock's whole milliseconds: this frame's step (src/game/frame_clock.cpp)
+    uint32_t clock_ms;          // and the game's time
 };
 
 // the release in memory, from the image's own header (0x10000); Rev 1 until the image is loaded

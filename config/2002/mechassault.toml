@@ -138,3 +138,13 @@ call = "MechAssaultWreckGlide"
 [[hook]]
 at = 0x112095
 call = "MechAssaultWreckGlide"
+
+# The frame's whole milliseconds keep their fractions (src/game/frame_clock.cpp): after each path of the frame clock has
+# stored the step's and the game time's whole milliseconds
+[[hook]]
+at = 0x1F238
+call = "MechAssaultWholeMs"
+
+[[hook]]
+at = 0x1F3FF
+call = "MechAssaultWholeMs"
