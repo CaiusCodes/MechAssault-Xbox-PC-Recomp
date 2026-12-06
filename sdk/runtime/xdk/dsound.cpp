@@ -1298,8 +1298,20 @@ STREAM(GetInfo, 2) {
     W32(info + 12, 0);
     return 0;
 }
+// mechassault-recomp patch: the playing, paused and starved bits as well as ready. A title's stream player can wait
+// for DSSTREAMSTATUS_PLAYING to clear before it calls a sound done: MechAssault's (Rev 1 0x33B82) does once it has
+// handed over its last packet, then deletes the sound and flushes the stream. Without the bit every radio track was
+// cut there with its last three packets (4.4 s) still queued: the end of a line, or the line after it (Mission 1's
+// opening talk lost its last sentence). After a flush the game spins until PLAYING clears (0x2F180), so a line the host
+// lets finish (pk.tail, dsound::LetFinish) is not counted: the stream is the game's own again at once.
 STREAM(GetStatus, 2) {
-    W32(a[1], v.packets.size() < v.max_packets ? 1u : 0u);  // XMEDIASTATUS_ACCEPT_INPUT
+    constexpr uint32_t kReady = 0x1, kPlaying = 0x10000, kPaused = 0x20000, kStarved = 0x40000;  // DSSTREAMSTATUS_*
+    bool queued = std::any_of(v.packets.begin(), v.packets.end(), [](const Packet& pk) { return !pk.tail; });
+    uint32_t status = v.packets.size() < v.max_packets ? kReady : 0;
+    if (v.active && queued) status |= kPlaying;
+    if (v.paused || v.sync) status |= kPaused;
+    if (v.active && v.packets.empty() && !v.ending) status |= kStarved;
+    W32(a[1], status);
     return 0;
 }
 STREAM(Process, 3) {
