@@ -68,7 +68,7 @@ std::vector<Step> Load() {
         Step st{};
         double hold = 150;
         if (!(s >> st.at >> st.control)) continue;
-        if (st.control == "addf" || st.control == "logf") {
+        if (st.control == "addf" || st.control == "logf" || st.control == "logd") {
             s >> st.key >> st.add;
             st.until = st.at;
             steps.push_back(st);
@@ -160,6 +160,16 @@ void ScriptPad(int port, input::Pad& pad) {
                      st.control == "addf" ? (" -> " + std::to_string(v + st.add)).c_str() : "");
             } else {
                 LOGR("pad script: %s %s: null pointer", st.control.c_str(), st.key.c_str());
+            }
+        }
+        // "logd <chain>" logs the double there (the game's frame step, 0x38D748 in Rev 1, is one)
+        if (st.control == "logd" && now >= st.at && i >= dumped) {
+            dumped = i + 1;
+            if (uint32_t at = Chain(st.key)) {
+                uint64_t bits = uint64_t(kernel::R32(at + 4)) << 32 | kernel::R32(at);
+                double v;
+                std::memcpy(&v, &bits, 8);
+                LOGR("pad script: logd %s [%08X] %.6f", st.key.c_str(), at, v);
             }
         }
         // "memdump <tag>": the image's data, 0x2E0000 up to its end, into <XBE_CAPTURE_DIR or captures>\mem_<tag>.bin
