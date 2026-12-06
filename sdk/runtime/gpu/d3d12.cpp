@@ -223,6 +223,10 @@ struct Perf {
     double gpu_max = 0;       // the longest of them
     uint64_t barriers = 0;    // resource transitions recorded
     uint64_t rt_binds = 0;    // render target changes (BindTargets that set new ones)
+    // the GPU's start of a command list after its ExecuteCommandLists: how long a list waited in the queue (behind
+    // the last present, another process, a power state change); Windows only
+    double queued = 0, queued_max = 0;
+    uint64_t queued_n = 0;
 };
 Perf g_perf;
 struct PerfScope {
@@ -810,6 +814,7 @@ private:
         std::vector<ComPtr<ID3D12Resource>> garbage;
         uint32_t srv = 0;
         uint32_t ts_used = 0;  // mechassault-recomp patch (overnight audit): time stamps written in this frame's slot range
+        uint64_t ts_qpc[64] = {};  // by time stamp pair: the CPU time (QPC) its list went to the queue, 0 none
         // mechassault-recomp patch (overnight audit): the ring's first kMirrorSize bytes copied to video memory
         ComPtr<ID3D12Resource> mirror;
         ComPtr<ID3D12CommandAllocator> copy_alloc;
@@ -1200,6 +1205,11 @@ private:
     bool ts_failed_ = false;
     void TimeStamp(bool start);
     void ReadTimeStamps(Frame& f);
+    int ts_pair_ = -1;                       // the pair the list just closed has, for its submit time
+    uint64_t ts_cal_gpu_ = 0, ts_cal_cpu_ = 0;  // GetClockCalibration, refreshed each perf second
+    double ts_freq_ = 0, qpc_freq_ = 0;
+    uint32_t ts_cal_n_ = 0;
+    void Calibrate();
     // mechassault-recomp patch (overnight audit): XBE_GPU_CAPTURE=seconds times one frame on the GPU at that time,
     // a time stamp after every draw, copy and clear; the log gets the costliest items and the time by kind
     struct GpuMarkLabel {
@@ -1659,6 +1669,8 @@ void D3D12Backend::TimeStamp(bool start) {
         }
         ts_ = static_cast<const uint64_t*>(p);
         ts_ms_ = 1000.0 / double(freq);
+        ts_freq_ = double(freq);
+        Calibrate();
     }
     Frame& f = CurrentFrame();
     if (start) {
@@ -1672,7 +1684,18 @@ void D3D12Backend::TimeStamp(bool start) {
     if (!start) {
         cl_->ResolveQueryData(ts_heap_.Get(), D3D12_QUERY_TYPE_TIMESTAMP, q - 1, 2, ts_rb_.Get(), uint64_t(q - 1) * 8);
         ts_open_ = false;
+        ts_pair_ = int((f.ts_used - 2) / 2);
     }
+}
+
+// the GPU and CPU clocks side by side, for the queue wait
+void D3D12Backend::Calibrate() {
+#ifdef _WIN32
+    LARGE_INTEGER f;
+    QueryPerformanceFrequency(&f);
+    qpc_freq_ = double(f.QuadPart);
+    if (FAILED(queue_->GetClockCalibration(&ts_cal_gpu_, &ts_cal_cpu_))) ts_cal_cpu_ = 0;
+#endif
 }
 
 // the GPU time of a frame slot whose fence has passed: the sum of its command lists' spans
@@ -1681,10 +1704,23 @@ void D3D12Backend::ReadTimeStamps(Frame& f) {
         f.ts_used = 0;
         return;
     }
+    if (++ts_cal_n_ % 256 == 0) Calibrate();  // the clocks drift apart slowly
     const uint64_t* t = ts_ + uint32_t(&f - frames_) * kTimeStamps;
     double ms = 0;
-    for (uint32_t i = 0; i + 1 < f.ts_used; i += 2)
+    for (uint32_t i = 0; i + 1 < f.ts_used; i += 2) {
         if (t[i + 1] > t[i]) ms += double(t[i + 1] - t[i]) * ts_ms_;
+        uint64_t& sent = f.ts_qpc[i / 2];
+        if (sent && ts_cal_cpu_ && qpc_freq_ > 0 && ts_freq_ > 0) {
+            double start = double(ts_cal_cpu_) + (double(t[i]) - double(ts_cal_gpu_)) * qpc_freq_ / ts_freq_;
+            double wait = (start - double(sent)) * 1000.0 / qpc_freq_;
+            if (wait > -1 && wait < 1000) {
+                g_perf.queued += std::max(wait, 0.0);
+                g_perf.queued_max = std::max(g_perf.queued_max, wait);
+                g_perf.queued_n++;
+            }
+        }
+        sent = 0;
+    }
     f.ts_used = 0;
     g_perf.gpu += ms;
     g_perf.gpu_frames++;
@@ -1701,6 +1737,14 @@ void D3D12Backend::Submit(bool wait) {
     CopyToMirror(f);  // mechassault-recomp patch (overnight audit)
     ID3D12CommandList* lists[] = {cl_.Get()};
     queue_->ExecuteCommandLists(1, lists);
+#ifdef _WIN32
+    if (ts_pair_ >= 0 && ts_pair_ < 64) {  // mechassault-recomp patch (overnight audit): for the queue wait
+        LARGE_INTEGER now;
+        QueryPerformanceCounter(&now);
+        f.ts_qpc[ts_pair_] = uint64_t(now.QuadPart);
+    }
+#endif
+    ts_pair_ = -1;
     queue_->Signal(fence_.Get(), ++fence_value_);
     f.fence = fence_value_;
     if (wait) {
@@ -5343,9 +5387,10 @@ void LogPerf() {
         // mechassault-recomp patch (overnight audit, from Breakdown's perf pass): the GPU's own time (time stamps
         // around each command list)
         if (p.gpu_frames)
-            LOGR("perf: gpu %.2f ms/frame, max %.2f (%llu frames) | per frame %.1f barriers, %.1f target changes",
-                 p.gpu / double(p.gpu_frames), p.gpu_max, (unsigned long long)p.gpu_frames, p.barriers / n,
-                 p.rt_binds / n);
+            LOGR("perf: gpu %.2f ms/frame, max %.2f (%llu frames), lists waited in the queue %.2f ms, max %.2f | per "
+                 "frame %.1f barriers, %.1f target changes",
+                 p.gpu / double(p.gpu_frames), p.gpu_max, (unsigned long long)p.gpu_frames,
+                 p.queued_n ? p.queued / double(p.queued_n) : 0.0, p.queued_max, p.barriers / n, p.rt_binds / n);
         LOGR("perf: title thread per frame: recording %.2f ms, waiting %.2f ms (%.1f waits: read-back %.2f "
              "resource %.2f fence %.2f flush %.2f copy %.2f, next frame %.2f) | read-backs waited for: %.1f lock, "
              "%.1f NOOVERWRITE",
@@ -5409,6 +5454,17 @@ void D3D12Backend::Present(const Surface& front) {
     hud_3d_now_ = hud_moved_ = 0;
     hud_text_ = false;
     Target* t = EnsureTarget(front, false);
+    // mechassault-recomp patch (overnight audit): XBE_PRESENTLOG=1 (tests) logs every change of the presented surface's
+    // size and the window's, for "the window resizes for a split second on a level switch"
+    if (static const bool plog = std::getenv("XBE_PRESENTLOG") != nullptr; plog) {
+        static uint64_t last = 0;
+        static int n = 0;
+        uint64_t now = uint64_t(t ? t->gw : 0) << 48 | uint64_t(t ? t->gh : 0) << 32 | uint64_t(bb_w_) << 16 | bb_h_;
+        if (now != last && n++ < 200)
+            LOGR("present %llu: surface %08X %ux%u (drawn %ux%u) to a %ux%u window", (unsigned long long)presents_,
+                 front.data, t ? t->gw : 0, t ? t->gh : 0, t ? t->w : 0, t ? t->h : 0, bb_w_, bb_h_);
+        last = now;
+    }
     if (t && LatchCpuWrite(*t)) UploadTarget(*t, front);
     if (t) Resolve(*t);
     if (uint32_t b = app::Get().brightness; b != brightness_applied_) {  // mechassault-recomp patch
