@@ -224,7 +224,9 @@ std::string VsInputs(uint16_t regs, uint64_t decode) {
 const char* kVsEpilogue = R"(
     VOut o;
     precise float4 p = oPos;
-    p.w = magclamp(p.w);
+    // mechassault-recomp patch (overnight audit, from upstream XboxXBE-Recomp a50a366): w 0 is screen space; clamped to 2^-64 its clip
+    // coordinates near 1e-20 lose draws on AMD, w 1 draws the same
+    p.w = p.w == 0 ? 1 : magclamp(p.w);
     precise float4 q;
     // full screen passes drawn half a pixel up-left for the console's integer pixel centers stop half a pixel short
     // of the far edges on D3D12's, which upscaled leaves the last host columns and rows undrawn
@@ -963,7 +965,9 @@ std::string PixelHlsl(const PixelKey& k) {
             body += "outc.rgb = " + D + " + lerp(" + C + ", " + B + ", " + A + ");\n";
             body += "outc.a = " + G + ";\n";
         } else {
-            body += "float4 outc = float4(lerp(fogin.rgb, r0.rgb, fogin.a), r0.a);\n";
+            // mechassault-recomp patch (overnight audit, from upstream XboxXBE-Recomp d834100): the final combiner reads r0 unsigned, a
+            // negative alpha reaches the alpha test as 0
+            body += "float4 outc = float4(lerp(fogin.rgb, saturate(r0.rgb), fogin.a), saturate(r0.a));\n";
         }
     } else {
         body += "float4 cur = v0, tmp = 0;\n";

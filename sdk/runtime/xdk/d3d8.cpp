@@ -598,6 +598,7 @@ HLE_STDCALL(D3DDevice_SetGammaRamp, 2) {
     if (XDK_CDevice_GammaRamps != xdk::kUnknown)
         for (uint32_t slot = 0; slot < 2; slot++)
             std::memcpy(HostPtr(kDevice + XDK_CDevice_GammaRamps + slot * sizeof(ramp)), ramp, sizeof(ramp));
+    std::lock_guard<std::recursive_mutex> lock(g_lock);  // mechassault-recomp patch (overnight audit, from upstream XboxXBE-Recomp af7d5ab)
     if (g_backend) g_backend->SetGamma(ramp);
     return 0;
 }
@@ -836,7 +837,8 @@ HLE_STDCALL(D3DDevice_SetViewport, 1) {
         UpdateViewportConstants();
         return 0;
     }
-    g_state.viewport = {R32(v), R32(v + 4), R32(v + 8), R32(v + 12), GF(v + 16), GF(v + 20)};
+    // mechassault-recomp patch (overnight audit, from upstream XboxXBE-Recomp 9e96fe5): null keeps the stored viewport, as the library does
+    if (v) g_state.viewport = {R32(v), R32(v + 4), R32(v + 8), R32(v + 12), GF(v + 16), GF(v + 20)};
     g_state.scissor_count = 0;
     UpdateViewportConstants();
     return 0;

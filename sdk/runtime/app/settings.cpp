@@ -12,6 +12,7 @@
 
 #include <algorithm>
 #include <atomic>
+#include <filesystem>  // mechassault-recomp patch (overnight audit)
 #include <fstream>
 #include <mutex>
 #include <sstream>
@@ -127,9 +128,17 @@ toml::table Table() {
 
 }  // namespace
 
+// mechassault-recomp patch (overnight audit, from upstream XboxXBE-Recomp b848b1b): written beside the real file and renamed over
+// it, so a crash mid save keeps the old settings (std::filesystem::rename replaces the file on Windows and Linux)
 void Save() {
-    std::ofstream f(File());
+    std::filesystem::path tmp = File();
+    tmp += ".tmp";
+    std::ofstream f(tmp);
     f << Table() << "\n";
+    f.close();
+    std::error_code ec;
+    if (f) std::filesystem::rename(tmp, File(), ec);
+    if (!f || ec) std::filesystem::remove(tmp, ec);
 }
 
 void LogSettings() {

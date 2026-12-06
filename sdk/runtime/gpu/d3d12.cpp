@@ -1717,7 +1717,12 @@ void D3D12Backend::Submit(bool wait) {
     }
 }
 
-void D3D12Backend::Flush() { Submit(true); }
+// mechassault-recomp patch (overnight audit, from upstream XboxXBE-Recomp e867755): the GPU is idle after it, every report asked for
+// so far is written, as a title waiting on one expects
+void D3D12Backend::Flush() {
+    Submit(true);
+    DeliverReports();
+}
 
 void D3D12Backend::WaitFence(uint64_t value) {
 #ifdef _WIN32
@@ -3443,7 +3448,8 @@ D3D12_SAMPLER_DESC StageSampler(const State& s, int i, const DrawTextures& stage
     sd.AddressU = Address(clamp && t[kTssAddressU] == kTaddressWrap ? kTaddressClamp : t[kTssAddressU]);
     sd.AddressV = Address(clamp && t[kTssAddressV] == kTaddressWrap ? kTaddressClamp : t[kTssAddressV]);
     sd.AddressW = Address(t[kTssAddressW]);
-    sd.MipLODBias = Bits(t[kTssMipLodBias]);
+    // mechassault-recomp patch (overnight audit, from upstream XboxXBE-Recomp 655fdcd): the title can ask past the range the hardware takes
+    sd.MipLODBias = std::clamp(Bits(t[kTssMipLodBias]), D3D12_MIP_LOD_BIAS_MIN, D3D12_MIP_LOD_BIAS_MAX);
     // mechassault-recomp patch: Texture sharpness, where the title filters across mip levels the texture has
     if (bias != 0 && lin(min) && mip && stages.sv[i].Texture2D.MipLevels > 1 && !stages.info[i].shadow)
         sd.MipLODBias += bias;
