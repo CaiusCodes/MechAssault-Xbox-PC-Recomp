@@ -26,6 +26,7 @@ extern bool g_mouse_aim;
 extern uint32_t g_mouse_sensitivity;
 const gameimport::Profile& Profile();  // src/common/profile.cpp
 extern bool g_mouse_invert_y;
+extern bool g_stick_up_looks_up;  // src/common/mouse_aim.cpp
 extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
 extern uint32_t g_draw_distance;
 extern bool g_unlock_campaign;  // src/game/campaign.cpp
@@ -70,7 +71,10 @@ void GameMenu() {
 // keyboard and mouse buttons (rebindable), then a test script's presses when XBE_PAD_SCRIPT is set
 void Pad(int port, input::Pad& pad) {
     if (port == 0) mechassault::UpdatePrompts();
-    mechassault::ScriptPad(port, pad);
+    mechassault::ScriptPad(port, pad);  // a test script stands in for a controller
+    // a controller's right stick turned over (not plain negation: -32768 has no positive); the menus read the left
+    // stick and the d-pad only, and the keyboard's look keys and the mouse add theirs after
+    if (mechassault::g_stick_up_looks_up && pad.connected) pad.ry = int16_t(-1 - pad.ry);
     mechassault::KeyboardPad(port, pad);
     mechassault::MouseAimPad(port, pad);
     if (port == 0) mechassault::RecordPad(pad);  // for F8 bug marks
@@ -106,6 +110,7 @@ const app::GameInfo app::kGame = {
     .options = {{"mouse_aim", &mechassault::g_mouse_aim, nullptr},  // game settings kept in the settings file
                 {"mouse_sensitivity", nullptr, &mechassault::g_mouse_sensitivity},  // percent, 100 = 0.05 degrees a count
                 {"mouse_invert_y", &mechassault::g_mouse_invert_y, nullptr},
+                {"stick_up_looks_up", &mechassault::g_stick_up_looks_up, nullptr},
                 {"fov_percent", nullptr, &mechassault::g_fov_percent},  // field of view, 80-130
                 {"draw_distance", nullptr, &mechassault::g_draw_distance},  // percent of the game's, 100-300
                 {"unlock_campaign", &mechassault::g_unlock_campaign, nullptr}},

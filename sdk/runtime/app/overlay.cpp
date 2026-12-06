@@ -713,7 +713,7 @@ void DisplayPage(Settings& s, const Settings& before) {
     if (kGame.menu) kGame.menu();  // the game's rows on this page (MenuPage("Display"))
     if (RowChoice<uint32_t>("FPS limit", s.fps_cap,
                             {{"Off", 0}, {"Match display", kFpsCapRefresh}, {"30", 30}, {"60", 60}, {"120", 120},
-                             {"144", 144}},
+                             {"144", 144}, {"165", 165}, {"240", 240}},  // mechassault-recomp patch (overnight audit): 165, 240
                             "A cap only: the game keeps its normal speed at any frame rate."))
         Changed();
     std::string vsync = std::string("Frames wait for the display, so the picture never tears.") + pacing;

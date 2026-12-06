@@ -24,7 +24,7 @@ Free and open-source.
 
 - **Real widescreen:** 16:9, 21:9 or your screen's own shape and the HUD at the screen's edges
 - **Render scaling:** 2x, 3x or 4x the original resolution
-- **High frame rates:** 60 FPS by default or 120, 144 or uncapped at the game's normal speed
+- **High frame rates:** 60 FPS by default or 120, 144, 165, 240 or uncapped at the game's normal speed
 - **Image quality:** FXAA or SMAA, FSR 1 upscaling, sharpening, anisotropic filtering and enhanced texture detail
 - **Draw distance:** up to 3x the original with adjustable field of view and brightness
 - **Display options:** fullscreen, borderless or windowed, V-Sync, FPS limit and FPS counter
@@ -33,7 +33,7 @@ Free and open-source.
 
 - **Keyboard and mouse:** mouse look and aim, fully rebindable keys and mouse buttons, and mouse support in menus
 - **Dynamic input prompts:** on-screen prompts show your keys when no controller is plugged in (Windows)
-- **Controller support:** any XInput or SDL controller, with the original console layout
+- **Controller support:** any XInput or SDL controller, with the original console layout (or right stick up to look up)
 - **Settings at any time:** press F1, and changes apply straight away
 - **Built-in updater** and **Exit Game** on the title menu
 - **Portable installation:** saves and settings stay in the game folder

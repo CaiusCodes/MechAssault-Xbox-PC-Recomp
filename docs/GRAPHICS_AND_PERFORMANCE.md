@@ -150,7 +150,7 @@ not looked at. Render scale Auto renders as many pixels as the picture is wide, 
 | Monitor | immediately (the window moves there, at that display's desktop resolution); keep-or-revert prompt |
 | Aspect ratio: Widescreen (your screen's shape), 16:9 widescreen, 21:9 ultrawide, 4:3, 16:9 stretched, fill | immediately (next camera build and frame) |
 | Performance overlay, frame-timing log | immediately |
-| Mouse aim, sensitivity, invert, key bindings | immediately |
+| Mouse aim, sensitivity, invert, key bindings, right stick up looks up | immediately |
 
 Verified live in Mission 1 with `scripts\pad_live_settings.txt` (the pad script's `set` step changes a setting the
 way the menu does): render scale Auto -> 1x (FSR engaged) -> 3x -> 1x -> Auto, aspect 4:3 -> Widescreen -> 4:3,
