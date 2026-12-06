@@ -140,3 +140,9 @@ call = "MechAssaultMenuItemDrawn"
 [[hook]]
 at = 0x6A2A0
 call = "MechAssaultMenuSelect"
+
+# The left stick in the menus: one item a push, repeating once held 0.4 s, with hysteresis (src/game/menu_stick.cpp),
+# at the end of the frame's stick-to-menu-direction pass (0x1DA30), before its pops
+[[hook]]
+at = 0x1DAF1
+call = "MechAssaultMenuStick"

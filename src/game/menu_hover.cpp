@@ -174,6 +174,11 @@ void MechAssaultMenuItemDrawn(X86Context& ctx, uint8_t*) {
 // widget's menu by its screen
 void MechAssaultMenuSelect(X86Context& ctx, uint8_t*) {
     const uint32_t menu = ctx.ecx;
+    // XBE_MENULOG (test aid): every highlight move, with its caller (0x84C4F: the menu's own d-pad/stick navigation)
+    static const bool menulog = std::getenv("XBE_MENULOG") != nullptr;
+    if (menulog)
+        LOGR("menu select: menu %08X item %08X flag %u from %08X", menu, kernel::R32(ctx.esp + 4),
+             kernel::R32(ctx.esp + 8), kernel::R32(ctx.esp));
     std::lock_guard lock(g_menus_lock);
     for (uint32_t m : g_menus)
         if (m == menu) return;
