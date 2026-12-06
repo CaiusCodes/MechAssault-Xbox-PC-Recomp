@@ -13,6 +13,11 @@ Switches for unattended test runs of the Windows build. None of them changes how
 | `XBE_MENU_TAB=<name>` | The F1 menu opens on that tab (screenshots) |
 | `XBE_NO_LAN=1` | System Link broadcasts reach only the join address and games listed online (online tests on one PC) |
 | `XBE_NETLOG=1`, `XBE_IOLOG=1`, `XBE_KEYLOG=1` | Log every datagram, every file transfer, every texture key |
+| `XBE_PERF=1` | Once a second: frame rate and frame times, host CPU per part, the GPU's own time and how long its command lists waited in the queue (D3D12 time stamps), title and render thread waits |
+| `XBE_PROFILE=1` (or `lines`, `waits`) | Sampling profiler of the title and render threads: the busiest functions (or source lines; `waits` adds the waiting samples' stacks) every few seconds |
+| `XBE_GPU_CAPTURE=<seconds>` | Times one frame on the GPU at that time, a time stamp after every draw, copy and clear: the costliest items and the time by kind |
+| `XBE_PRESENTLOG=1` | Logs every change of the presented surface's size and the window's |
+| `XBE_MS_CARRY=0` | The frame clock's whole-millisecond step goes back to dropping its fraction each frame (`src/game/frame_clock.cpp`; for comparisons) |
 | `MECHASSAULT_UPDATE_URL=<url>` | The updater asks this address instead of GitHub's `releases/latest` for the newest release |
 | `MECHASSAULT_REPORT_DIR=<folder>` | `MechAssault.exe --save-report` ("Make a problem report.bat") writes its zip there instead of the Desktop; exit 0 when written |
 

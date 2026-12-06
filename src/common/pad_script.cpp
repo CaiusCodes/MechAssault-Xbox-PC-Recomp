@@ -3,7 +3,7 @@
 // controls: a b x y black white lt rt start back l3 r3 up down left right, lx ly rx ry (value -32768..32767, held
 // for the hold time); "dump" logs every guest thread's stack and starts an F3 frame capture (XBE_CAPTURE_DIR).
 // "peek" logs the XBE_PEEK values only; "addf <chain> <amount>" / "logf <chain>" change / log a float through a pointer
-// chain ("387C8C>10>26C"); "memdump <tag> [1]" writes the image's data (1: all committed memory) for
+// chain ("387C8C>10>26C"), "logd <chain>" logs a double; "memdump <tag> [1]" writes the image's data (1: all committed memory) for
 // scripts/memdiff.py.
 // "menu" opens or closes the F1 settings menu; "set <key> <value>" changes a video setting live as the F1 menu would
 // (render_scale, aspect_ratio, anti_aliasing, upscaler, fsr_sharpness, brightness, fps_cap, vsync, width, height,
