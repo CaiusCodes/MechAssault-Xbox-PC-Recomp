@@ -2661,6 +2661,8 @@ float D3D12Backend::RenderTargetShift(const State& s, const DrawShaders& sh) con
 std::string SpriteSizeHlsl(std::string s);  // below
 
 namespace pipes {
+struct VertexGen;
+std::string VertexSource(const VertexGen& g);  // below
 constexpr uint32_t kRecipeVersion = 1;  // bump when what a recipe builds changes: old files are then dropped
 constexpr size_t kStageChars = 32;
 // what EnsureVertexShader made the vertex shader from: a program (by hash) or the fixed function pipeline
@@ -2699,6 +2701,7 @@ std::unordered_set<uint64_t> g_running, g_handed;                     // being b
 std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> g_ready;   // built, not yet taken by a draw
 uint32_t g_threads = 0, g_busy = 0;
 uint32_t g_built = 0, g_failed = 0, g_no_shader = 0, g_taken = 0, g_waited = 0, g_shipped = 0, g_user = 0;
+uint32_t g_renamed = 0, g_renamed_all = 0;  // mechassault-recomp patch (overnight audit): see Rename
 double g_build_ms = 0, g_wait_ms = 0;
 PerfClock::time_point g_batch_start;
 
@@ -2785,8 +2788,47 @@ void LogBatchLocked() {
          "their vertex shader), %u taken back by draws, %u draws waited %.0f ms",
          g_stage.c_str(), g_built, PerfMs(g_batch_start), g_threads, g_build_ms, g_failed, g_no_shader, g_taken,
          g_waited, g_wait_ms);
-    g_built = g_failed = g_no_shader = g_taken = g_waited = 0;
+    if (g_renamed)  // mechassault-recomp patch (overnight audit): Rename, any stage's
+        LOGR("d3d12: %u more recipes took this build's shader hashes (%u in all)", g_renamed, g_renamed_all);
+    g_built = g_failed = g_no_shader = g_taken = g_waited = g_renamed = 0;
     g_build_ms = g_wait_ms = 0;
+}
+
+// mechassault-recomp patch (overnight audit): a recipe names its shaders by the hash of the HLSL the generators made
+// when it was recorded. A change to the generators (an SDK fix that reaches every vertex or every pixel shader, like
+// upstream's w 0 and final combiner fixes) gives the same settings other HLSL: the release's recipes then name shaders
+// no draw makes any more and are never built. The HLSL is made again from the recipe's own settings (PixelKey,
+// VertexGen) anyway, so the recipe takes that hash, the one a draw makes now, and is known under its new key too (a
+// draw's Note does not record it twice). True when it changed. Mission 1 on an empty shader folder with the release's
+// recipes (tools-overnight/cold_test.ps1): 45 pipelines built ahead (19 without their vertex shader, 1 failed) and 22
+// shaders compiled at draws before, 65 (5 without) and 12 after; the 10 s the mission appears in: p99 78 -> 32 ms,
+// longest frame 143 -> 102 ms, 8 -> 5 stalls. (v0.7.1, before those SDK fixes: 52 built ahead, 13 without.)
+bool Rename(Record& r, uint64_t& field, uint64_t hash) {
+    if (field == hash) return false;
+    field = hash;
+    g_known.insert(StageHash(r.stage) ^ Hash(&r.k, sizeof(r.k)));
+    g_renamed++;
+    g_renamed_all++;
+    return true;
+}
+
+// the pixel shaders of a stage's recipes not yet handed, and the vertex shaders whose program is known: renamed to
+// this build's hashes, their HLSL to the caller (null: not wanted)
+void RenameStageLocked(const std::string& stage, std::vector<std::string>* pixel_sources,
+                       std::vector<std::string>* vertex_sources) {
+    auto it = g_by_stage.find(stage);
+    if (it == g_by_stage.end()) return;
+    for (uint32_t index : it->second) {
+        Record& r = g_recipes[index];
+        if (g_handed.count(Hash(&r.k, sizeof(PsoKey)))) continue;
+        std::string ps = PixelHlsl(r.pk);
+        Rename(r, r.k.ps, SourceHash(ps, "main", "ps_5_0"));
+        if (pixel_sources) pixel_sources->push_back(std::move(ps));
+        std::string vs = VertexSource(r.vg);
+        if (vs.empty()) continue;
+        Rename(r, r.k.vs, SourceHash(vs, "main", "vs_5_0"));
+        if (vertex_sources) vertex_sources->push_back(std::move(vs));
+    }
 }
 
 ComPtr<ID3D12PipelineState> Build(const Record& r) {
@@ -2924,6 +2966,7 @@ std::string VertexSource(const VertexGen& g) {
 // are no recipes at all (then the shader its declaration predicts is built)
 bool ProgramSeen(uint64_t hash) {
     std::vector<std::string> sources;
+    bool renamed = false;
     {
         std::lock_guard lock(g_m);
         LoadLocked();
@@ -2931,12 +2974,19 @@ bool ProgramSeen(uint64_t hash) {
         auto it = g_by_program.find(hash);
         if (it == g_by_program.end()) return true;
         for (uint32_t index : it->second) {
-            const Record& r = g_recipes[index];
+            Record& r = g_recipes[index];
             std::string src = VertexSource(r.vg);
-            if (!src.empty() && SourceHash(src, "main", "vs_5_0") == r.k.vs) sources.push_back(std::move(src));
+            if (src.empty()) continue;
+            // mechassault-recomp patch (overnight audit): renamed to this build's hash (Rename) instead of passed over
+            renamed |= Rename(r, r.k.vs, SourceHash(src, "main", "vs_5_0"));
+            sources.push_back(std::move(src));
         }
     }
     for (std::string& src : sources) ahead::Enqueue(std::move(src), "main", "vs_5_0");
+    if (renamed) {  // the current stage's renamed recipes go to the workers, after their vertex shaders
+        std::lock_guard lock(g_m);
+        HandStageLocked(g_stage);
+    }
     return true;
 }
 
@@ -2945,6 +2995,7 @@ void Bind(ID3D12Device* dev, ID3D12RootSignature* root) {
     g_dev = dev;
     g_root = root;
     LoadLocked();
+    RenameStageLocked(g_stage, nullptr, nullptr);  // mechassault-recomp patch (overnight audit): Build compiles them
     HandStageLocked(g_stage);
 }
 
@@ -2956,15 +3007,7 @@ void SetStage(const std::string& name) {
         g_stage = name.substr(0, kStageChars - 1);
         g_stage_hash = StageHash(g_stage);
         if (!g_loaded) return;  // Bind hands the stage once the device is up
-        auto it = g_by_stage.find(g_stage);
-        if (it != g_by_stage.end())
-            for (uint32_t index : it->second) {
-                const Record& r = g_recipes[index];
-                if (g_handed.count(Hash(&r.k, sizeof(PsoKey)))) continue;
-                pixel_sources.push_back(PixelHlsl(r.pk));
-                std::string vs = VertexSource(r.vg);
-                if (!vs.empty() && SourceHash(vs, "main", "vs_5_0") == r.k.vs) vertex_sources.push_back(std::move(vs));
-            }
+        RenameStageLocked(g_stage, &pixel_sources, &vertex_sources);  // mechassault-recomp patch (overnight audit)
     }
     // the shaders first, so the pipelines find them compiled (or being compiled)
     for (std::string& src : vertex_sources) ahead::Enqueue(std::move(src), "main", "vs_5_0");
