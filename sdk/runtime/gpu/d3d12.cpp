@@ -162,11 +162,6 @@ namespace {
 constexpr int kFrames = 3;
 constexpr uint64_t kStaleFrames = 8;  // frames a target may go unused and still be read back
 constexpr uint64_t kUploadSize = 64ull << 20;
-// mechassault-recomp patch (overnight audit): on a card with its own memory the GPU read the vertices, indices and
-// constants of every draw from the upload ring in system memory, across the bus: about 4 us a draw, 4.6 ms of GPU
-// time for the 900 draws of a Mission 1 frame on an RTX 4070 Ti (0.3 ms read from video memory). The ring's start,
-// where a frame's draws land, is copied to video memory ahead of each command list and the draws read it there
-constexpr uint64_t kMirrorSize = 16ull << 20;
 // a draw starting with less than this left in the frame's ring waits for the GPU and starts the ring over
 constexpr uint64_t kUploadReserve = 8ull << 20;
 constexpr uint32_t kSrvCount = 3 * 32768;
@@ -815,10 +810,6 @@ private:
         uint32_t srv = 0;
         uint32_t ts_used = 0;  // mechassault-recomp patch (overnight audit): time stamps written in this frame's slot range
         uint64_t ts_qpc[64] = {};  // by time stamp pair: the CPU time (QPC) its list went to the queue, 0 none
-        // mechassault-recomp patch (overnight audit): the ring's first kMirrorSize bytes copied to video memory
-        ComPtr<ID3D12Resource> mirror;
-        ComPtr<ID3D12CommandAllocator> copy_alloc;
-        uint64_t copied = 0;  // the ring up to here is in the mirror
     };
     struct Alloc {
         ID3D12Resource* res;
@@ -1231,11 +1222,6 @@ private:
     void GpuMark(const char* what, uint32_t n = 0, uint32_t bytes = 0, const Target* t = nullptr);
     void GpuMarkFrame();
     void GpuMarkResolve();
-    // mechassault-recomp patch (overnight audit): see kMirrorSize
-    bool mirror_ = false;
-    ComPtr<ID3D12GraphicsCommandList> copy_cl_;
-    void CreateMirrors();
-    void CopyToMirror(Frame& f);
     uint32_t query_next_ = 0;
     std::vector<Query> counted_;  // since the last ClearReport
     std::deque<Report> reports_;
@@ -1466,48 +1452,6 @@ void D3D12Backend::CreateFrames() {
     event_ = CreateEventW(nullptr, FALSE, FALSE, nullptr);
 #endif
     dev_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, frames_[0].alloc.Get(), nullptr, IID_PPV_ARGS(&cl_));
-    CreateMirrors();  // mechassault-recomp patch (overnight audit)
-}
-
-// mechassault-recomp patch (overnight audit): see kMirrorSize; not on a card that shares system memory (the Deck),
-// nor with XBE_UPLOAD_MIRROR=0
-void D3D12Backend::CreateMirrors() {
-    D3D12_FEATURE_DATA_ARCHITECTURE arch{};
-    if (FAILED(dev_->CheckFeatureSupport(D3D12_FEATURE_ARCHITECTURE, &arch, sizeof(arch))) || arch.UMA) return;
-    const char* v = std::getenv("XBE_UPLOAD_MIRROR");
-    if (v && !std::strcmp(v, "0")) return;
-    for (auto& f : frames_) {
-        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
-        D3D12_RESOURCE_DESC bd = BufferDesc(kMirrorSize);
-        if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &bd, D3D12_RESOURCE_STATE_COMMON, nullptr,
-                                                 IID_PPV_ARGS(&f.mirror))) ||
-            FAILED(dev_->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&f.copy_alloc)))) {
-            LOGR("d3d12: no upload mirror");
-            for (auto& g : frames_) g.mirror.Reset(), g.copy_alloc.Reset();
-            return;
-        }
-    }
-    if (FAILED(dev_->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, frames_[0].copy_alloc.Get(), nullptr,
-                                       IID_PPV_ARGS(&copy_cl_)))) {
-        for (auto& g : frames_) g.mirror.Reset(), g.copy_alloc.Reset();
-        return;
-    }
-    copy_cl_->Close();
-    mirror_ = true;
-    LOGR("d3d12: draws read their buffers from video memory (%llu MB a frame)", (unsigned long long)(kMirrorSize >> 20));
-}
-
-// the ring written since the last copy goes to the mirror ahead of the list that reads it; a list of its own, so the
-// mirror is back in the common state (buffers decay at the end of a submission) when the draws promote it to a read state
-void D3D12Backend::CopyToMirror(Frame& f) {
-    uint64_t end = std::min(f.used, kMirrorSize);
-    if (!mirror_ || end <= f.copied) return;
-    copy_cl_->Reset(f.copy_alloc.Get(), nullptr);
-    copy_cl_->CopyBufferRegion(f.mirror.Get(), f.copied, f.upload.Get(), f.copied, end - f.copied);
-    copy_cl_->Close();
-    ID3D12CommandList* lists[] = {copy_cl_.Get()};
-    queue_->ExecuteCommandLists(1, lists);
-    f.copied = end;
 }
 
 // gamma ramp as a 256 x 1 lookup
@@ -1734,7 +1678,6 @@ void D3D12Backend::Submit(bool wait) {
     GpuMarkResolve();  // mechassault-recomp patch (overnight audit)
     cl_->Close();
     Frame& f = CurrentFrame();
-    CopyToMirror(f);  // mechassault-recomp patch (overnight audit)
     ID3D12CommandList* lists[] = {cl_.Get()};
     queue_->ExecuteCommandLists(1, lists);
 #ifdef _WIN32
@@ -1750,10 +1693,8 @@ void D3D12Backend::Submit(bool wait) {
     if (wait) {
         WaitFence(fence_value_);
         f.alloc->Reset();
-        if (f.copy_alloc) f.copy_alloc->Reset();  // mechassault-recomp patch (overnight audit)
         f.garbage.clear();
         f.used = 0;
-        f.copied = 0;  // mechassault-recomp patch (overnight audit)
         f.srv = 0;
         view_sets_.clear();
         cl_->Reset(f.alloc.Get(), nullptr);
@@ -1799,9 +1740,6 @@ D3D12Backend::Alloc D3D12Backend::Upload(uint64_t size, uint64_t align) {
     uint64_t o = (f.used + align - 1) & ~(align - 1);
     if (o + size <= kUploadSize) {
         f.used = o + size;
-        // mechassault-recomp patch (overnight audit): the draws read the mirror's copy (res and off stay the ring's,
-        // the source of texture copies)
-        if (mirror_ && o + size <= kMirrorSize) return {f.upload.Get(), o, f.map + o, f.mirror->GetGPUVirtualAddress() + o};
         return {f.upload.Get(), o, f.map + o, f.upload->GetGPUVirtualAddress() + o};
     }
     // too big for the ring: a buffer of its own, released with the frame
@@ -5321,10 +5259,8 @@ void D3D12Backend::ResetFrame() {
     }
     ReadTimeStamps(f);  // mechassault-recomp patch (overnight audit)
     f.alloc->Reset();
-    if (f.copy_alloc) f.copy_alloc->Reset();  // mechassault-recomp patch (overnight audit)
     f.garbage.clear();
     f.used = 0;
-    f.copied = 0;  // mechassault-recomp patch (overnight audit)
     f.srv = 0;
     cl_->Reset(f.alloc.Get(), nullptr);
     Begin();
