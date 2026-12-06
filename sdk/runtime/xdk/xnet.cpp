@@ -882,6 +882,21 @@ HLE_STDCALL(recv, 4) {
     for (;;) {
         Socket k = Find(a[0]);
         if (k.s == INVALID_SOCKET) return Fail(WSAENOTSOCK);
+        // mechassault-recomp patch: MechAssault reads System Link searches with recv, which drops who sent them, so a
+        // host never learned a joiner searching from the internet through its join address (F1 > Network), its
+        // announcements (broadcasts) never reached that joiner and the games list stayed empty. A datagram goes
+        // through Recv, as with recvfrom: its sender is remembered and the next announcement goes to it too.
+        if (k.udp && !a[3]) {
+            int err = 0, n;
+            {
+                std::lock_guard<std::mutex> lock(g_lock);
+                n = Recv(a[0], k.s, {{a[1], a[2]}}, 0, 0, err);
+            }
+            if (n >= 0) return uint32_t(n);
+            if (err != WSAEWOULDBLOCK || k.nonblocking) return Fail(err);
+            Wait(k.s, false, 50);
+            continue;
+        }
         int n = ::recv(k.s, static_cast<char*>(HostPtr(a[1])), int(a[2]), int(a[3]));
         if (n >= 0) return uint32_t(n);
         int e = WSAGetLastError();
