@@ -24,6 +24,7 @@ effect targets.
 | What does the console run at? | The device asks for a present every second vertical blank (interval `0x80000002`): 30 fps at best | `d3d: CreateDevice ... interval 80000002` |
 | What paces the simulation? | Its own clock: `rdtsc` (calibrated against `QueryPerformanceCounter` at boot) -> a 64-entry ring of frame times; each frame's step (`0x364600`, seconds) is the time scale times the average of up to the last 4 frames; a step over 0.2 s (a load) is replaced by the previous one or 0.03 s | disassembly of `0x1F0C4`..`0x1F3A0`, MECHASSAULT_TECHNICAL_ANALYSIS.md |
 | Frame-count dependence? | None found in the clock; animation, physics, AI, projectiles and cooldowns read the step | the clock above; the same scripted 4 s walk + 1 s turn at a 30 fps cap and at 60 fps end at the same spot (`captures\215438` vs `215558`) |
+| ... except | A shot-down helicopter's or plane's glide: each frame its update rescales the wreck's speed by a length estimate up to 6% short or 1.7% long, so at 60 fps a wreck on some headings sped up 2.8 times a second (at the console's 30 fps, 1.67). Now a wreck never speeds up, and slows as at 30 fps at any rate (`src/game/flyer_wreck.cpp`) | the 2026-12 player report; `out\player-report\wreck_*` |
 | Movies | Bink keeps its own clock; plays at normal speed at 60 fps | briefing and logo movies |
 | Result | **60 fps is the default and safe**; no decoupling or interpolation needed | |
 

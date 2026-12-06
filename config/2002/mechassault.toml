@@ -127,3 +127,14 @@ call = "MechAssaultMainMenuLoaded"
 [[hook]]
 at = 0x84C97
 call = "MechAssaultMainMenuChosen"
+
+# Shot-down helicopters and planes do not speed up and slow as at the console's 30 fps (src/game/flyer_wreck.cpp): the
+# fmul by the wreck's drag in the dead helicopter's update (0x111C10) and the dead plane's (0x111F40), with the game's
+# length estimate in st1 and dt in st0
+[[hook]]
+at = 0x111D20
+call = "MechAssaultWreckGlide"
+
+[[hook]]
+at = 0x112095
+call = "MechAssaultWreckGlide"
