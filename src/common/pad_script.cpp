@@ -7,7 +7,8 @@
 // scripts/memdiff.py.
 // "menu" opens or closes the F1 settings menu; "set <key> <value>" changes a video setting live as the F1 menu would
 // (render_scale, aspect_ratio, anti_aliasing, upscaler, fsr_sharpness, brightness, fps_cap, vsync, width, height,
-// display_mode 0 fullscreen 1 borderless 2 windowed). '#' starts a comment. Merged into whatever the keyboard and controllers give.
+// display_mode 0 fullscreen 1 borderless 2 windowed). "mouse <dx> <dy>" is one raw mouse report of those counts (the
+// spike guard sees it as a real one). '#' starts a comment. Merged into whatever the keyboard and controllers give.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -34,6 +35,7 @@ void ToggleMenu();  // app/overlay.cpp
 namespace mechassault {
 
 extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
+void MouseReport(int dx, int dy);  // src/common/mouse_aim.cpp
 
 namespace {
 
@@ -70,6 +72,12 @@ std::vector<Step> Load() {
         if (!(s >> st.at >> st.control)) continue;
         if (st.control == "addf" || st.control == "logf" || st.control == "logd") {
             s >> st.key >> st.add;
+            st.until = st.at;
+            steps.push_back(st);
+            continue;
+        }
+        if (st.control == "mouse") {
+            s >> st.value >> st.add;
             st.until = st.at;
             steps.push_back(st);
             continue;
@@ -112,6 +120,10 @@ void ScriptPad(int port, input::Pad& pad) {
     for (size_t i = 0; i < steps.size(); i++) {
         const Step& st = steps[i];
         if (st.port != port) continue;
+        if (st.control == "mouse" && now >= st.at && i >= dumped) {
+            dumped = i + 1;
+            MouseReport(st.value, int(st.add));
+        }
         // "prompts": the last frame's button prompt rectangles, in the window's client pixels
         if (st.control == "prompts" && now >= st.at && i >= dumped) {
             dumped = i + 1;

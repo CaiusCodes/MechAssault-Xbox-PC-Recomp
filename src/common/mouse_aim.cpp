@@ -73,6 +73,66 @@ namespace {
 
 std::atomic<int32_t> g_dx{0}, g_dy{0};  // raw counts the game has not taken yet
 
+// Spike guard. One raw report (a WM_INPUT, an SDL motion event) that would turn the view more than kMaxReportTurn
+// degrees on either axis is dropped. At 100% sensitivity (0.05 degrees a count) that is 1,500 counts, and a 180-degree
+// turn is 3,600. A hand does not make that in one report: at 1,000 reports a second it is 1.5 million counts a second
+// (12 m/s at 3,200 DPI); at a slow mouse's 125 a second, 3 m/s at 1,600 DPI or 1.5 m/s at 3,200 DPI, the top of a fast
+// flick. In degrees rather than counts so a high-DPI mouse at a low sensitivity, whose flicks are many counts, keeps
+// them. A sensor lifted off the desk, a wireless dropout or a driver's or tool's jump can make one. Each drop is logged
+// (rate-limited), with the device that sent it.
+constexpr float kMaxReportTurn = 75.0f;
+// counts and reports since the last poll, the largest report and the device that sent it (diagnostics)
+std::atomic<int32_t> g_reports{0}, g_max_report{0};
+std::atomic<uintptr_t> g_max_device{0};
+
+// logs the first motion of each mouse device (a touchpad, tablet, Steam's virtual mouse... all reach raw input)
+void NoteDevice(uintptr_t device) {
+#ifdef _WIN32
+    static uintptr_t seen[8] = {};
+    static int count = 0;
+    for (int i = 0; i < count; i++)
+        if (seen[i] == device) return;
+    if (count == 8) return;
+    seen[count++] = device;
+    wchar_t name[256] = L"";
+    UINT size = 256;
+    if (device) GetRawInputDeviceInfoW(reinterpret_cast<HANDLE>(device), RIDI_DEVICENAME, name, &size);
+    char narrow[256];
+    std::snprintf(narrow, sizeof(narrow), "%ls", name);
+    LOGR("mouse: motion from device %d, %p (%s)", count, reinterpret_cast<void*>(device), narrow);
+#else
+    (void)device;
+#endif
+}
+
+void AddCounts(int32_t dx, int32_t dy, uintptr_t device) {
+    NoteDevice(device);
+    float turn = float(std::max(std::abs(dx), std::abs(dy))) * 0.05f * float(g_mouse_sensitivity) / 100.0f;
+    if (turn > kMaxReportTurn) {
+        static std::atomic<int> dropped{0};
+        int n = ++dropped;
+        if (n <= 20 || n % 100 == 0)
+            LOGR("mouse: dropped a jump of %d, %d counts (%.0f degrees) in one report from device %p (%d so far)", dx,
+                 dy, turn, reinterpret_cast<void*>(device), n);
+        return;
+    }
+    g_dx += dx;
+    g_dy += dy;
+    g_reports++;
+    int32_t m = std::max(std::abs(dx), std::abs(dy));
+    if (m > g_max_report) {
+        g_max_report = m;
+        g_max_device = device;
+    }
+}
+
+// Rate guard: in direct look the mouse turns the torso at most kMaxTurnRate degrees a second, times the time since
+// the last poll (at least 1/240 s, at most 0.1 s, so a hitch's movement still comes through); more is dropped and
+// logged. 7,200 degrees a second (two turns a second, 50 degrees in a 144 fps frame) is beyond a hand's flick at
+// sensible settings: at 100% and 1,600 DPI it is 2.3 m/s of mouse travel. What a frame takes past it is a pile-up a
+// hand did not make, such as a burst of reports under the limit above.
+constexpr float kMaxTurnRate = 7200.0f;
+
 // 2002: 0x387C8C, 0x2FA4C0, 0x2FDA50 (the release in memory: common/release.h)
 #define kPilot (mechassault::Current().pilot)
 #define kPilotVtable (mechassault::Current().pilot_vtable)
@@ -105,7 +165,11 @@ bool LookState(const char* why) {
     return *why == 'd';  // "direct ..."
 }
 
-bool Look(float yaw, float pitch) {
+// player 1's 'Mech in play and its controller, or why not (logged when it changes)
+struct Target {
+    uint32_t mech = 0, control = 0;
+};
+bool Find(Target& t) {
     if (!InPlay()) return LookState("not in play, the mouse drives the right stick");
     uint32_t pilot = kernel::R32(kPilot);
     if (!pilot || kernel::R32(pilot) != kPilotVtable) return LookState("no pilot, the mouse drives the right stick");
@@ -118,9 +182,22 @@ bool Look(float yaw, float pitch) {
     if (!control || kernel::R32(control) != kControlVtable || kernel::R32(control + 8) != pilot)
         return LookState("'Mech without its controller, the mouse drives the right stick");
     LookState("direct look");
-    if (yaw != 0) WriteF(mech + kHeadingAt, ReadF(mech + kHeadingAt) + yaw);
-    if (pitch != 0) WriteF(control + kPitchAt, std::clamp(ReadF(control + kPitchAt) + pitch, kPitchUp, kPitchDown));
+    t.mech = mech;
+    t.control = control;
     return true;
+}
+
+// the 'Mech's facing: its legs' yaw (the body, 'Mech +0xA0, +0x74) plus the torso's twist
+float Facing(uint32_t mech) {
+    uint32_t body = kernel::R32(mech + 0xA0);
+    return (body ? ReadF(body + 0x74) : 0.0f) + ReadF(mech + kHeadingAt);
+}
+
+float Wrap180(float a) {
+    a = std::fmod(a, 360.0f);
+    if (a > 180.0f) a -= 360.0f;
+    if (a <= -180.0f) a += 360.0f;
+    return a;
 }
 
 // The stick model, from measurements: the game's pad code (0x276C0) scales each axis by 1/32768, zeroes it inside a
@@ -208,6 +285,9 @@ void Release() {
 
 }  // namespace
 
+// test aid (pad script "mouse <dx> <dy>"): one raw report from the mouse, through the spike guard
+void MouseReport(int dx, int dy) { AddCounts(dx, dy, 0); }
+
 // pad 1, after the keyboard: the mouse's share of the right stick
 void MouseAimPad(int port, input::Pad& pad) {
     if (port != 0) return;
@@ -218,6 +298,8 @@ void MouseAimPad(int port, input::Pad& pad) {
     float dt = std::clamp(std::chrono::duration<float>(now - last).count(), 0.0f, 0.1f);
     last = now;
     int32_t dx = g_dx.exchange(0), dy = g_dy.exchange(0);
+    int32_t reports = g_reports.exchange(0), max_report = g_max_report.exchange(0);
+    uintptr_t max_device = g_max_device.exchange(0);
     // test aid: XBE_MOUSE_TEST="dx,dy,from,to" adds those counts at every poll from second from to second to (since
     // the first poll), as if the mouse moved, for unattended runs (no real mouse movement is made)
     static const char* test = std::getenv("XBE_MOUSE_TEST");
@@ -238,8 +320,44 @@ void MouseAimPad(int port, input::Pad& pad) {
     float k = 0.05f * float(g_mouse_sensitivity) / 100.0f;
     // mouse down (positive counts) looks down, the view's positive pitch, unless inverted
     float yaw = float(dx) * k, pitch = float(dy) * k * (g_mouse_invert_y ? -1.0f : 1.0f);
-    if (Look(yaw, pitch)) {
+    Target t;
+    if (Find(t)) {
         ax = ay = {};
+        float limit = kMaxTurnRate * std::clamp(dt, 1.0f / 240.0f, 0.1f);
+        if (std::fabs(yaw) > limit) {
+            static int held = 0;
+            if (++held <= 20 || held % 100 == 0)
+                LOGR("mouse: a turn of %.0f degrees in %.1f ms held to %.0f (%d counts in %d reports, largest %d; %d so "
+                     "far)", yaw, dt * 1000.0f, limit, dx, reports, max_report, held);
+            yaw = std::copysign(limit, yaw);
+        }
+        // diagnostics_log: any poll where the view (facing) or the torso's twist moved more than 45 degrees, and why
+        static uint32_t last_mech = 0;
+        static float last_facing = 0, last_twist = 0;
+        float facing = Facing(t.mech), twist = ReadF(t.mech + kHeadingAt);
+        if (app::Get().diagnostics_log && t.mech == last_mech) {
+            // the game's own change since the last poll (stick, leg turn, scripts), then the mouse's on top
+            float game_view = Wrap180(facing - last_facing), game_twist = twist - last_twist;
+            static clock::time_point next{};
+            static int lines = 0;
+            if ((std::fabs(game_view + yaw) > 45.0f || std::fabs(game_twist + yaw) > 45.0f) && now >= next &&
+                lines < 200) {
+                lines++;
+                next = now + std::chrono::milliseconds(250);
+                LOGR("turn: view %.1f (game %.1f, mouse %.1f), twist %.1f (game %.1f) degrees in %.1f ms; mouse %d,%d "
+                     "counts in %d reports (largest %d, device %p); pad right stick %d,%d%s; legs %.1f; cursor %s, F1 menu %s",
+                     game_view + yaw, game_view, yaw, game_twist + yaw, game_twist, dt * 1000.0f, dx, dy, reports,
+                     max_report, reinterpret_cast<void*>(max_device), pad.rx, pad.ry,
+                     (pad.buttons & 0x80) ? ", R3 (Defense) held" : "", Wrap180(facing - twist),
+                     g_captured ? "captured" : "free", app::MenuOpen() ? "open" : "closed");
+            }
+        }
+        if (yaw != 0) WriteF(t.mech + kHeadingAt, ReadF(t.mech + kHeadingAt) + yaw);
+        if (pitch != 0)
+            WriteF(t.control + kPitchAt, std::clamp(ReadF(t.control + kPitchAt) + pitch, kPitchUp, kPitchDown));
+        last_mech = t.mech;
+        last_facing = Facing(t.mech);
+        last_twist = ReadF(t.mech + kHeadingAt);
         return;
     }
     ax.pending = std::clamp(ax.pending + float(dx) * k, -kMaxPending, kMaxPending);
@@ -285,8 +403,7 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
                 Capture(hwnd);  // the first movement takes the cursor; that one is not a turn
                 break;
             }
-            g_dx += in.data.mouse.lLastX;
-            g_dy += in.data.mouse.lLastY;
+            AddCounts(in.data.mouse.lLastX, in.data.mouse.lLastY, reinterpret_cast<uintptr_t>(in.header.hDevice));
             break;
         }
         case WM_ACTIVATE:
@@ -328,8 +445,7 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
             }
             int dx = 0, dy = 0;
             linuxhost::MotionOf(lp, dx, dy);
-            g_dx += dx;
-            g_dy += dy;
+            AddCounts(dx, dy, 0);
             break;
         }
         case WM_ACTIVATE:
