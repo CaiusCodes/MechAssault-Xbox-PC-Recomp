@@ -5458,7 +5458,7 @@ void D3D12Backend::Present(const Surface& front) {
     Submit(false);
     present_fence_[presents_ % (kFrames + 1)].store(fence_value_);
     DeliverReports();
-    bool vsync = app::Get().vsync;
+    bool vsync = app::SyncToDisplay();  // mechassault-recomp patch: an FPS limit above the display's rate wins over V-Sync
     auto perf_swap = PerfClock::now();
     HRESULT presented = swap_->Present(vsync ? 1 : 0, !vsync && tearing_ ? DXGI_PRESENT_ALLOW_TEARING : 0);
     // mechassault-recomp patch (from breakdown-recomp): a lost device (a driver reset, a hung GPU) is logged once with

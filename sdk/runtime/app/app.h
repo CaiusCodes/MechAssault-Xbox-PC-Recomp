@@ -260,5 +260,8 @@ void DrawBugToast();
 
 // sleeps out the rest of the frame for the fps cap
 void Pace();
+// mechassault-recomp patch (j, 2026-12-07): whether a present waits for the display: V-Sync on, unless the FPS limit is
+// a number above the display's refresh rate (240 on a 100 Hz screen), which then wins and the picture may tear
+bool SyncToDisplay();
 
 }  // namespace app

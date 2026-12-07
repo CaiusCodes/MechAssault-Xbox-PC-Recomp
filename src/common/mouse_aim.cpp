@@ -335,9 +335,20 @@ void MouseAimPad(int port, input::Pad& pad) {
         static uint32_t last_mech = 0;
         static float last_facing = 0, last_twist = 0;
         float facing = Facing(t.mech), twist = ReadF(t.mech + kHeadingAt);
+        // the last polls, for a big turn's line: when, the facing, twist and legs as found, the mouse's turn, the left
+        // stick (WASD), the pitch
+        struct Poll {
+            float ms, facing, twist, legs, mouse, pitch;
+            int16_t lx, ly;
+        };
+        static Poll history[8];
+        static int polls = 0;
+        static const clock::time_point start = now;
+        history[polls++ % 8] = {std::chrono::duration<float, std::milli>(now - start).count(), Wrap180(facing), twist,
+                                Wrap180(facing - twist), yaw, ReadF(t.control + kPitchAt), pad.lx, pad.ly};
         if (app::Get().diagnostics_log && t.mech == last_mech) {
             // the game's own change since the last poll (stick, leg turn, scripts), then the mouse's on top
-            float game_view = Wrap180(facing - last_facing), game_twist = twist - last_twist;
+            float game_view = Wrap180(facing - last_facing), game_twist = Wrap180(twist - last_twist);  // the game wraps it
             static clock::time_point next{};
             static int lines = 0;
             if ((std::fabs(game_view + yaw) > 45.0f || std::fabs(game_twist + yaw) > 45.0f) && now >= next &&
@@ -350,8 +361,22 @@ void MouseAimPad(int port, input::Pad& pad) {
                      max_report, reinterpret_cast<void*>(max_device), pad.rx, pad.ry,
                      (pad.buttons & 0x80) ? ", R3 (Defense) held" : "", Wrap180(facing - twist),
                      g_captured ? "captured" : "free", app::MenuOpen() ? "open" : "closed");
+                char text[640];
+                int used = 0;
+                for (int i = std::max(polls - 8, 0); i < polls && used < int(sizeof(text)) - 80; i++) {
+                    const Poll& h = history[i % 8];
+                    used += std::snprintf(text + used, sizeof(text) - size_t(used), "%s%.0f ms: %.1f = legs %.1f + %.1f, "
+                                          "mouse %.1f, stick %d,%d, pitch %.1f", used ? "; " : "", h.ms - history[(polls - 1) % 8].ms,
+                                          h.facing, h.legs, h.twist, h.mouse, h.lx, h.ly, h.pitch);
+                }
+                LOGR("turn: the polls before it (view = legs + twist): %s", text);
             }
         }
+        // test aid: XBE_TURNLOG=1 logs the facing, the twist and the legs at every poll in direct look
+        static const bool turnlog = std::getenv("XBE_TURNLOG") != nullptr;
+        if (turnlog)
+            LOGR("turnlog: facing %.2f twist %.2f legs %.2f mouse %.2f pitch %.2f stick %d,%d dt %.1f ms", Wrap180(facing),
+                 twist, Wrap180(facing - twist), yaw, ReadF(t.control + kPitchAt), pad.lx, pad.ly, dt * 1000.0f);
         if (yaw != 0) WriteF(t.mech + kHeadingAt, ReadF(t.mech + kHeadingAt) + yaw);
         if (pitch != 0)
             WriteF(t.control + kPitchAt, std::clamp(ReadF(t.control + kPitchAt) + pitch, kPitchUp, kPitchDown));

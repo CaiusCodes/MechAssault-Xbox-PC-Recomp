@@ -358,6 +358,13 @@ uint32_t RefreshRate() {
 
 }  // namespace
 
+bool SyncToDisplay() {
+    const Settings& s = Get();
+    if (!s.vsync) return false;
+    uint32_t hz = RefreshRate();
+    return !(s.fps_cap > kFpsCapRefresh && hz && s.fps_cap > hz + 1);
+}
+
 void Pace() {
     using clock = std::chrono::steady_clock;
     static clock::time_point next = clock::now();

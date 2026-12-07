@@ -173,3 +173,9 @@ call = "MechAssaultWholeMs"
 [[hook]]
 at = 0xFF1A9  # 2002: 0xF35B9
 call = "MechAssaultJetKick"
+
+# A log of the end of the leg turn (src/game/twist_snap.cpp): the store of the turn's target into the
+# torso's twist in the 'Mech's leg turn (0xFF3B0), the target in edx
+[[hook]]
+at = 0xFF551
+call = "MechAssaultTwistSnap"

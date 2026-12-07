@@ -294,6 +294,13 @@ bool WaitDisplayVBlank() { return false; }
 double DisplayHz() { return linuxhost::RefreshRate(); }
 int VBlankEvery() { return 0; }
 
+bool SyncToDisplay() {  // mechassault-recomp patch: as on Windows (app/main.cpp)
+    const Settings& s = Get();
+    if (!s.vsync) return false;
+    uint32_t hz = uint32_t(linuxhost::RefreshRate() + 0.5);
+    return !(s.fps_cap > kFpsCapRefresh && hz && s.fps_cap > hz + 1);
+}
+
 void Pace() {
     using clock = std::chrono::steady_clock;
     static clock::time_point next = clock::now();

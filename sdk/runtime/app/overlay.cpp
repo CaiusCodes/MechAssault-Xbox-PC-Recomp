@@ -260,6 +260,8 @@ void RevertPrompt() {
     if (ImGui::Begin("Keep these display settings?", nullptr,
                      ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoSavedSettings |
                          ImGuiWindowFlags_NoMove)) {
+        // mechassault-recomp patch (j, 2026-12-07): over the F1 menu, which otherwise stays in front of it
+        ImGui::BringWindowToDisplayFront(ImGui::GetCurrentWindow());
         ImGui::Text("Going back to the previous ones in %lld s.", (long long)std::max<int64_t>(left.count() + 1, 0));
         if (ImGui::Button("Keep")) keep = true;
         ImGui::SameLine();
@@ -291,7 +293,7 @@ void FpsCounter(bool detailed) {
         ImGui::End();
         return;
     }
-    ImGui::Text("%.0f FPS  %.1f ms", s.avg_fps, s.avg_ms);
+    ImGui::Text("%.0f FPS", s.avg_fps);  // mechassault-recomp patch (j, 2026-12-07): the frame rate only
     if (detailed) {
         framestats::Summary l = framestats::Title().Summarize();  // the whole history, about 17-34 s
         ProcessUse p = SampleProcess();
@@ -653,7 +655,10 @@ void DisplayPage(Settings& s, const Settings& before) {
     if (ImGui::IsWindowAppearing() || modes.empty() || new_monitor) modes = Resolutions();
     // no "Desktop" entry (j, 2026-11-24): the default (0 x 0) shows as the desktop's own size
     std::vector<std::pair<std::string, Resolution>> res;
-    for (auto& m : modes) res.push_back({std::to_string(m.w) + " x " + std::to_string(m.h), m});
+    // mechassault-recomp patch (j, 2026-12-07): smallest first, so the right arrow goes bigger (Resolutions() lists the
+    // largest first)
+    for (auto it = modes.rbegin(); it != modes.rend(); ++it)
+        res.push_back({std::to_string(it->w) + " x " + std::to_string(it->h), *it});
     Resolution cur{s.width, s.height};
     if (!cur.w || !cur.h) {
 #ifndef _WIN32
@@ -690,7 +695,9 @@ void DisplayPage(Settings& s, const Settings& before) {
             rates_for = key;
         }
         std::vector<std::pair<std::string, uint32_t>> hz{{"Desktop", 0}};
-        for (uint32_t r : rates) hz.push_back({std::to_string(r) + " Hz" + (EvenFor60(r) ? "  (smooth 60)" : ""), r});
+        // mechassault-recomp patch: lowest first, so the right arrow goes higher (RefreshRates lists the highest first)
+        for (auto it = rates.rbegin(); it != rates.rend(); ++it)
+            hz.push_back({std::to_string(*it) + " Hz" + (EvenFor60(*it) ? "  (smooth 60)" : ""), *it});
         std::string hint = std::string("Rates marked smooth 60 show every 60 fps frame for the same time.") + pacing;
         if (RowChoice<uint32_t>("Refresh rate", s.refresh_hz, hz, hint.c_str())) DisplayChanged(before);
     }
@@ -714,9 +721,11 @@ void DisplayPage(Settings& s, const Settings& before) {
     if (RowChoice<uint32_t>("FPS limit", s.fps_cap,
                             {{"Off", 0}, {"Match display", kFpsCapRefresh}, {"30", 30}, {"60", 60}, {"120", 120},
                              {"144", 144}, {"165", 165}, {"240", 240}},  // mechassault-recomp patch (overnight audit): 165, 240
-                            "A cap only: the game keeps its normal speed at any frame rate."))
+                            "A cap only: the game keeps its normal speed at any frame rate. A limit above your "
+                            "display's refresh rate is reached with V-Sync on too: the picture may then tear."))
         Changed();
-    std::string vsync = std::string("Frames wait for the display, so the picture never tears.") + pacing;
+    std::string vsync = std::string("Frames wait for the display, so the picture never tears, unless the FPS limit is "
+                                    "set above the display's refresh rate.") + pacing;
     if (RowCheck("V-Sync", s.vsync, vsync.c_str())) Changed();
 }
 
@@ -849,7 +858,7 @@ std::string VersionText() {
 }
 
 // a button's use in the foot: its key caps ("<>" draws the left and right arrows), then what it does, centred on y;
-// the width it took
+// the width it took (d null: the width only, nothing drawn)
 float KeyHint(ImDrawList* d, float x, float y, float em, std::initializer_list<const char*> keys, const char* what) {
     ImFont* f = ImGui::GetFont();
     const float ks = 0.6f * em, kh = 1.15f * em, kp = 0.3f * em, x0 = x;
@@ -858,6 +867,10 @@ float KeyHint(ImDrawList* d, float x, float y, float em, std::initializer_list<c
     for (const char* k : keys) {
         const bool arrows = std::strcmp(k, "<>") == 0;
         const float tw = arrows ? 1.3f * em : f->CalcTextSizeA(ks, FLT_MAX, 0, k).x, kw = std::max(tw + 2 * kp, kh);
+        if (!d) {
+            x += kw + 0.25f * em;
+            continue;
+        }
         d->AddRect(ImVec2(x, y - kh * 0.5f), ImVec2(x + kw, y + kh * 0.5f), line, 0.18f * em, 0, std::max(1.0f, 0.045f * em));
         if (arrows) {
             const float cx = x + kw * 0.5f, s = 0.2f * em;
@@ -870,7 +883,7 @@ float KeyHint(ImDrawList* d, float x, float y, float em, std::initializer_list<c
     }
     x += 0.2f * em;
     const float ws = 0.68f * em, wt = 0.04f * em;
-    DrawTracked(d, ImVec2(x, y - ws * 0.56f), ws, muted, what, wt);
+    if (d) DrawTracked(d, ImVec2(x, y - ws * 0.56f), ws, muted, what, wt);
     return x - x0 + TrackedWidth(what, ws, wt) + 1.4f * em;
 }
 
@@ -1052,11 +1065,6 @@ void Menu() {
         const ImVec2 f0(p0.x, p1.y - foot_h);
         d->AddRectFilled(f0, p1, IM_COL32(0, 0, 0, 90), r, ImDrawFlags_RoundCornersBottom);
         const float fy = f0.y + foot_h * 0.5f, fs = 0.68f * em;
-        float fx = p0.x + pad;
-        fx += KeyHint(d, fx, fy, em, {"A"}, "Change");
-        fx += KeyHint(d, fx, fy, em, {"B"}, "Close");
-        fx += KeyHint(d, fx, fy, em, {"LB", "RB"}, "Page");
-        fx += KeyHint(d, fx, fy, em, {"<>"}, "Choose");
         float bx = p1.x - pad;
         if (std::string ver = VersionText(); !ver.empty()) {
             const float vs = 0.6f * em, vt = 0.13f * em;
@@ -1107,6 +1115,20 @@ void Menu() {
         if ((g_tab == kDisplay || g_tab == kGraphics) &&
             foot_button("##reset", "Reset", "Puts every Display and Graphics setting back to its default."))
             ResetVideo(s);
+        // the buttons' uses at the left, after the right side is laid out: a use that would run into the buttons is left
+        // out (mechassault-recomp patch, j 2026-12-07: "Choose" drew under "Reset" in a 1920-wide window)
+        {
+            float fx = p0.x + pad;
+            struct Use {
+                std::initializer_list<const char*> keys;
+                const char* what;
+            };
+            const Use uses[] = {{{"A"}, "Change"}, {{"B"}, "Close"}, {{"LB", "RB"}, "Page"}, {{"<>"}, "Choose"}};
+            for (const Use& u : uses) {
+                if (fx + KeyHint(nullptr, fx, fy, em, u.keys, u.what) > bx) break;
+                fx += KeyHint(d, fx, fy, em, u.keys, u.what);
+            }
+        }
         // the description: the pointed-at or chosen setting's
         const float hy = body_bottom + 0.3f * em;
         d->AddLine(ImVec2(p0.x + pad, hy), ImVec2(p1.x - pad, hy), IM_COL32(255, 255, 255, 18));
