@@ -179,3 +179,9 @@ call = "MechAssaultJetKick"
 [[hook]]
 at = 0xFF551
 call = "MechAssaultTwistSnap"
+
+# The torso no longer flips 180 degrees when the 'Mech reverses (src/game/twist_snap.cpp): the jump after the leg
+# turn's "reached the target" test, taken when the twist is still more than 90 degrees from the target
+[[hook]]
+at = 0xFF49B
+call = "MechAssaultLegTurnDone"
