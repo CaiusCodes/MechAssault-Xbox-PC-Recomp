@@ -1,4 +1,4 @@
-MechAssault - native PC version 0.7.1 (unofficial, work in progress)
+MechAssault - native PC version 0.7.2 (unofficial, work in progress)
 ==================================================================
 
 This is a native Windows version of MechAssault (original Xbox, 2002), made by static recompilation.
@@ -27,8 +27,8 @@ as the Xbox did. Later starts go straight into the game.
 
 Picture and smoothness
 ----------------------
-The game runs at 60 fps (the Xbox ran it at up to 30), or 120 fps or your monitor's rate (F1 > Display); it times
-everything itself, so game speed is unchanged.
+The game runs at 60 fps (the Xbox ran it at up to 30), or 120, 144, 165 or 240 fps, uncapped or your monitor's rate
+(F1 > Display); it times everything itself, so game speed is unchanged.
 Render scale 1x is the Xbox's own 640x480; 2x, 3x and 4x draw at 2, 3 or 4 times that, and Auto (the default) draws
 as many pixels as the picture gets on your screen (at most 2x on integrated graphics). When the picture is shown
 larger than it is rendered, FSR 1 upscales it (or plain bilinear, your choice). Anti-aliasing (FXAA or SMAA),
@@ -60,8 +60,8 @@ Keyboard and mouse (defaults, all rebindable in F1 > Controls):
   1 energy weapon, 2 ballistic weapon, 3 missile weapon, Space jump jets (hold), Left Shift or F defense,
   Enter fire / confirm, Backspace back, Esc pause, M start menu, Tab scoreboard, arrows d-pad.
   In the menus (and the pause menu) the highlight follows the mouse, left click selects, right click goes back and the
-  wheel moves. With no controller plugged in, the game's button prompts show the mouse and keys instead, and a click
-  on a prompt presses it.
+  wheel moves; in Select Mission the wheel or a click on the arrows above and below the list moves through it. With no
+  controller plugged in, the game's button prompts show the mouse and keys instead, and a click on a prompt presses it.
 
 Folders
 -------

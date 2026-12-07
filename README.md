@@ -6,7 +6,7 @@
 
 A native Windows and Linux PC port of **MechAssault** for the original Xbox, built using static recompilation.
 
-Widescreen, up to 4x the original resolution, **up to 144 FPS**, full keyboard and mouse controls.
+Widescreen, up to 4x the original resolution, **up to 240 FPS**, full keyboard and mouse controls.
 
 ### [Download&nbsp;for&nbsp;Windows](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault.zip) &nbsp;·&nbsp; [Download&nbsp;for&nbsp;Linux](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz)
 
