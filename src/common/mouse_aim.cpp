@@ -1,8 +1,15 @@
 ﻿// Mouse aiming for MechAssault. True mouse look: in play, the mouse's counts since the last poll turn player 1's
 // 'Mech and tilt the view directly, in the game's own state (found by memory diffs and pokes, Mission 1):
 //   0x387C8C          player 1's pilot (vtable 0x2FA4C0); its +0x10 is the 'Mech it drives (vtable 0x2FDA50)
-//   'Mech +0x2B0      the heading the right stick turns, degrees; the body (+0x26C) and the camera follow it the
-//                     same frame (setting it 90 degrees on turned the body there by the next frame)
+//   'Mech +0x2B0      the heading the right stick turns, degrees, never wrapped; the upper body (+0x26C) and the
+//                     camera follow it the same frame (setting it 90 degrees on turned the body there by the next
+//                     frame). It is the torso's twist from the legs (the legs' own yaw is the body's +0x74, 'Mech
+//                     +0xA0): standing, the stick and the mouse turn the torso only. While the 'Mech walks the game
+//                     turns the legs back under the torso at up to 720 degrees a second, the shorter way, and the
+//                     twist with them to 0 (0xFF3B0, Rev 1), the view and aim holding still; so starting to walk with
+//                     the torso turned far round swings the legs round at once, up to 180 degrees, as it does with
+//                     the stick (Rev 1, Mission 1, 2026-12-07: twist 185 then walking, the legs -2 -> -177 in 0.2 s;
+//                     stick turn 234 then walking, the legs -2 -> -128)
 //   'Mech +0xC        its controller (vtable 0x2FC358, Rev 1 0x31E5A0); controller +0x178 is the view's pitch,
 //                     degrees, 0 level, positive down, held between -35 and 50 by the stick. In Mission 1 the
 //                     controller sits 0x300 after the pilot, so pilot +0x478 was the same value; Mission 2 allocates
