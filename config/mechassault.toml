@@ -185,3 +185,30 @@ call = "MechAssaultTwistSnap"
 [[hook]]
 at = 0xFF49B
 call = "MechAssaultLegTurnDone"
+
+# Invert Y Axis starts Off for a new profile, so a controller's right stick up looks up (src/game/invert_y.cpp):
+# just after each of player 1's default stores of 1 to it (0x3B2114)
+[[hook]]
+at = 0x8B23C
+call = "MechAssaultInvertDefault"
+[[hook]]
+at = 0x8B2F0
+call = "MechAssaultInvertDefault"
+[[hook]]
+at = 0x8C0F1
+call = "MechAssaultInvertDefault"
+
+# ... and a profile loaded from or written to its save, for players who had the older F1 option on
+# (src/game/invert_y.cpp)
+[[hook]]
+at = 0x8B6BE
+call = "MechAssaultProfileLoaded"
+[[hook]]
+at = 0x8BAE1
+call = "MechAssaultProfileLoaded"
+[[hook]]
+at = 0x8BD6D
+call = "MechAssaultProfileLoaded"
+[[hook]]
+at = 0x8B7C9
+call = "MechAssaultProfileSaving"

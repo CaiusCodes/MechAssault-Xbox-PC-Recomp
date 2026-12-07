@@ -72,9 +72,8 @@ void GameMenu() {
 void Pad(int port, input::Pad& pad) {
     if (port == 0) mechassault::UpdatePrompts();
     mechassault::ScriptPad(port, pad);  // a test script stands in for a controller
-    // a controller's right stick turned over (not plain negation: -32768 has no positive); the menus read the left
-    // stick and the d-pad only, and the keyboard's look keys and the mouse add theirs after
-    if (mechassault::g_stick_up_looks_up && pad.connected) pad.ry = int16_t(-1 - pad.ry);
+    // a controller's right stick up looks up through the game's own Invert Y Axis, Off for a new profile
+    // (src/game/invert_y.cpp)
     mechassault::KeyboardPad(port, pad);
     mechassault::MouseAimPad(port, pad);
     if (port == 0) mechassault::RecordPad(pad);  // for F8 bug marks
@@ -110,6 +109,7 @@ const app::GameInfo app::kGame = {
     .options = {{"mouse_aim", &mechassault::g_mouse_aim, nullptr},  // game settings kept in the settings file
                 {"mouse_sensitivity", nullptr, &mechassault::g_mouse_sensitivity},  // percent, 100 = 0.05 degrees a count
                 {"mouse_invert_y", &mechassault::g_mouse_invert_y, nullptr},
+                // earlier builds' F1 option, kept until the game saves the profile (src/game/invert_y.cpp)
                 {"stick_up_looks_up", &mechassault::g_stick_up_looks_up, nullptr},
                 {"fov_percent", nullptr, &mechassault::g_fov_percent},  // field of view, 80-130
                 {"draw_distance", nullptr, &mechassault::g_draw_distance},  // percent of the game's, 100-300

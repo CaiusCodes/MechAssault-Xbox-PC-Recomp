@@ -34,6 +34,7 @@ namespace mechassault {
 bool InPlay();  // src/game/campaign.cpp: a mission is being played (not a menu or the pause menu)
 int PromptUnderCursor();  // src/game/prompts.cpp: the control whose button prompt is under the cursor, -1 none
 int MenuHover();          // src/game/prompts.cpp: publishes the cursor for the menus
+bool StickUpLooksUp(int port);  // src/game/invert_y.cpp: the game's Invert Y Axis is Off
 int MenuArrow();          // src/game/prompts.cpp: the arrow under the cursor: a setting's side (-1, 1), a list's (-2, 2)
 }
 
@@ -75,9 +76,10 @@ constexpr ControlInfo kInfo[kControls] = {
     {"move_back", "Move back"},
     {"move_left", "Move left"},
     {"move_right", "Move right"},
-    // the right stick's up tilts the view down with the game's default Y axis (measured), so these name the stick
-    {"look_up", "Right stick up (looks down)"},
-    {"look_down", "Right stick down (looks up)"},
+    // named for the right stick's up and down, which tilt the view down and up with the game's own Invert Y Axis on;
+    // the keys keep their direction whatever it is set to (KeyboardPad), so the menu names what they do
+    {"look_up", "Look down"},
+    {"look_down", "Look up"},
     {"look_left", "Rotate torso left"},
     {"look_right", "Rotate torso right"},
 };
@@ -109,8 +111,8 @@ constexpr uint8_t kDefaults[kControls][kSlots] = {
     {'S', 0},
     {'A', 0},
     {'D', 0},
-    {'K', 0},  // stick up: looks down, so K
-    {'I', 0},  // stick down: looks up, so I
+    {'K', 0},  // look down
+    {'I', 0},  // look up
     {'J', 0},
     {'L', 0},
 };
@@ -340,7 +342,8 @@ void KeyboardPad(int port, input::Pad& pad) {
     if (int16_t v = axis(kMoveLeft, kMoveRight)) pad.lx = v;
     if (int16_t v = axis(kMoveDown, kMoveUp)) pad.ly = v;
     if (int16_t v = axis(kLookLeft, kLookRight)) pad.rx = v;
-    if (int16_t v = axis(kLookDown, kLookUp)) pad.ry = v;
+    // the look keys keep their direction (K down, I up) when the game's Invert Y Axis is Off (src/game/invert_y.cpp)
+    if (int16_t v = axis(kLookDown, kLookUp)) pad.ry = StickUpLooksUp(port) ? int16_t(-v) : v;
 #else
     (void)port;
     (void)pad;

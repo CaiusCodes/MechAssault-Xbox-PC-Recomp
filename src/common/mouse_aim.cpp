@@ -66,8 +66,8 @@ void BindingsMenu();      // keyboard_pad.cpp
 bool g_mouse_aim = true;
 uint32_t g_mouse_sensitivity = 100;
 bool g_mouse_invert_y = false;
-// settings.toml: stick_up_looks_up, a controller's right stick up looks up (the game's own: up looks down);
-// game_info.cpp's Pad turns a controller's (or a test script's) stick over before the keyboard and mouse add theirs
+// settings.toml: stick_up_looks_up, earlier builds' F1 option (a controller's right stick up looks up); now the
+// game's own Invert Y Axis does it, and src/game/invert_y.cpp carries a player's "on" over to their profile
 bool g_stick_up_looks_up = false;
 
 namespace {
@@ -523,9 +523,6 @@ void MouseMenu() {
     app::Row("Invert Y");
     changed |= app::Toggle("##invert", g_mouse_invert_y);
     app::Hint("Mouse up looks down.");
-    app::Row("Right stick up looks up");
-    changed |= app::Toggle("##stickup", g_stick_up_looks_up);
-    app::Hint("Controllers: push the right stick up to look up. Off is the game's own, up looks down.");
     if (changed) app::Save();
     BindingsMenu();
 #endif

@@ -54,7 +54,8 @@ Keys
 F1      settings (also: hold Back and press Start on a controller)
 F2      FPS counter
 F8      mark a bug: saves a picture and a note of the game's state in resources\logs\bugs
-Controller: any XInput/SDL controller, as on the Xbox.
+Controller: any XInput/SDL controller, as on the Xbox. Right stick up looks up; to make it look down, as the
+  game had it, set Start > Controller Options > Invert Y Axis to Yes.
 Keyboard and mouse (defaults, all rebindable in F1 > Controls):
   WASD move, mouse turns the 'Mech and aims (or IJKL), left click fire, right click, Q or the mouse wheel cycle weapons,
   1 energy weapon, 2 ballistic weapon, 3 missile weapon, Space jump jets (hold), Left Shift or F defense,

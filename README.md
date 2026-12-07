@@ -33,7 +33,7 @@ Free and open-source.
 
 - **Keyboard and mouse:** mouse look and aim, fully rebindable keys and mouse buttons, and mouse support in menus
 - **Dynamic input prompts:** on-screen prompts show your keys when no controller is plugged in (Windows)
-- **Controller support:** any XInput or SDL controller, with the original console layout (or right stick up to look up)
+- **Controller support:** any XInput or SDL controller, with the original console layout; right stick up looks up (Start > Controller Options > Invert Y Axis to change it)
 - **Settings at any time:** press F1, and changes apply straight away
 - **Built-in updater** and **Exit Game** on the title menu
 - **Portable installation:** saves and settings stay in the game folder
