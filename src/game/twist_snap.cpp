@@ -16,6 +16,7 @@
 // twist is more than 90 degrees from the target the turn cannot have ended, so the jump is taken and the legs come
 // round at the game's own rate, as for any other turn. XBE_LEG_TURN_FIX=0 (tests) keeps the game's test. With
 // diagnostics_log each one is logged (and with XBE_TWISTLOG=1, every end of a turn: 0xFF551).
+#include <atomic>
 #include <bit>
 #include <cmath>
 #include <cstdint>
@@ -61,14 +62,46 @@ void MechAssaultLegTurnDone(X86Context& ctx, uint8_t*) {
     }
 }
 
+// The end of a leg turn (0xFF551, the 'Mech in esi, the turn's target in edx): the game puts the twist on the target
+// and hands what the twist had left to the legs (the body, 'Mech +0xA0) as a turn rate (+0x84 and +0xC8; at 240 fps
+// the rest times about 212) that the body turns through over the next frame. The legs come out turned more or less
+// than the twist was (the frame times differ, it seems), so the view turns by the difference, one frame, with no input (j 2026-12-07, F8 with the mouse still, W+A and W+D on a slope: 0.1 to 0.8
+// degrees at the end of each turn, 1.4 once, and 4 degrees over 12 s of them). With mouse aim the view is the
+// mouse's: for player 1's 'Mech the next poll (src/common/mouse_aim.cpp) gives the twist back what the end turned the
+// view. A controller keeps the game's. XBE_TURN_END_FIX=0 (tests) keeps the game's for both.
+namespace mechassault {
+uint32_t DirectLookMech();  // src/common/mouse_aim.cpp
+}
+
+namespace {
+std::atomic<uint32_t> g_end_mech{0};
+std::atomic<float> g_end_view{0};
+}  // namespace
+
+namespace mechassault {
+// player 1's 'Mech's view (legs + twist, degrees) as it was before the end of a leg turn that came since the last
+// call, for the mouse to keep; false when none came
+bool TakeTurnEnd(uint32_t mech, float& view) {
+    if (g_end_mech.load(std::memory_order_acquire) != mech || !mech) return false;
+    view = g_end_view.load(std::memory_order_relaxed);
+    g_end_mech.store(0, std::memory_order_release);
+    return true;
+}
+}  // namespace mechassault
+
 void MechAssaultTwistSnap(X86Context& ctx, uint8_t*) {
-    static const bool all = Env("XBE_TWISTLOG", false);
+    static const bool all = Env("XBE_TWISTLOG", false), fix = Env("XBE_TURN_END_FIX", true);
     const uint32_t mech = ctx.esi, body = kernel::R32(mech + 0xA0);
+    if (!body) return;
     const float twist = F(mech + 0x2B0), target = std::bit_cast<float>(ctx.edx);
-    const float rest = Wrap180(twist - target);
+    const float rest = Wrap180(twist - target), legs = F(body + 0x74);
+    if (fix && mech == mechassault::DirectLookMech()) {
+        g_end_view.store(legs + twist, std::memory_order_relaxed);
+        g_end_mech.store(mech, std::memory_order_release);
+    }
     if (!all && !(app::Get().diagnostics_log && std::fabs(rest) > 20.0f)) return;
     static int lines = 0;
     if (!all && ++lines > 100) return;
-    LOGR("twist: the leg turn ends with the twist %.2f set to %.2f (%.2f), legs %.2f, 'Mech %08X", twist, target, rest,
-         body ? F(body + 0x74) : 0.0f, mech);
+    LOGR("twist: the leg turn ends with the twist %.2f set to %.2f (%.2f), legs %.2f (turning %.1f), 'Mech %08X", twist,
+         target, rest, legs, F(body + 0x84), mech);
 }

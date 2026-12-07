@@ -54,6 +54,7 @@
 
 namespace mechassault {
 bool InPlay();  // src/game/campaign.cpp
+bool TakeTurnEnd(uint32_t mech, float& view);  // src/game/twist_snap.cpp
 }
 
 namespace mechassault {
@@ -288,6 +289,11 @@ void Release() {
 // test aid (pad script "mouse <dx> <dy>"): one raw report from the mouse, through the spike guard
 void MouseReport(int dx, int dy) { AddCounts(dx, dy, 0); }
 
+// player 1's 'Mech while the mouse turns it directly (mouse aim on, a 'Mech in play), else 0: set on every poll, read
+// on the game thread by the leg turn's end (src/game/twist_snap.cpp), which then keeps the view where the mouse left it
+std::atomic<uint32_t> g_direct_mech{0};
+uint32_t DirectLookMech() { return g_direct_mech.load(std::memory_order_relaxed); }
+
 // pad 1, after the keyboard: the mouse's share of the right stick
 void MouseAimPad(int port, input::Pad& pad) {
     if (port != 0) return;
@@ -313,6 +319,7 @@ void MouseAimPad(int port, input::Pad& pad) {
             dy += int32_t(t_args[1]);
         }
     }
+    g_direct_mech.store(0, std::memory_order_relaxed);
     if (!g_mouse_aim) {
         ax = ay = {};
         return;
@@ -322,6 +329,7 @@ void MouseAimPad(int port, input::Pad& pad) {
     float yaw = float(dx) * k, pitch = float(dy) * k * (g_mouse_invert_y ? -1.0f : 1.0f);
     Target t;
     if (Find(t)) {
+        g_direct_mech.store(t.mech, std::memory_order_relaxed);
         ax = ay = {};
         float limit = kMaxTurnRate * std::clamp(dt, 1.0f / 240.0f, 0.1f);
         if (std::fabs(yaw) > limit) {
@@ -330,6 +338,15 @@ void MouseAimPad(int port, input::Pad& pad) {
                 LOGR("mouse: a turn of %.0f degrees in %.1f ms held to %.0f (%d counts in %d reports, largest %d; %d so "
                      "far)", yaw, dt * 1000.0f, limit, dx, reports, max_report, held);
             yaw = std::copysign(limit, yaw);
+        }
+        // the end of a leg turn since the last poll turned the view a little by itself (src/game/twist_snap.cpp): the
+        // twist takes it back, so the view stays where the mouse left it
+        if (float kept; TakeTurnEnd(t.mech, kept)) {
+            const float drift = Wrap180(Facing(t.mech) - kept);
+            if (std::fabs(drift) < 5.0f) WriteF(t.mech + kHeadingAt, ReadF(t.mech + kHeadingAt) - drift);
+            static const bool twistlog = std::getenv("XBE_TWISTLOG") != nullptr;
+            if (twistlog) LOGR("twist: the end of the leg turn moved the view %.2f degrees%s", drift,
+                               std::fabs(drift) < 5.0f ? ", taken back" : "");
         }
         // diagnostics_log: any poll where the view (facing) or the torso's twist moved more than 45 degrees, and why
         static uint32_t last_mech = 0;

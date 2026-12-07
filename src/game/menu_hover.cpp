@@ -11,9 +11,11 @@
 // and selectable (flags +0x70 bits 1 and 5, as the game's first-item search at 0x6A430 checks), not greyed out
 // (state +0x48 5). Its rect (+0x58 x, +0x5C y, +0x60 w, +0x64 h) is in the menus' 640x480 space, as is the cursor
 // prompts.cpp publishes. With nothing pressed, the game's select moves the highlight there, as the d-pad would.
-// A scrolling list (Select Mission, the profiles) is a single item: within it the d-pad walk still follows the cursor.
+// A scrolling list (Select Mission, the profiles) is a single item: the cursor does not move within it (the wheel and
+// its arrows do, j 2026-12-07).
 #include <array>
 #include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -31,7 +33,6 @@ namespace mechassault {
 bool MenuPointer(float& mx, float& my);  // src/game/prompts.cpp
 bool MenuCursor(float& mx, float& my);   // the last cursor, moving or not
 void SetMenuArrow(int dir);
-void MenuPointerTaken();
 }  // namespace mechassault
 
 namespace {
@@ -88,7 +89,10 @@ uint32_t MenuOf(uint32_t root) {
 }
 
 // A setting row (New Game: Kill Limit << 20 >>) is an item that is only its value column, drawn with << just left of
-// it and >> just right of it while it is highlighted: the cursor there, level with the row, is on that arrow
+// it and >> just right of it while it is highlighted: the cursor there, level with the row, is on that arrow. A
+// scrolling list is one tall item with the game's arrows (chevrons) centred above and below it: the cursor on one of
+// them is -2 (up) or 2 (down), and a click there moves the list as the d-pad does (keyboard_pad.cpp).
+constexpr float kListArrowHalfWidth = 60, kListArrowReach = 40, kListArrowInside = 0;
 void Arrows(uint32_t menu, float mx, float my, bool test) {
     int dir = 0;
     const uint32_t focus = kernel::R32(menu + 0x10);
@@ -98,6 +102,15 @@ void Arrows(uint32_t menu, float mx, float my, bool test) {
         if (h <= 40 && w <= 300 && my >= y - 4 && my < y + h + 4) {
             if (mx >= x - 40 && mx < x + 4) dir = -1;
             else if (mx > x + w - 4 && mx <= x + w + 40) dir = 1;
+        } else if (h > 40 && std::fabs(mx - (x + w * 0.5f)) <= kListArrowHalfWidth) {
+            // a scrolling list (Select Mission, the profiles): its arrows centred above and below it
+            if (my >= y - kListArrowReach && my < y + kListArrowInside) dir = -2;
+            else if (my > y + h - kListArrowInside && my <= y + h + kListArrowReach) dir = 2;
+        }
+        static uint32_t list_logged = 0;
+        if (test && h > 40 && list_logged != focus) {
+            list_logged = focus;
+            LOGR("menu hover: list %08X rect %.0f %.0f %.0f %.0f", focus, x, y, w, h);
         }
     }
     static int logged = 0;
@@ -162,7 +175,6 @@ void MechAssaultMenuItemDrawn(X86Context& ctx, uint8_t*) {
     const uint32_t focus = kernel::R32(menu + 0x10);
     if (focus == hit || kernel::R32(menu + 0x14) != 0) return;
     if (focus && !Ok(focus, 0x48)) return;
-    mechassault::MenuPointerTaken();  // the d-pad walk waits while the highlight slides over
     if (test) LOGR("menu hover: %08X -> %08X at %.0f,%.0f", focus, hit, mx, my);
     const uint32_t ecx = ctx.ecx;
     ctx.ecx = menu;
