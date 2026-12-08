@@ -51,7 +51,7 @@ Xbox Live itself is gone and stays greyed out.
 Downloaded content
 ------------------
 The multiplayer maps, 'Mechs and game types released over Xbox Live are not included, but you can import the ones
-you downloaded on your own Xbox: copy its E:\TDATAD530017 folder to your PC (an FTP dashboard or a hard disk
+you downloaded on your own Xbox: copy its E:\TDATA\4D530017 folder to your PC (an FTP dashboard or a hard disk
 tool), then in setup or F1 > Game > Downloadable content press Import... and choose it. Each pack is checked, and
 damaged ones are left out; your copy is only read. Multiplayer lists them from the next time you open it, and every
 player in a System Link game needs a pack to play its maps.

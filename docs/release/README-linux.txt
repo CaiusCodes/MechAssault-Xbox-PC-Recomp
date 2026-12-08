@@ -39,7 +39,7 @@ opening router ports for online games (forward UDP 21000-21002 by hand to host f
 and the problem report zip (send the logs folder).
 
 Downloaded content: the multiplayer maps, 'Mechs and game types released over Xbox Live are not included, but you
-can import the ones you downloaded on your own Xbox. Copy the packs (its E:\TDATAD530017 folder, or the folders
+can import the ones you downloaded on your own Xbox. Copy the packs (its E:\TDATA\4D530017 folder, or the folders
 inside $C) into a folder named dlc beside ./MechAssault, then press F1 > Game > Downloadable content > Import....
 Damaged packs are left out. Multiplayer lists them from the next time you open it.
 
