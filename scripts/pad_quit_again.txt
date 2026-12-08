@@ -1,0 +1,17 @@
+# after a Quit Mission relaunch, back at Select Mission: Mission 1 again and Quit Mission again (scripts/relaunch_watch.py)
+6 down 150
+7 down 150
+9 a 200
+15 a 200
+19 start 200
+23 a 200
+30 a 200
+37 a 200
+43 a 200
+70 start 200
+72.0 down 150
+72.5 down 150
+73.0 down 150
+73.5 down 150
+75 a 200
+79 a 200

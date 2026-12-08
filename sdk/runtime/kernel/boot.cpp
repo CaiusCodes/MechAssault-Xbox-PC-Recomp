@@ -187,6 +187,7 @@ void Relaunch(const char* exe) {
     if (line.find(L"--relaunched") == std::wstring::npos) line += L" --relaunched";  // no boot splash again
     // this process lives on through the handover: the new one binds the same ports
     xnet::CloseSockets();
+    app::PassWindow();  // mechassault-recomp patch: the new instance opens its window in this one's place
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if (CreateProcessW(path.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
@@ -196,7 +197,8 @@ void Relaunch(const char* exe) {
         g_relaunching = true;
         ResumeThread(pi.hThread);
         HANDLE wait[] = {ready, pi.hProcess};
-        if (ready) WaitForMultipleObjects(2, wait, FALSE, 15000);
+        // mechassault-recomp patch: its window is up under this one, which has the focus to give it if anything does
+        if (ready && WaitForMultipleObjects(2, wait, FALSE, 15000) == WAIT_OBJECT_0) app::GiveForeground(pi.dwProcessId);
         if (ready) ::CloseHandle(ready);
         ::CloseHandle(pi.hThread);
         ::CloseHandle(pi.hProcess);

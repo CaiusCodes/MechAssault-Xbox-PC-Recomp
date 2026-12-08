@@ -1,0 +1,21 @@
+# title > Campaign > profile > Select Mission, 2 down (Mission 1 with unlock_campaign = true), briefing, 'Mech, launch;
+# then pause and Quit Mission (YES), which relaunches the game (scripts/relaunch_watch.py)
+20 start 200
+24 a 200
+31 a 200
+35 down 150
+36 down 150
+38 a 200
+44 a 200
+48 start 200
+52 a 200
+59 a 200
+66 a 200
+72 a 200
+100 start 200
+102.0 down 150
+102.5 down 150
+103.0 down 150
+103.5 down 150
+105 a 200
+109 a 200

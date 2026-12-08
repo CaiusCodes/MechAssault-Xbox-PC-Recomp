@@ -71,6 +71,10 @@ void OpenGameWindow(bool) {}
 bool StartHandover() { return false; }
 bool HandingOver() { return false; }
 void FinishHandover() {}
+void* PreviousWindow() { return nullptr; }
+void PassWindow() {}
+void GiveForeground(unsigned long) {}
+void NoWindowAnimations(void*) {}
 
 std::recursive_mutex& UiLock() {
     static std::recursive_mutex m;

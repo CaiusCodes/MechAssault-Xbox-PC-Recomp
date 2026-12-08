@@ -186,6 +186,11 @@ void OpenGameWindow(bool apply = true);  // any thread but the window thread's; 
 bool StartHandover();   // window thread, at launch; true: the game window starts hidden
 bool HandingOver();
 void FinishHandover();  // any thread but the window thread's: opens the game window, lets the old instance go
+// mechassault-recomp patch: the player sees one window through a relaunch (Windows; handover.cpp)
+void* PreviousWindow();  // handed over: the old instance's game window (HWND) until the new one has opened, else null
+void PassWindow();       // the old instance, before it starts the new one: names its window to it, no closing animation
+void GiveForeground(unsigned long process);  // the old instance, the new one's window up: the focus, if this one has it
+void NoWindowAnimations(void* hwnd);         // no opening, closing, minimizing or restoring animation
 
 // held around ImGui: the window thread's messages and the renderer's frame
 std::recursive_mutex& UiLock();

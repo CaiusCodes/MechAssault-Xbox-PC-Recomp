@@ -22,6 +22,14 @@ Switches for unattended test runs of the Windows build. None of them changes how
 | `MECHASSAULT_UPDATE_URL=<url>` | The updater asks this address instead of GitHub's `releases/latest` for the newest release |
 | `MECHASSAULT_REPORT_DIR=<folder>` | `MechAssault.exe --save-report` ("Make a problem report.bat") writes its zip there instead of the Desktop; exit 0 when written |
 
+## Relaunches
+
+Leaving a mission (Quit Mission, or going on to the next one) quick-reboots the Xbox into the game again: a new
+process here, whose window opens in the old one's place (`sdk/runtime/app/handover.cpp`; the old process names its
+window in `XBE_PREVIOUS_WINDOW`, which the new one inherits). `scripts/relaunch_watch.py` runs a test folder through
+such relaunches and logs every change of the game windows, the focus and the taskbar's events; with
+`scripts/pad_quit_mission1.txt` then `scripts/pad_quit_again.txt` it quits Mission 1 again and again.
+
 ## Updates
 
 The F1 menu's "Check for updates" asks GitHub for the latest release of `CaiusCodes/MechAssault-Xbox-PC-Recomp`

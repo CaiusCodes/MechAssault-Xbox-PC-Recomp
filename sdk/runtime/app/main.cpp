@@ -185,8 +185,9 @@ void DumpThreads() {
         }
 }
 
-// window thread only
-void ApplyNow() {
+// window thread only; mechassault-recomp patch: mode false leaves the display mode as it is (a window that opens
+// minimized sets it when the player brings it back, as one minimized while playing does)
+void ApplyNow(bool mode = true) {
     const Settings& s = Get();
     // mechassault-recomp patch: the chosen display (Settings::monitor); a mode set on another one goes back first
     static std::wstring mode_device;
@@ -201,6 +202,9 @@ void ApplyNow() {
     mode_device = mi.szDevice;
     Mode out = Output();
     LONG_PTR visible = IsWindowVisible(g_hwnd) ? WS_VISIBLE : 0;  // a window held back for a splash or handover stays so
+    // mechassault-recomp patch: and is not activated: a relaunch's window, set up hidden while the old one still shows
+    // the last picture, took the focus from it for the whole load (and from whatever the player had gone to)
+    UINT hidden = visible ? 0 : SWP_NOACTIVATE;
     DEVMODEW desktop{};
     desktop.dmSize = sizeof(desktop);
     EnumDisplaySettingsW(mi.szDevice, ENUM_REGISTRY_SETTINGS, &desktop);
@@ -209,7 +213,7 @@ void ApplyNow() {
     uint32_t want_w = s.width && s.height ? s.width : desktop.dmPelsWidth;
     uint32_t want_h = s.width && s.height ? s.height : desktop.dmPelsHeight;
     bool other_hz = s.refresh_hz && s.refresh_hz != desktop.dmDisplayFrequency;
-    if (s.display_mode == DisplayMode::Fullscreen &&
+    if (mode && s.display_mode == DisplayMode::Fullscreen &&
         (want_w != desktop.dmPelsWidth || want_h != desktop.dmPelsHeight || other_hz)) {
         DEVMODEW dm{};
         dm.dmSize = sizeof(dm);
@@ -241,12 +245,48 @@ void ApplyNow() {
             SetWindowPos(g_hwnd, HWND_BOTTOM, a.right - w, a.bottom - h, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE);
         else
             SetWindowPos(g_hwnd, HWND_NOTOPMOST, a.left + (a.right - a.left - w) / 2, a.top + (a.bottom - a.top - h) / 2,
-                         w, h, SWP_FRAMECHANGED);
+                         w, h, SWP_FRAMECHANGED | hidden);
     } else {
         const RECT& m = mi.rcMonitor;
         SetWindowLongPtrW(g_hwnd, GWL_STYLE, WS_POPUP | visible);
-        SetWindowPos(g_hwnd, HWND_NOTOPMOST, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED);
+        SetWindowPos(g_hwnd, HWND_NOTOPMOST, m.left, m.top, m.right - m.left, m.bottom - m.top, SWP_FRAMECHANGED | hidden);
     }
+}
+
+// mechassault-recomp patch: a relaunch's window, still hidden, set up in the old instance's window's place
+// (handover.cpp): on its monitor, and windowed where the player had it, at its size. The game window it replaces
+// was the same, so the player sees one window through the relaunch instead of a new one opening at the default place.
+void PlaceAsPrevious(HWND previous) {
+    NoWindowAnimations(g_hwnd);
+    WINDOWPLACEMENT wp{sizeof(wp)};
+    bool placed = GetWindowPlacement(previous, &wp);
+    if (placed) {
+        wp.flags = 0;
+        wp.showCmd = SW_HIDE;
+        SetWindowPlacement(g_hwnd, &wp);  // first on the old window's monitor, the settings' display when none is named
+    }
+    ApplyNow(!IsIconic(previous));
+    if (placed && Get().display_mode == DisplayMode::Windowed) SetWindowPlacement(g_hwnd, &wp);
+}
+
+// at the handover: right under the old window, which leaves next and gives this one the focus if it had it
+// (GiveForeground); minimized or maximized as it is
+void ShowAsPrevious(HWND previous) {
+    bool zoomed = Get().display_mode == DisplayMode::Windowed && IsZoomed(previous);
+    if (IsIconic(previous)) {
+        ShowWindow(g_hwnd, SW_SHOWMINNOACTIVE);
+        return;
+    }
+    if (zoomed && GetForegroundWindow() == previous) {
+        ShowWindow(g_hwnd, SW_SHOWMAXIMIZED);
+        return;
+    }
+    if (zoomed) {  // the player is elsewhere and maximizing would take the focus: the same rectangle, not maximized
+        RECT r;
+        GetWindowRect(previous, &r);
+        SetWindowPos(g_hwnd, nullptr, r.left, r.top, r.right - r.left, r.bottom - r.top, SWP_NOZORDER | SWP_NOACTIVATE);
+    }
+    SetWindowPos(g_hwnd, previous, 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
 LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
@@ -296,6 +336,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case kOpenWindow:
             CloseSplash();
             if (wp) ApplyNow();
+            // mechassault-recomp patch: handed over, in the old window's place
+            if (HWND previous = static_cast<HWND>(PreviousWindow())) {
+                ShowAsPrevious(previous);
+                return 0;
+            }
             ShowWindow(hwnd, Background() ? SW_SHOWNOACTIVATE : SW_SHOW);
             if (!Background()) SetForegroundWindow(hwnd);
             return 0;
@@ -484,7 +529,9 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                                   nullptr, nullptr, inst, nullptr);
     // behind a splash the window stays hidden until the game's first frame; handed over, it is set up hidden
     if (handover) {
-        app::ApplyNow();
+        // mechassault-recomp patch: in the old window's place when the old instance named it
+        if (HWND previous = static_cast<HWND>(app::PreviousWindow())) app::PlaceAsPrevious(previous);
+        else app::ApplyNow();
     } else if (!splash) {
         app::ApplyNow();
         ShowWindow(app::g_hwnd, app::Background() ? SW_SHOWNOACTIVATE : SW_SHOW);
