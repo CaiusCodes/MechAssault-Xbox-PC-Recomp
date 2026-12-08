@@ -55,6 +55,29 @@ Multiplayer > System Link is the game's own screens: the Games List (`MAMenuNetL
 join address (F1 > Network) and a game list service for internet games (`tools/lobby`, not deployed yet:
 `kDefaultLobby` is empty, so nobody sees online games).
 
+## Xbox Live
+
+The game has a whole Xbox Live front end, hidden by the port (Xbox Live is greyed out and moved off the Multiplayer
+screen, `src/game/multiplayer_menu.cpp`): Login (`MAMenuOnlineLogin`), the Live lobby, QuickMatch, OptiMatch (a search
+with filters), a Staging Area with ready icons, Friends and friend actions, Stats, and Download Content. It runs on
+the same Day 1 lobby and netcode as System Link (the "nal" `CLobby` has a LAN mode and an XOnline mode), so play
+itself would be the same 5-a-second netcode.
+
+Two ways to bring it back:
+
+- **Join Insignia**, the fan-run Xbox Live replacement, which supports MechAssault on real consoles and xemu. That
+  would mean the port speaking the real Xbox Live protocol: console and account sign-in, and Xbox secure networking
+  between players. xemu gets this by emulating the console's network chip and running the game's own network code;
+  the port replaced that code with PC sockets. It would be months of work with no promise Insignia would accept a PC
+  client (it would need their agreement), so I would not plan on it.
+- **Answer Xbox Live ourselves (viable).** The game reaches Live only through the Xbox Live library linked into it:
+  44 functions it calls, each a thunk "mov ecx, [0x37B52C] (the Live object); jmp member" in the library's export
+  order at `0x258140`..`0x25842F` (plus Startup and Cleanup at `0x2585C2` and `0x2586A3`, already replaced), the same
+  shape the port's System Link work already decoded for XNet. Replacing them on the port side (sign-in with your profile's name, creating, searching
+  and joining matches through the list service, the ping of each game, empty friends and stats at first) brings the
+  game's own Live menus back as they looked on the Xbox, for internet play. System Link stays for LAN and virtual LAN.
+  Grinder stays Local Xbox only either way.
+
 ## Plan
 
 In the order I would do them. Each part is useful alone.
@@ -67,11 +90,12 @@ In the order I would do them. Each part is useful alone.
    punching), which gets through most home routers without UPnP or forwarded ports. Virtual LAN and direct address
    stay. Needs the list service deployed on your Cloudflare account (free plan, about 10 minutes; I would prepare
    it). A relay for the few networks hole punching cannot get through would need a paid server, so it is left out.
-3. **New multiplayer menus in the game's look (medium to large).** Replace the Games List with our own browser: LAN,
-   virtual LAN and online games together, ping, players, map and mode, version, a join code box, and game setup on
-   one screen, drawn like the F1 menu and driven by controller, keyboard or mouse. It hands the game's own Staging and
-   match code the chosen game, so the parts that keep players in step stay the game's. Replacing Staging too (our own
-   ready list, 'Mech choice, text chat) can follow once the first part is solid.
+3. **The game's own Xbox Live menus, answered by the port (medium to large; replaces a menu of our own).** Identify
+   the 44 Live functions the game calls, then answer them: sign-in with the player's profile name, QuickMatch,
+   OptiMatch, create match and join through the list service (part 2), the ping of each game, Staging as the game
+   draws it. Then friends (by name, through the list service) and stats if wanted; Download Content stays hidden.
+   Needs game code rebuilds while identifying them. If it stalls, the fallback is a games browser of our own drawn
+   like the F1 menu.
 4. **4-player Grinder over System Link (large, uncertain).** First a test (half a day, mostly the game code rebuild):
    let Grinder through on System Link and watch two copies, to see how its waves, lives and end of game behave with
    network players. Then the host-run enemies described above. Weeks, not days, and only worth starting after 1 to 3.
