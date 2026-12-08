@@ -35,6 +35,7 @@ void RecordPad(const input::Pad& pad);  // src/common/bug_state.cpp
 std::vector<std::string> BugState();
 extern uint32_t g_net_updates;  // src/common/net_rate.cpp
 void NetRate();
+void JoinCodePanel(double fps);  // src/common/join_code.cpp
 }
 
 namespace {
@@ -168,7 +169,7 @@ const app::GameInfo app::kGame = {
     .loaded = nullptr,
     .window = mechassault::MouseWindow,  // raw mouse input (src/common/mouse_aim.cpp)
     .message = mechassault::MouseMessage,
-    .ui = nullptr,
+    .ui = mechassault::JoinCodePanel,  // the online game's join code on the host's screen (src/common/join_code.cpp)
     .menu = GameMenu,
     .pad = Pad,  // keyboard and mouse buttons as pad 1, rebindable; XBE_PAD_SCRIPT for test runs
     .rumble = nullptr,

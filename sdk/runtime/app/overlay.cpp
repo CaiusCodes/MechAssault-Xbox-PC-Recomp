@@ -40,6 +40,7 @@
 #include "core/log.h"
 #include "gpu/widescreen.h"
 #include "app/update.h"
+#include "xdk/online.h"  // mechassault-recomp patch: join codes (F1 > Network)
 #ifdef MECHASSAULT_BUILD_INFO
 #include "build_info.h"
 #endif
@@ -782,12 +783,21 @@ void NetworkPage(Settings& s) {
         loaded = true;
     }
     Row("Join address");
-    if (ImGui::InputTextWithHint("##join", "a host's address", join, sizeof(join))) {
+    if (ImGui::InputTextWithHint("##join", "a join code or a host's address", join, sizeof(join))) {
         s.join_ip = join;
         Changed();
     }
-    Hint("To join a host over the internet without a virtual LAN. The host forwards UDP ports 21000 to 21002. Host and "
-         "join from the game's own Multiplayer > System Link.");
+    // mechassault-recomp patch: join codes (xdk/online.h)
+    Hint("To join a game over the internet without a virtual LAN: the 4-letter join code the host's screen shows, or "
+         "the host's address. Then find it in the game's own Multiplayer > System Link.");
+    if (std::string status = online::JoinStatus(); !status.empty()) Note(status.c_str());
+    // the code of the game this PC hosts, to read out or paste to friends
+    const std::string code = online::HostCode();
+    Row("Your join code");
+    if (Button("##copycode", code.empty() ? "Not hosting" : ("Copy " + code).c_str(), !code.empty()))
+        ImGui::SetClipboardText(code.c_str());
+    Hint("While you host a System Link game with Online games on, friends join it over the internet by typing this "
+         "code in their Join address. It shows on your screen in the game's menus too.");
     if (kGame.menu) kGame.menu();  // the game's rows on this page (online games)
 }
 
