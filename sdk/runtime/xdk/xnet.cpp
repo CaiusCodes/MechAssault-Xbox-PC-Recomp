@@ -19,10 +19,14 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <mutex>
 #include <random>
 #include <string>
+#include <thread>
 
 #include "app/app.h"
 #include "xdk/hle.h"
@@ -127,13 +131,86 @@ uint16_t GuestPort(uint16_t net) {
     uint16_t p = ntohs(net);
     return p > kPortShift && p < kPortShift + 1024 ? htons(uint16_t(p - kPortShift)) : net;
 }
+// mechassault-recomp patch (tests): XBE_NETSIM="<delay ms>[,<jitter ms>[,<loss %>]]" holds each datagram this PC
+// sends to one address that long, plus up to the jitter (so some overtake others), and drops that share of them, as an
+// internet link might: two copies on one PC then play as over the internet, to compare settings (MULTIPLAYER_PLAN.md)
+struct NetSim {
+    int delay = 0, jitter = 0;
+    double loss = 0;
+    bool on = false;
+};
+
+const NetSim& Sim() {
+    static const NetSim sim = [] {
+        NetSim n;
+        const char* e = std::getenv("XBE_NETSIM");
+        if (!e || !*e) return n;
+        char* end = nullptr;
+        n.delay = std::max(0, int(std::strtol(e, &end, 10)));
+        if (*end == ',') n.jitter = std::max(0, int(std::strtol(end + 1, &end, 10)));
+        if (*end == ',') n.loss = std::clamp(std::strtod(end + 1, &end) / 100.0, 0.0, 1.0);
+        n.on = n.delay > 0 || n.jitter > 0 || n.loss > 0;
+        if (n.on) LOGR("xnet: simulating %d ms delay, %d ms jitter, %.1f%% loss on sends", n.delay, n.jitter, n.loss * 100);
+        return n;
+    }();
+    return sim;
+}
+
+struct Held {
+    std::chrono::steady_clock::time_point due;
+    SOCKET s;
+    sockaddr_in to;
+    std::vector<uint8_t> data;
+    bool operator<(const Held& o) const { return due > o.due; }  // the earliest on top
+};
+std::mutex g_sim_lock;
+std::condition_variable g_sim_wake;
+std::vector<Held> g_held;  // a heap
+
+void SimThread() {
+    std::unique_lock<std::mutex> lock(g_sim_lock);
+    for (;;) {
+        if (g_held.empty()) {
+            g_sim_wake.wait(lock);
+            continue;
+        }
+        if (g_sim_wake.wait_until(lock, g_held.front().due) != std::cv_status::timeout &&
+            std::chrono::steady_clock::now() < g_held.front().due)
+            continue;
+        std::pop_heap(g_held.begin(), g_held.end());
+        Held h = std::move(g_held.back());
+        g_held.pop_back();
+        lock.unlock();
+        ::sendto(h.s, reinterpret_cast<const char*>(h.data.data()), int(h.data.size()), 0,
+                 reinterpret_cast<const sockaddr*>(&h.to), sizeof(h.to));
+        lock.lock();
+    }
+}
+
+int SendTo(SOCKET s, const uint8_t* data, int len, const sockaddr_in& to) {
+    const NetSim& sim = Sim();
+    if (!sim.on || to.sin_addr.s_addr == INADDR_BROADCAST)
+        return ::sendto(s, reinterpret_cast<const char*>(data), len, 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+    static std::mt19937 rng{std::random_device{}()};
+    static std::once_flag started;
+    std::call_once(started, [] { std::thread(SimThread).detach(); });
+    std::lock_guard<std::mutex> lock(g_sim_lock);
+    if (std::uniform_real_distribution<double>(0, 1)(rng) < sim.loss) return len;
+    const int ms = sim.delay + (sim.jitter ? std::uniform_int_distribution<int>(0, sim.jitter)(rng) : 0);
+    g_held.push_back({std::chrono::steady_clock::now() + std::chrono::milliseconds(ms), s, to,
+                      std::vector<uint8_t>(data, data + len)});
+    std::push_heap(g_held.begin(), g_held.end());
+    g_sim_wake.notify_one();
+    return len;
+}
+
 // sendto, and again to the old port when the port is a shifted one
 int SendBoth(SOCKET s, const uint8_t* data, int len, const sockaddr_in& to) {
-    int n = ::sendto(s, reinterpret_cast<const char*>(data), len, 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
+    int n = SendTo(s, data, len, to);
     if (GuestPort(to.sin_port) != to.sin_port) {
         sockaddr_in old = to;
         old.sin_port = GuestPort(to.sin_port);
-        ::sendto(s, reinterpret_cast<const char*>(data), len, 0, reinterpret_cast<const sockaddr*>(&old), sizeof(old));
+        SendTo(s, data, len, old);
     }
     return n;
 }

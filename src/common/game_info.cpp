@@ -33,6 +33,8 @@ extern bool g_unlock_campaign;  // src/game/campaign.cpp
 void UpdatePrompts();          // src/game/prompts.cpp
 void RecordPad(const input::Pad& pad);  // src/common/bug_state.cpp
 std::vector<std::string> BugState();
+extern uint32_t g_net_updates;  // src/common/net_rate.cpp
+void NetRate();
 }
 
 namespace {
@@ -73,6 +75,22 @@ void GameMenu() {
         app::Hint("How far the world is drawn, and the fog with it: 100% is the original. Farther costs a little "
                   "speed.");
     }
+    if (app::MenuPage("Network")) {
+        // each PC sends its own 'Mech at its own rate, so a PC left at the original plays with one at 20
+        static const uint32_t kRates[] = {5, 10, 20, 30};
+        static const char* kRateNames[] = {"5 a second (original)", "10 a second", "20 a second", "30 a second"};
+        int rate = 2;
+        for (int i = 0; i < 4; i++)
+            if (kRates[i] == mechassault::g_net_updates) rate = i;
+        app::Row("'Mech updates");
+        if (app::Pick("##net_updates", rate, kRateNames, 4)) {
+            mechassault::g_net_updates = kRates[rate];
+            app::Save();
+        }
+        app::Hint("How often your 'Mech's movement and shots go to the other players in System Link and online games. "
+                  "The original sends 5 a second, so they see you up to 200 ms late; 20 shows you about 150 ms sooner "
+                  "and uses under 2 KB a second for each player. Each PC sets its own.");
+    }
     if (!app::MenuPage("Game")) return;
     app::Row("Field of view");
     if (app::Slider("##fov", mechassault::g_fov_percent, 80, 130, "%d%%")) app::Save();
@@ -105,6 +123,7 @@ void Pad(int port, input::Pad& pad) {
     mechassault::KeyboardPad(port, pad);
     mechassault::MouseAimPad(port, pad);
     if (port == 0) mechassault::RecordPad(pad);  // for F8 bug marks
+    if (port == 0) mechassault::NetRate();  // 'Mech updates (F1 > Network), once a frame on the game's thread
 }
 
 // pipeline recipes (gpu::SetPipelineStage): the part of the game now loading names the stage, so its recorded shaders
@@ -141,7 +160,8 @@ const app::GameInfo app::kGame = {
                 {"stick_up_looks_up", &mechassault::g_stick_up_looks_up, nullptr},
                 {"fov_percent", nullptr, &mechassault::g_fov_percent},  // field of view, 80-130
                 {"draw_distance", nullptr, &mechassault::g_draw_distance},  // percent of the game's, 100-300
-                {"unlock_campaign", &mechassault::g_unlock_campaign, nullptr}},
+                {"unlock_campaign", &mechassault::g_unlock_campaign, nullptr},
+                {"net_updates", nullptr, &mechassault::g_net_updates}},  // a second, 5-30 (src/common/net_rate.cpp)
     .load = mechassault::LoadBindings,  // [bindings]: keys and mouse buttons (src/common/keyboard_pad.cpp)
     .save = mechassault::SaveBindings,
     .init = nullptr,

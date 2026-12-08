@@ -16,6 +16,10 @@ MechAssault's System Link works on a home network as it did on the Xbox. Over th
 
 Windows Firewall may ask to allow MechAssault the first time you host or join. Xbox Live no longer exists, so it stays greyed out.
 
+## Smoother 'Mechs
+
+The Xbox sent each 'Mech's movement to the other players 5 times a second. This port sends it 20 times a second, so the other 'Mechs and their shots show up about 150 ms sooner. You can change it under **F1 → Network → 'Mech updates**; each PC sets its own, and players at different settings can play together.
+
 ## Split-screen
 
 Two players can play on one PC from **Multiplayer → Local Xbox**. The first player can use the keyboard and mouse or a controller; the second player needs a controller.

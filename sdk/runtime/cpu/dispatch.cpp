@@ -173,8 +173,27 @@ uint32_t KernelThunkAddress(uint32_t ordinal) { return kKernelThunkBase + ordina
 
 }  // namespace dispatch
 
+// mechassault-recomp patch (research): XBE_ICALL_TRACE=<guest hex>[,<guest hex>...] (up to 8) logs the guest return
+// address of the first 40 calls through a pointer to each of those functions, to find who calls a virtual function
+struct IcallTrace {
+    uint32_t target[8] = {};
+    int count[8] = {};
+    int n = 0;
+    IcallTrace() {
+        const char* e = std::getenv("XBE_ICALL_TRACE");
+        for (char* end = nullptr; e && *e && n < 8; e = *end ? end + 1 : end) {
+            target[n++] = uint32_t(std::strtoul(e, &end, 16));
+            if (end == e) break;
+        }
+    }
+};
+static IcallTrace g_icall_trace;
+
 void x86_icall(X86Context& ctx, uint8_t* base, uint32_t target) {
     ctx.last_icall = target;
+    for (int i = 0; i < g_icall_trace.n; i++)
+        if (target == g_icall_trace.target[i] && g_icall_trace.count[i]++ < 40)
+            LOGR("icall %08X from %08X (ecx %08X)", target, kernel::R32(ctx.esp), ctx.ecx);
     if (target >= g_lo && target < g_hi && g_continuation[target - g_lo]) throw X86Resume{target, ctx.esp};
     if (X86Func* f = dispatch::Find(target)) {
         f(ctx, base);

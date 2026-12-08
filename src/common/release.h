@@ -22,6 +22,9 @@ struct GameRelease {
     uint32_t set_widget_text;   // a menu text widget's SetText (thiscall, a wide string it copies into the game's heap)
     uint32_t frame_ms;          // the frame clock's whole milliseconds: this frame's step (src/game/frame_clock.cpp)
     uint32_t clock_ms;          // and the game's time
+    uint32_t net_session;         // the network session singleton's pointer (src/common/net_rate.cpp)
+    uint32_t net_session_vtable;  // its first vtable
+    uint32_t net_holders;         // its networked objects' holders: a vector, begin and end
 };
 
 // the release in memory, from the image's own header (0x10000); Rev 1 until the image is loaded

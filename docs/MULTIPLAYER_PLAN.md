@@ -13,13 +13,19 @@ It is not lock-step. Each PC is in charge of its own 'Mech and tells the others 
 - In a match each PC sends every other PC one 38-byte datagram every 200 ms (5 a second): its 'Mech's position,
   heading and movement, and the match clock as a float. Walking changed the position bytes in every one; standing
   still sent the same bytes. Nothing else streams: about 200 bytes a second each way per peer.
-- Events such as a shot (a 67-byte datagram) leave on the same 200 ms beat, not when they happen. Small 8-byte
-  datagrams acknowledge the guaranteed ones.
+- A shot rides in that same state datagram (69 bytes while firing), so it leaves on the same 200 ms beat, not when
+  it happens. Small 8-byte datagrams acknowledge the guaranteed ones.
 - The beat holds at any frame rate (the copies ran at about 145 fps) and on loopback with no delay, so it is a timer,
   not the round trip.
 - Sends come from the game's main loop: `0x1604F` -> `0x15444` -> `0x1CBC47` (the session's per-frame update, which
   calls the messaging layer's flush `0x1D9AD0`) -> NAL (`0x1D8BB0` ... `0x1D72A0`), Day 1's "nal" library
   (`C:\src\Core Technology\nal\...`) and `d1Net.cpp`.
+- The beat itself: the session (`0x3B5770`) keeps a holder for each networked object it sends (`0x1CB4D0`, a vector at
+  session +0x614), with a record for each of up to 16 peers holding a send interval, set to 0.2 s for every peer.
+  Every frame `0x1CD260` builds the object's state message (type 0x11 of the game's 45, registered in order at
+  `0x3CA240`) and sends it to each peer whose interval has passed (`0x1CD060`, against the game's time at
+  `0x38D758`); the messaging layer's own interval is 1 ms, so it flushes at once. Found with `XBE_ICALL_TRACE`
+  (`sdk/runtime/cpu/dispatch.cpp`), which logs who calls a function through a pointer.
 
 What follows from it:
 
@@ -82,9 +88,10 @@ Two ways to bring it back:
 
 In the order I would do them. Each part is useful alone.
 
-1. **Smoother play (small).** Find the 200 ms beat and make it 50 ms (20 a second) for everyone on the port, then
-   compare remote 'Mechs on two copies with a test delay and loss added in `xnet.cpp` (`XBE_NETSIM`, for example
-   100 ms and 2%). Needs a game code rebuild to test.
+1. **Smoother play (done, branch `research/multiplayer`).** F1 > Network > 'Mech updates: 5 (the original), 10, 20
+   or 30 a second, 20 by default (`src/common/net_rate.cpp`). Each frame the port sets the holders' intervals from the
+   game's 0.2 to the chosen rate's; no game code rebuild. Each PC sends its own 'Mech at its own rate, so a PC left at
+   the original plays with one at 20. Results at the end.
 2. **Join without a virtual LAN (medium).** Join codes: the host gets a short code (such as `K7QX`) from the list
    service; a friend types it. The list service also introduces the two PCs so each sends to the other first (UDP hole
    punching), which gets through most home routers without UPnP or forwarded ports. Virtual LAN and direct address
@@ -103,3 +110,31 @@ In the order I would do them. Each part is useful alone.
 
 Not planned unless you want them: four-way split screen; voice chat (the game has Xbox Communicator voice, which the
 port has not tried; Discord does this better); more than 8 players.
+
+## Part 1 results: 20 updates a second
+
+Two copies on one PC, the joining player walking, turning, firing and strafing for 25 s while the host stands. The
+host's view of the joining 'Mech (`XBE_NETPOS=1` logs each 'Mech's position every frame) against where the joining
+copy itself had it, lined up in time for the least error. The delay counts the half second between the two copies'
+starts as `run2.ps1` makes it, so its differences hold better than its values. "Internet" is `XBE_NETSIM=60,20,2` on
+both copies (`xdk/xnet.cpp`: each datagram held 60 to 80 ms, 2% dropped).
+
+| | delay before the host shows a move | position error, typical | worst |
+|---|---|---|---|
+| same PC, 5 a second (original) | about 220 ms | 0.11 | 0.90 |
+| same PC, 20 a second | about 40 ms | 0.09 | 0.24 |
+| "internet", 5 a second | about 280 ms | 0.08 | 0.70 |
+| "internet", 20 a second | about 135 ms | 0.05 | 0.80 |
+
+(Errors in the game's units; a walking 'Mech covers about 22 a second.)
+
+- The other player's 'Mech shows each move 145 to 180 ms sooner, and a shot leaves up to 150 ms sooner (it rides in
+  the state datagram, now every 50 ms).
+- The game already smooths remote 'Mechs: at 5 a second the host drew no bigger frame-to-frame step than the walking
+  'Mech made itself, so the gain is in how current they are, not in visible snapping.
+- On the wire: a 38-byte datagram every 50 to 55 ms instead of 200 (the game checks once a frame), about 1.3 KB a
+  second each way per peer with the UDP headers. No drops, errors or boots in any run.
+- Mixed settings work: with the host at 5 a second and the joining copy at 20 (`XBE_NET_UPDATES=5,20`, one rate for
+  each `--instance`), each sent at its own rate, the match ran as usual, and the host showed the joining 'Mech as
+  closely as two copies at 20 (about 50 ms, worst error 0.25).
+- Not tested: more than two players, and real internet links (the test delay and loss above stand in for them).

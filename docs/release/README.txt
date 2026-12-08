@@ -46,12 +46,14 @@ System Link works on a LAN, and over the internet three ways, all from the game'
   - online games (the setup's "Online games"; switched on once its game list service is online, not yet in
     0.5): games hosted with it on show up in everyone's System Link list.
     Hosting needs a router with UPnP on (the game opens UDP 21000-21002 while it plays online) or those ports forwarded.
+Each 'Mech's movement goes to the other players 20 times a second instead of the Xbox's 5, so other 'Mechs and their
+shots show up about 150 ms sooner: F1 > Network > 'Mech updates changes it (each PC sets its own).
 Xbox Live itself is gone and stays greyed out.
 
 Downloaded content
 ------------------
 The multiplayer maps, 'Mechs and game types released over Xbox Live are not included, but you can import the ones
-you downloaded on your own Xbox: copy its E:\TDATAD530017 folder to your PC (an FTP dashboard or a hard disk
+you downloaded on your own Xbox: copy its E:\TDATA\4D530017 folder to your PC (an FTP dashboard or a hard disk
 tool), then in setup or F1 > Game > Downloadable content press Import... and choose it. Each pack is checked, and
 damaged ones are left out; your copy is only read. Multiplayer lists them from the next time you open it, and every
 player in a System Link game needs a pack to play its maps.
