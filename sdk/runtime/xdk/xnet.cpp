@@ -285,8 +285,7 @@ void SendStack(int len) {
 #endif
 }
 
-// the F10 join address, resolved when it changes; 0 for none. mechassault-recomp patch: a join code (online.h) is
-// the address of the game the list service finds with it, 0 until it has
+// the F10 join address, resolved when it changes; 0 for none
 uint32_t JoinAddress() {
     static std::mutex m;
     static std::string last;
@@ -298,15 +297,6 @@ uint32_t JoinAddress() {
     }
     text.erase(0, text.find_first_not_of(" \t"));
     text.erase(text.find_last_not_of(" \t") + 1);
-    if (online::IsCode(text)) {
-        const uint32_t found = online::JoinHost().address;
-        std::lock_guard<std::mutex> lock(m);
-        if (text != last || found != address)
-            LOGI("xnet: join code %s -> %s", text.c_str(), found ? Ip(found).c_str() : "not found yet");
-        last = text;
-        address = found;
-        return found;
-    }
     std::lock_guard<std::mutex> lock(m);
     if (text == last) return address;
     last = text;
@@ -573,12 +563,7 @@ int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
             also.push_back(d);
             also.back().sin_addr.s_addr = g_bcast;
         }
-        // mechassault-recomp patch: a join code's game at the port its router maps the game's to (online.h)
-        if (online::Peer code = online::JoinHost(); code.address) {
-            also.push_back(d);
-            also.back().sin_addr.s_addr = code.address;
-            also.back().sin_port = code.To(d.sin_port);
-        } else if (uint32_t join = JoinAddress()) {
+        if (uint32_t join = JoinAddress()) {
             also.push_back(d);
             also.back().sin_addr.s_addr = join;
         }

@@ -1,7 +1,9 @@
-// mechassault-recomp patch: System Link games over the internet, found through a game list service (tools/lobby).
-// The game's own System Link screens do everything: a game hosted there is listed online with a join code, and a
-// System Link search also asks every listed host and the one whose code is in the join box, so internet games show up
-// in the same list as LAN ones. The list service only lists; the matches run between the players' PCs (xnet.cpp).
+// mechassault-recomp patch: Online Play, System Link games over the internet, found through a game list service
+// (tools/lobby). The game's Multiplayer menu offers it in place of Xbox Live (src/game/multiplayer_menu.cpp), and the
+// game's own System Link screens do everything: a game hosted from Online Play is listed online, and an Online Play
+// search also asks every listed host, so internet games show up in the same list as LAN ones. System Link stays this
+// network only: nothing is listed and no public address is given out. The list service only points PCs at each other;
+// the matches run between the players' PCs (xnet.cpp).
 // Each PC learns how its router maps its game's ports (STUN, from the game's own sockets) and lists that mapping, so
 // both PCs can send to each other first and most routers then let the other's packets in (hole punching), with no
 // forwarded ports; the host's router is also asked to open them (UPnP).
@@ -28,7 +30,11 @@ struct Peer {
     }
 };
 
-// Settings::online_games is on and there is a list service to use
+// Online Play can be offered: Settings::online_games is on and there is a list service to use
+bool Offered();
+// the player chose Online Play (true) or System Link or Local Xbox (false) in the game's Multiplayer menu
+void Choose(bool internet);
+// Online Play is offered and chosen: games are listed and searched online
 bool Enabled();
 // the UDP ports (network order) this copy's game has bound, and its LAN address: opened on the router while it hosts or
 // searches; a list service on this PC (tools/lobby/local_lobby.py, for tests with --instance copies) lists the LAN
@@ -55,17 +61,7 @@ bool StunServer(int i, Peer& server);
 // STUN server i answered for the game's UDP port local: the router maps it to address:port (all network order)
 void NoteMapping(uint16_t local, uint32_t address, uint16_t port, int server);
 // the PCs to send to first, from every game port to the public port it maps to on theirs: while hosting the PCs
-// searching, while searching the games listed and the one the join box's code names
+// searching, while searching the games listed
 std::vector<Peer> PunchTargets();
-
-// join codes: four letters and digits a host's game gets from the list service ("K7QX"); a player types one in the join
-// box (F1 > Network) in place of an address
-bool IsCode(const std::string& text);
-// the code of the game this PC hosts; empty while it hosts none, or before the service answers
-std::string HostCode();
-// the game the join box's code names, address 0 until the list service has found it
-Peer JoinHost();
-// a line on the join box's code for F1 ("Found the game with code K7QX"), empty when the box holds no code
-std::string JoinStatus();
 
 }  // namespace online

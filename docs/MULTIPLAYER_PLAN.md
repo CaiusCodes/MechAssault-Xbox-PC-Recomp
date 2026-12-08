@@ -88,15 +88,18 @@ Two ways to bring it back:
 
 In the order I would do them. Each part is useful alone.
 
-1. **Smoother play (done, branch `research/multiplayer`).** F1 > Network > 'Mech updates: 5 (the original), 10, 20
-   or 30 a second, 20 by default (`src/common/net_rate.cpp`). Each frame the port sets the holders' intervals from the
-   game's 0.2 to the chosen rate's; no game code rebuild. Each PC sends its own 'Mech at its own rate, so a PC left at
-   the original plays with one at 20. Results at the end.
-2. **Join without a virtual LAN (medium).** Join codes: the host gets a short code (such as `K7QX`) from the list
-   service; a friend types it. The list service also introduces the two PCs so each sends to the other first (UDP hole
-   punching), which gets through most home routers without UPnP or forwarded ports. Virtual LAN and direct address
-   stay. Needs the list service deployed on your Cloudflare account (free plan, about 10 minutes; I would prepare
-   it). A relay for the few networks hole punching cannot get through would need a paid server, so it is left out.
+1. **Smoother play (done, branch `research/multiplayer`).** 20 updates a second, always on (j: a fix, not an option;
+   `src/common/net_rate.cpp`). Each frame the port sets the holders' intervals from the game's 0.2 to 1/20; no game
+   code rebuild. Each PC sends its own 'Mech at its own rate, so an older copy at 5 plays with one at 20. Results at
+   the end.
+2. **Online Play without a virtual LAN (done, same branch; needs the list service deployed).** The Multiplayer menu's
+   hidden Xbox Live button is ONLINE PLAY (`src/game/multiplayer_menu.cpp`): it leads into the game's own System Link
+   screens, and only games hosted from it are listed online; System Link stays this network only, so nothing about a
+   LAN player goes out. The list service (`tools/lobby`, Cloudflare free plan) only points PCs at each other: no
+   accounts, nothing stored, every match direct between the players' PCs. It passes on each PC's router mapping
+   (STUN from the game's own ports) so both PCs send to each other first (UDP hole punching), which gets through most
+   home routers without UPnP or forwarded ports. No join codes (j). A relay for the few networks hole punching cannot
+   get through would need a paid server, so it is left out.
 3. **The game's own Xbox Live menus, answered by the port (medium to large; replaces a menu of our own).** Identify
    the 44 Live functions the game calls, then answer them: sign-in with the player's profile name, QuickMatch,
    OptiMatch, create match and join through the list service (part 2), the ping of each game, Staging as the game

@@ -18,7 +18,7 @@ Windows Firewall may ask to allow MechAssault the first time you host or join. X
 
 ## Smoother 'Mechs
 
-The Xbox sent each 'Mech's movement to the other players 5 times a second. This port sends it 20 times a second, so the other 'Mechs and their shots show up about 150 ms sooner. You can change it under **F1 → Network → 'Mech updates**; each PC sets its own, and players at different settings can play together.
+The Xbox sent each 'Mech's movement to the other players 5 times a second. This port sends it 20 times a second, so the other 'Mechs and their shots show up about 150 ms sooner. It's always on, and it still plays with older copies of the port that send 5 times a second.
 
 ## Split-screen
 

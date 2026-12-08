@@ -1,5 +1,6 @@
 // mechassault-recomp: System Link (and online games, which are System Link over the internet) send each 'Mech's state
-// 20 times a second instead of the game's 5 (F1 > Network > 'Mech updates; docs/MULTIPLAYER_PLAN.md, part 1).
+// 20 times a second instead of the game's 5, always (j 2026-12-08: a fix, not an option; docs/MULTIPLAYER_PLAN.md,
+// part 1).
 //
 // How the game does it (Rev 1; measured with two copies, XBE_NETLOG=2 and XBE_ICALL_TRACE): the network session is a
 // singleton (0x3B5770, made by 0x1CB280; its first vtable 0x337100). Each networked object this PC sends has a
@@ -15,12 +16,12 @@
 // and a PC at the original 5 a second plays with one at 20 (the receiving side takes each state as it comes).
 //
 // Each frame (from the pad poll, on the game's thread) the holders' intervals that are still the game's 0.2, or one
-// this set earlier, become the chosen rate's. The 2002 release has the same code and layout at its own addresses
+// this set earlier, become 1/20 s. The 2002 release has the same code and layout at its own addresses
 // (session 0x389830, vtable 0x313664, holders at +0x60C).
 //
 // Tests: XBE_NETPOS=1 logs the position of every object a holder has held (another PC's 'Mech too) every frame, to
-// compare how closely and smoothly a remote 'Mech follows; XBE_NET_UPDATES=<rate>[,<rate>...] sets the rate in place
-// of the setting, one for each --instance (1, 2, ...), so two copies can run at different rates.
+// compare how closely and smoothly a remote 'Mech follows; XBE_NET_UPDATES=<rate>[,<rate>...] sets another rate (5-30),
+// one for each --instance (1, 2, ...), so two copies can run at different rates.
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -32,13 +33,13 @@
 
 namespace mechassault {
 
-uint32_t g_net_updates = 20;  // a second, for each 'Mech this PC sends (5 is the game's own); settings.toml
-
 namespace {
+
+constexpr uint32_t kUpdates = 20;  // a second, for each 'Mech this PC sends (5 is the game's own)
 
 constexpr uint32_t kPeers = 16, kPeerStride = 0x14, kIntervalAt = 0x10, kMaxHolders = 512;
 constexpr float kGameInterval = 0.2f;
-// the rates F1 offers, as the intervals this may have written
+// the intervals this may have written (the rate, or a test's)
 constexpr float kIntervals[] = {1.0f / 5, 1.0f / 10, 1.0f / 20, 1.0f / 30};
 
 float F32(uint32_t va) {
@@ -99,7 +100,7 @@ void LogPositions(const GameRelease& r) {
     }
 }
 
-// the rate a second: the setting, or the test override for this instance
+// the rate a second: 20, or the test override for this instance
 uint32_t Rate() {
     static const int forced = [] {
         const char* e = std::getenv("XBE_NET_UPDATES");
@@ -115,7 +116,7 @@ uint32_t Rate() {
         }
         return n;
     }();
-    const uint32_t hz = forced > 0 ? uint32_t(forced) : g_net_updates;
+    const uint32_t hz = forced > 0 ? uint32_t(forced) : kUpdates;
     return hz < 5 ? 5 : hz > 30 ? 30 : hz;
 }
 

@@ -1,9 +1,10 @@
 // mechassault-recomp patch: the game list client (online.h). One background thread talks to the list service over
 // HTTPS (WinHTTP) and opens the host's ports on the router (the Windows UPnP NAT API), so the game's threads never
 // wait on the network: a host checks in every kBeatMs while it hosts and is taken off when it stops; a search fetches
-// the list at most every kListMs while the game keeps searching, and looks up the join box's code; a host's check-in
-// answers with its join code and the PCs searching, which its game's announcements also go to. Every request carries
-// how this PC's router maps its game's ports (xnet.cpp's STUN requests from them), for hole punching.
+// the list at most every kListMs while the game keeps searching; a host's check-in answers with the PCs searching,
+// which its game's announcements also go to. Every request carries how this PC's router maps its game's ports
+// (xnet.cpp's STUN requests from them), for hole punching. The service only points PCs at each other: every match is
+// between the players' own PCs.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -21,7 +22,6 @@
 // mechassault-recomp patch (native Linux build): the list service through curl (SteamOS and desktops have it), no
 // router ports (no UPnP client here: hole punching, or a host outside the LAN forwards its ports by hand)
 #include <stdio.h>
-#include <sys/wait.h>
 #endif
 
 #include <algorithm>
@@ -51,7 +51,7 @@ namespace {
 // the public list service (tools/lobby/README.md); Settings::lobby_url replaces it, empty here until it is deployed
 constexpr const char* kDefaultLobby = "";
 constexpr const char* kGame = "ma1pc";
-// games of other versions are not listed to each other; 2: join codes and router mappings (hole punching)
+// games of other versions are not listed to each other; 2: router mappings (hole punching)
 constexpr const char* kVersion = "2";
 constexpr int kBeatMs = 5000;
 constexpr int kListMs = 4000;
@@ -59,7 +59,6 @@ constexpr int kSearchMs = 6000;   // a search counts as going on this long after
 constexpr int kRouterMs = 60000;  // the router's ports close this long after the last hosting or searching
 constexpr int kMappingWaitMs = 2000;  // a new host waits this long for its router's mapping before it is listed
 constexpr size_t kMaxPunch = 32;
-constexpr const char* kCodeLetters = "ACDEFHJKMNPQRTVWXY3479";  // as tools/lobby/worker.js
 // public STUN servers, asked from the game's own ports (two: a router that maps a port differently for each shows
 // itself as one hole punching can't get through)
 constexpr const char* kStun[2][2] = {{"stun.l.google.com", "19302"}, {"stun.cloudflare.com", "3478"}};
@@ -79,11 +78,7 @@ Clock::time_point g_searched{};
 std::vector<Peer> g_hosts, g_searchers;
 std::string g_listed;  // the addr this PC is listed under, empty when it is not
 std::atomic<uint32_t> g_public{0};
-std::string g_code;  // the join code the service gave this PC's game, kept to ask for again when it lists anew
-// the join box's code: the one last looked up, its game (address 0 when not found) and a line on it
-std::string g_join_code;
-Peer g_join;
-std::string g_join_status;
+std::atomic<bool> g_internet{false};  // the player chose Online Play (Choose)
 // hole punching: the STUN servers, and what each saw of the game's ports: local -> public address and port
 Peer g_stun[2];
 std::map<uint16_t, std::pair<uint32_t, uint16_t>> g_mapped[2];
@@ -101,26 +96,11 @@ std::string Url() {
     return u.empty() ? kDefaultLobby : u;
 }
 
-// the join box's text, trimmed and upper case when it is a code; empty otherwise
-std::string JoinCode() {
-    std::string text;
-    {
-        std::lock_guard<std::recursive_mutex> ui(app::UiLock());
-        text = app::Get().join_ip;
-    }
-    text.erase(0, text.find_first_not_of(" \t"));
-    text.erase(text.find_last_not_of(" \t") + 1);
-    for (char& c : text) c = char(std::toupper(static_cast<unsigned char>(c)));
-    return IsCode(text) ? text : std::string();
-}
-
 bool LocalLobby(const std::string& url) { return url.find("://127.") != std::string::npos; }
 
 #ifndef _WIN32
-// one request through curl; the body, or empty on any failure (logged once in a while); status is 200, 404 (curl's
-// -f folds every HTTP error into one exit code, 22, taken here as no such thing) or 0 when the service wasn't reached
-std::string Request(const std::string& url, const char* method, const std::string& path, int* status = nullptr) {
-    if (status) *status = 0;
+// one request through curl; the body, or empty on any failure (logged once in a while)
+std::string Request(const std::string& url, const char* method, const std::string& path) {
     std::string full = url + path;
     for (char c : full)  // the address goes into a shell command: only what a URL needs
         if (!std::isalnum(static_cast<unsigned char>(c)) && !std::strchr(":/.-_~?&=%+,@", c)) return {};
@@ -134,18 +114,13 @@ std::string Request(const std::string& url, const char* method, const std::strin
         if (code != 0) {
             LOG_FIRST(20, "online: %s %s failed (curl %d)", method, full.c_str(), code);
             body.clear();
-            if (status && WIFEXITED(code) && WEXITSTATUS(code) == 22) *status = 404;
-        } else if (status) {
-            *status = 200;
         }
     }
     return body;
 }
 #else
-// one request; the body, or empty on any failure (logged once in a while); status is the HTTP status, 0 when the
-// service wasn't reached
-std::string Request(const std::string& url, const char* method, const std::string& path, int* status = nullptr) {
-    if (status) *status = 0;
+// one request; the body, or empty on any failure (logged once in a while)
+std::string Request(const std::string& url, const char* method, const std::string& path) {
     std::wstring full(url.begin(), url.end());
     full += std::wstring(path.begin(), path.end());
     URL_COMPONENTS c{sizeof(c)};
@@ -163,15 +138,14 @@ std::string Request(const std::string& url, const char* method, const std::strin
                                          c.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
                     : nullptr;
     if (s) WinHttpSetTimeouts(s, 5000, 5000, 5000, 5000);
-    DWORD code = 0, size = sizeof(code);
+    DWORD status = 0, size = sizeof(status);
     if (r && WinHttpSendRequest(r, nullptr, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr) &&
-        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &code, &size, nullptr)) {
+        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &size, nullptr)) {
         char buf[4096];
         DWORD n = 0;
         while (WinHttpReadData(r, buf, sizeof(buf), &n) && n) body.append(buf, n);
-        if (status) *status = int(code);
-        if (code != 200) {
-            if (code != 404) LOG_FIRST(20, "online: %s %s: %lu %s", method, path.c_str(), code, body.c_str());
+        if (status != 200) {
+            LOG_FIRST(20, "online: %s %s: %lu %s", method, path.c_str(), status, body.c_str());
             body.clear();
         }
     } else {
@@ -301,11 +275,15 @@ void ResolveStun() {
     done = found[0].address && found[1].address;
 }
 
-// with g_lock held: the public port the router maps the game's port to (network order), 0 when no STUN answer came
+// with g_lock held: the public port the router maps the game's port to (network order), 0 when no STUN answer came.
+// When the two servers saw different ports and one is the game's own, that one: the router's port opened by UPnP,
+// which every PC reaches (a server asked before UPnP opened it can keep an older mapping for a while)
 uint16_t MappedPort(uint16_t local) {
-    for (const auto& m : g_mapped)
-        if (auto it = m.find(local); it != m.end()) return it->second.second;
-    return 0;
+    auto a = g_mapped[0].find(local), b = g_mapped[1].find(local);
+    const bool has_a = a != g_mapped[0].end(), has_b = b != g_mapped[1].end();
+    if (has_a && has_b && a->second.second != b->second.second && b->second.second == local) return local;
+    if (has_a) return a->second.second;
+    return has_b ? b->second.second : 0;
 }
 
 // with g_lock held: "local:public,..." for the game's ports whose mapping is known (each its own when the list service
@@ -366,17 +344,17 @@ void Thread() {
 #ifdef _WIN32
     CoInitializeEx(nullptr, COINIT_MULTITHREADED);
 #endif
-    Clock::time_point beat{}, listed{}, asked{}, active_at{}, joined{}, hosting_since{};
+    Clock::time_point beat{}, listed{}, asked{}, active_at{}, hosting_since{};
     std::vector<uint16_t> opened;
     uint32_t opened_for = 0;
     bool was_hosting = false;
-    std::string listed_maps, looked_up;
+    std::string listed_maps;
     std::unique_lock<std::mutex> lock(g_lock);
     for (;;) {
         g_wake.wait_for(lock, std::chrono::milliseconds(500));
         lock.unlock();
         const bool enabled = Enabled();  // takes the UI's lock: not with g_lock held
-        const std::string url = Url(), join = JoinCode();
+        const std::string url = Url();
         lock.lock();
         auto now = Clock::now();
         bool hosting = g_hosting && enabled;
@@ -384,7 +362,6 @@ void Thread() {
         uint32_t local = g_local;
         uint16_t port = g_port, search_port = g_search_port;
         std::vector<uint16_t> ports = g_ports;
-        std::string code = g_code;
         const bool local_lobby = LocalLobby(url);
         const std::string maps = MapsText(ports, local_lobby);
         const bool mapped = local_lobby || MappedPort(port);
@@ -396,10 +373,7 @@ void Thread() {
         lock.unlock();
         if (hosting && !was_hosting) hosting_since = now;
         was_hosting = hosting;
-        if (hosting || searching) {
-            active_at = now;
-            ResolveStun();
-        }
+        if (hosting || searching) active_at = now;
         // the router first, so this PC answers by the time anyone finds it: a host's announcements and a searcher's
         // replies both come back to the game's own ports
         if ((hosting || searching) && !local_lobby) {
@@ -413,6 +387,8 @@ void Thread() {
             RouterPorts(opened, opened_for, false);
             opened.clear();
         }
+        // the STUN servers after the router, so the game's ports ask them through the ports UPnP opened
+        if (hosting || searching) ResolveStun();
         std::string listed_as;
         {
             std::lock_guard<std::mutex> l(g_lock);
@@ -421,7 +397,7 @@ void Thread() {
         // this PC's public address, which hosting lists and every XNADDR carries (xnet.cpp OwnXnAddr): from the list
         // service's answers, the game's own STUN requests, or a STUN server here when the service saw this PC over
         // IPv6; asked again a beat later
-        if ((hosting || searching || !join.empty()) && !local_lobby && !g_public.load() &&
+        if ((hosting || searching) && !local_lobby && !g_public.load() &&
             now - asked > std::chrono::milliseconds(kBeatMs)) {
             asked = now;
             std::string body = Request(url, "GET", std::string("/v1/list?game=") + kGame + "&ver=" + kVersion);
@@ -432,7 +408,7 @@ void Thread() {
         const uint32_t address = local_lobby ? local : g_public.load();
         const std::string addr = at(address, port);
         const std::string with_maps = maps.empty() ? "" : "&maps=" + maps;
-        // off the list first when the address changed, so the new listing keeps the code
+        // off the list when it stops hosting or its address changed
         if (!listed_as.empty() && (!hosting || addr != listed_as)) {
             Request(url, "POST", std::string("/v1/unhost?game=") + kGame + "&ver=" + kVersion + "&addr=" + listed_as);
             LOGI("online: your game %s is no longer listed", listed_as.c_str());
@@ -446,17 +422,13 @@ void Thread() {
         if (hosting && address && ready &&
             (addr != listed_as || maps != listed_maps || now - beat > std::chrono::milliseconds(kBeatMs))) {
             std::string body = Request(url, "POST", std::string("/v1/host?game=") + kGame + "&ver=" + kVersion +
-                                                        "&addr=" + addr + with_maps +
-                                                        (code.empty() ? "" : "&code=" + code));
+                                                        "&addr=" + addr + with_maps);
             beat = now;
             for (const Line& l : Lines(body)) {
                 if (l.word == "ok") {
                     if (addr != listed_as) LOGI("online: your game is listed as %s %s", addr.c_str(), maps.c_str());
                     listed_as = addr;
                     listed_maps = maps;
-                } else if (l.word == "code" && IsCode(l.value)) {
-                    if (l.value != code) LOGI("online: your game's join code is %s", l.value.c_str());
-                    code = l.value;
                 } else if (l.word == "searcher" && l.is_peer) {
                     searchers.push_back(l.peer);
                 }
@@ -477,40 +449,8 @@ void Thread() {
             }
             got = true;
         }
-        // the join box's code: looked up as it changes, then again with every list while searching (which lists this
-        // PC as searching, so the host sends to it)
-        bool join_done = false;
-        Peer join_host{};
-        std::string join_status;
-        if (join != looked_up && join.empty()) join_done = true;
-        if (!join.empty() && !hosting &&
-            (join != looked_up || (searching && now - joined > std::chrono::milliseconds(kListMs)))) {
-            joined = now;
-            int status = 0;
-            std::string body = Request(url, "GET", std::string("/v1/join?game=") + kGame + "&ver=" + kVersion +
-                                                       "&code=" + join + (searching ? searching_as : ""),
-                                       &status);
-            for (const Line& l : Lines(body)) {
-                if (l.word == "you") NotePublic(l.value);
-                else if (l.word == "host" && l.is_peer) join_host = l.peer;
-            }
-            if (join_host.address)
-                join_status = "Found the game with code " + join + ": search in Multiplayer > System Link";
-            else if (status == 404)
-                join_status = "No game has the code " + join + " right now";
-            else
-                join_status = "Can't reach the online game list";
-            if (join != looked_up || !join_host.address)
-                LOGI("online: join code %s: %s", join.c_str(),
-                     join_host.address ? (Ip(join_host.address) + ":" + std::to_string(ntohs(join_host.port))).c_str()
-                                       : join_status.c_str());
-            looked_up = join;
-            join_done = true;
-        }
-        if (join.empty()) looked_up.clear();
         lock.lock();
         g_listed = listed_as;
-        g_code = code;
         if (got) {
             if (hosts.size() != g_hosts.size()) LOGI("online: %zu games listed", hosts.size());
             g_hosts = hosts;
@@ -520,11 +460,6 @@ void Thread() {
             g_searchers = searchers;
         }
         if (!hosting) g_searchers.clear();
-        if (join_done) {
-            g_join_code = join;
-            g_join = join_host;
-            g_join_status = join_status;
-        }
     }
 }
 
@@ -536,11 +471,18 @@ void Start() {
 
 }  // namespace
 
-bool Enabled() {
+bool Offered() {
     if (Url().empty()) return false;
     std::lock_guard<std::recursive_mutex> ui(app::UiLock());
     return app::Get().online_games;
 }
+
+void Choose(bool internet) {
+    if (g_internet.exchange(internet) != internet)
+        LOGI("online: %s", internet ? "Online Play: games are listed on the internet" : "System Link: this network only");
+}
+
+bool Enabled() { return g_internet.load() && Offered(); }
 
 void Ports(uint32_t local, const std::vector<uint16_t>& ports) {
     std::lock_guard<std::mutex> lock(g_lock);
@@ -611,7 +553,8 @@ void NoteMapping(uint16_t local, uint32_t address, uint16_t port, int server) {
     // the other server saw another port for the same one: the router gives each destination its own port, so the
     // mapping a PC lists is not the one another PC would reach; a forwarded port (UPnP) or a virtual LAN still works
     auto& other = g_mapped[1 - server];
-    if (auto it = other.find(local); it != other.end() && it->second.second != port && !g_symmetric) {
+    if (auto it = other.find(local); it != other.end() && it->second.second != port && port != local &&
+                                     it->second.second != local && !g_symmetric) {
         g_symmetric = true;
         LOGW("online: your router gives each destination its own port (UDP %u went out as %u and %u): players outside "
              "your network reach your games only through UPnP or a forwarded port", ntohs(local), ntohs(port),
@@ -626,41 +569,10 @@ std::vector<Peer> PunchTargets() {
     if (g_hosting) {
         out = g_searchers;
     } else if (Clock::now() - g_searched < std::chrono::milliseconds(kSearchMs)) {
-        if (g_join.address) out.push_back(g_join);
-        out.insert(out.end(), g_hosts.begin(), g_hosts.end());
+        out = g_hosts;
     }
     if (out.size() > kMaxPunch) out.resize(kMaxPunch);
     return out;
-}
-
-bool IsCode(const std::string& text) {
-    if (text.size() != 4) return false;
-    for (char c : text)
-        if (!std::strchr(kCodeLetters, std::toupper(static_cast<unsigned char>(c)))) return false;
-    return true;
-}
-
-std::string HostCode() {
-    std::lock_guard<std::mutex> lock(g_lock);
-    return g_hosting && !g_listed.empty() ? g_code : std::string();
-}
-
-Peer JoinHost() {
-    const std::string join = JoinCode();
-    if (join.empty()) return {};
-    std::lock_guard<std::mutex> lock(g_lock);
-    return join == g_join_code ? g_join : Peer{};
-}
-
-std::string JoinStatus() {
-    const std::string join = JoinCode();
-    if (join.empty()) return {};
-    if (Url().empty()) return "Join codes need the online game list, which this build doesn't have yet";
-    if (!Enabled()) return "Join codes need Online games, which are off (the setup screen, or online_games in settings.toml)";
-    std::lock_guard<std::mutex> lock(g_lock);
-    Start();
-    if (join != g_join_code) return "Looking up " + join + "...";
-    return g_join_status;
 }
 
 }  // namespace online
