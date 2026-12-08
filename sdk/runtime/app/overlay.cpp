@@ -1250,6 +1250,9 @@ bool Slider(const char* id, uint32_t& value, int lo, int hi, const char* format)
 
 void Row(const char* label) {
     Rows(true);
+    // mechassault-recomp patch: no table when the window has no room this frame (minimized: a changed display mode
+    // steps aside when the game loses the focus), and a row then crashed in TableNextRow
+    if (!g_rows) return;
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     g_row_top = ImGui::GetCursorScreenPos().y;
@@ -1279,6 +1282,7 @@ void Hint(const char* text) {
 
 void Heading(const char* text) {
     Rows(true);
+    if (!g_rows) return;  // mechassault-recomp patch: as Row
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::Dummy(ImVec2(0, ImGui::GetStyle().ItemSpacing.y));
@@ -1328,6 +1332,7 @@ bool Button(const char* id, const char* label, bool enabled) {
 // mechassault-recomp patch: a muted line under the row before it, wrapped in the name column
 void Note(const char* text) {
     Rows(true);
+    if (!g_rows) return;  // as Row
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     ImGui::PushTextWrapPos(0.0f);

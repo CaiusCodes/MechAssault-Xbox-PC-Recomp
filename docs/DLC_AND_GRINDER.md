@@ -104,9 +104,14 @@ key; `XBE_DLC_SOURCE` stands in for the picker):
   game opened the unimported console-signed pack's `ContentMeta.xbx` and stopped there, and opened the imported
   pack's `ContentMeta.xbx` and then its `Package.ini`, so it accepted it.
 - Setup: the Import button imported the good pack and named the damaged one.
+- The folder picker over the running game, windowed, borderless and fullscreen at a changed resolution: it opens
+  in front, owned by the game (which waits, disabled), and cancelling hands the game back. In fullscreen the game
+  used to minimize as the picker took the focus (a changed display mode steps aside for the desktop), which hid
+  the picker with it and crashed the menu (a row with no table, `app::Row`); now it stays up while the picker is
+  open, and a row skips itself when the menu has no room.
 
-Not yet tested: the Windows folder picker over the running game, real packages (their maps, 'Mechs and game types),
-System Link with one side missing a pack, and the Linux build.
+Not yet tested: real packages (their maps, 'Mechs and game types), System Link with one side missing a pack, and
+the Linux build.
 
 ## System Link with mismatched content
 

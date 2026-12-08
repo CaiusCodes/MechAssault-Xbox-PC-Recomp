@@ -310,7 +310,9 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             if (LOWORD(wp) == WA_INACTIVE) {
                 // a changed display mode steps aside for the desktop, minimized, and comes back on return; not while
                 // handing over to the next instance, which runs in the same mode
-                if (g_mode_changed && !kernel::g_relaunching) {
+                // mechassault-recomp patch: nor for the downloadable content folder picker (F1 > Game), owned by this
+                // window: minimizing it hid the picker with it, leaving the game disabled under nothing to answer
+                if (g_mode_changed && !kernel::g_relaunching && DlcImportStatus().state != DlcStatus::Choosing) {
                     MONITORINFOEXW mi{};
                     mi.cbSize = sizeof(mi);
                     GetMonitorInfoW(MonitorFromWindow(hwnd, MONITOR_DEFAULTTOPRIMARY), &mi);
