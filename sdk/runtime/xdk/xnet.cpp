@@ -20,6 +20,7 @@
 #include <algorithm>
 #include <array>
 #include <cstdlib>
+#include <cstring>
 #include <random>
 #include <string>
 
@@ -148,6 +149,58 @@ bool NoLan() {
 bool NetLog() {
     static const bool on = std::getenv("XBE_NETLOG") != nullptr;
     return on;
+}
+
+// mechassault-recomp patch: XBE_NETLOG=2 also logs each datagram's bytes, and the host call stack of the first send of
+// each size (module+offset): the game DLL exports its functions by guest address (__imp__sub_XXXXXXXX), so the offsets
+// there name the game's functions that sent it (netcode research)
+bool NetDump() {
+    static const bool on = [] {
+        const char* e = std::getenv("XBE_NETLOG");
+        return e && std::atoi(e) >= 2;
+    }();
+    return on;
+}
+void Dump(const char* what, const uint8_t* p, int n) {
+    if (!NetDump() || n <= 0) return;
+    std::string hex;
+    char b[4];
+    for (int i = 0; i < n && i < 512; i++) {
+        std::snprintf(b, sizeof(b), "%02X", p[i]);
+        hex += b;
+        if (i % 4 == 3) hex += ' ';
+    }
+    LOGR("xnet: %s %s", what, hex.c_str());
+}
+void SendStack(int len) {
+#ifdef _WIN32
+    if (!NetDump()) return;
+    static std::mutex m;
+    static std::vector<int> seen;
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (std::find(seen.begin(), seen.end(), len) != seen.end()) return;
+        seen.push_back(len);
+    }
+    void* frames[32];
+    USHORT k = RtlCaptureStackBackTrace(1, 32, frames, nullptr);
+    std::string s;
+    for (USHORT i = 0; i < k; i++) {
+        HMODULE mod = nullptr;
+        char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<LPCSTR>(frames[i]), &mod))
+            GetModuleFileNameA(mod, name, MAX_PATH);
+        const char* base = std::strrchr(name, 0x5C);  // the last backslash
+        char e[128];
+        std::snprintf(e, sizeof(e), " %s+%llX", base ? base + 1 : name,
+                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(frames[i]) - reinterpret_cast<uintptr_t>(mod)));
+        s += e;
+    }
+    LOGR("xnet: send of %d from%s", len, s.c_str());
+#else
+    (void)len;
+#endif
 }
 
 // the F10 join address, resolved when it changes; 0 for none
@@ -316,6 +369,7 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
     }
     if (done < n) LOG_FIRST(10, "xnet: %d byte datagram cut to %d", n, done);
     if (NetLog()) LOGR("xnet: %X got %d from %s", sock, n, Addr(src).c_str());
+    Dump("in ", buf.data(), n);
     uint32_t peer = src.sin_addr.s_addr;
     LearnXnAddr(peer, buf.data(), n);
     if (peer != g_local && (!Private(peer) || NoLan())) {
@@ -395,6 +449,8 @@ int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
 int Send(uint32_t sock, SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
     int n = SendOnce(s, data, len, to);
     if (NetLog()) LOGR("xnet: %X sent %d of %d to %s", sock, n, len, to ? Addr(*to).c_str() : "its peer");
+    Dump("out", data, len);
+    SendStack(len);
     if (n < 0) LOG_FIRST(20, "xnet: send %X failed (%d)", sock, WSAGetLastError());
     return n;
 }

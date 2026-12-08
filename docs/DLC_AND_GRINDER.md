@@ -131,22 +131,16 @@ everyone to have the pack. The port's own rule (same port version to see a game)
 - Game type 6 on `GRI_Colosseum` and `GRI_RiverCity`. Multiplayer > Local Xbox only: the New Game list (0x93A30)
   skips type 6 unless the session mode (`0x1CB280()` +0x35C) is 2, Local Xbox (1 is Xbox Live; 0x1C3F50 treats mode
   2 as host without a network). Local Xbox is one console and two players; System Link takes up to 8, 2 per console.
-- Whether it would work over System Link depends on how the game keeps machines in step, not tested. The signs
-  point to every machine running the same simulation: the network library has a lock-step message queue
-  (`nal\Src\Messaging\LockStepMessageQueue.cpp`), and the host picks a random seed (`rseed` session property,
-  0x1CC848) that every machine reads at mission start (0x1C75F0, from 0x1CDB36). If so, each machine runs the AI
-  itself from the same seed and inputs, and Grinder's enemies would match without new network code.
+- Measured since (`MULTIPLAYER_PLAN.md`): System Link is not lock-step. Each PC sends only its own 'Mech's state,
+  5 times a second, so computer-controlled enemies are not shared: let through on System Link, each PC would run
+  its own waves. 4-player Grinder needs the host to run the enemies and send their state on a channel of the
+  port's own. The test below still shows how its waves, lives and end of game take network players.
 - Test: a `[[hook]]` that lets type 6 through at 0x93A4D (`cmp esi, 6`), a game code rebuild, then
-  `scripts/run2.ps1` with a host and a join script on Grinder, Colosseum: the enemy 'Mechs must stand in the same
-  places on both screens through several waves; then 3 and 4 instances.
-- Risks: Grinder's waves, lives and end of game may assume one or two players. If the game is lock-step, anything
-  that differs between machines desyncs it; `sdk/runtime/xdk/crt_math.cpp` computes sin, cos, pow and the rest with
-  the host's C library, which can differ in the last bit between Windows (MSVC) and Linux (glibc). That applies to
-  System Link today too: a Windows and a Linux player have not played together yet.
+  `scripts/run2.ps1` with a host and a join script on Grinder, Colosseum.
+- Risks: Grinder's waves, lives and end of game may assume one or two players.
 
 ## Plan
 
 1. Import DLC: built (above). Left: test with real packages, then System Link with one side missing one (a second
    instance uses `hdd2`, so it has none). Maybe a setup row on Linux too. Never bundle content.
-2. Grinder over System Link: the two-instance test above before promising it. If enemies stay in step, show Grinder
-   in System Link's game types (and check its player count, waves and end of game with more players).
+2. Grinder over System Link: see `MULTIPLAYER_PLAN.md` (host-run enemies; the test above first).
