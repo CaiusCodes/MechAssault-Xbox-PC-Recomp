@@ -136,6 +136,24 @@ const Folders& Paths();
 std::filesystem::path SavesDir();
 // the player's choice; an empty path or the default goes back to Paths().saves
 void SetSavesDir(const std::filesystem::path& dir);
+// mechassault-recomp patch: the player's own downloadable content (app/dlc.cpp, core/dlc_import.h). ContentDir is
+// T:\$C (E:\TDATA\<title ID>\$C) of the hard disk kept in saves, an instance's beside it with its number
+std::filesystem::path ContentDir(const std::filesystem::path& saves);
+struct DlcStatus {
+    enum State { Idle, Choosing, Checking, Copying, Done, Failed } state = Idle;
+    float fraction = 0;  // of Checking or Copying
+    std::string line;    // UTF-8, for the player: what it is doing, what it did or what went wrong
+};
+// checks what source holds and copies the good packs into ContentDir(saves), on its own thread; an empty source asks
+// for a folder first (Windows: a folder picker owned by the window owner, which may be null; elsewhere the dlc folder
+// beside the executable). Nothing happens while one is running
+void StartDlcImport(const std::filesystem::path& source, const std::filesystem::path& saves, void* owner);
+DlcStatus DlcImportStatus();
+bool DlcImportBusy();
+void StopDlcImport();  // cancels a running one and waits a little for it
+// what ContentDir(saves) holds, for the player ("2 packs: ..."), empty for none; read again after an import or when
+// reread
+std::string DlcInstalledLine(const std::filesystem::path& saves, bool reread = false);
 struct GameFiles;
 // first-run setup (setup.cpp), an installer window: imports the game into Paths().game, finds it (FindGame) into game
 // unless have_game, builds the game code, applies the extras the player ticked; false when the player quit

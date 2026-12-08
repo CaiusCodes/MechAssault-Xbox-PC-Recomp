@@ -37,7 +37,34 @@ std::vector<std::string> BugState();
 
 namespace {
 
-// the F1 menu's game tabs: Controls, then Gameplay (field of view, language, the campaign unlock)
+// the player's own downloadable content, imported into the save location's hard disk (app/dlc.cpp): the Xbox Live
+// packs can't ship with the port, so each player brings their own, as with the game itself (GitHub issue #8)
+void DlcRow() {
+    const bool busy = app::DlcImportBusy();
+    const app::DlcStatus st = app::DlcImportStatus();
+    std::string label = "Import...";
+    if (busy && st.state == app::DlcStatus::Choosing) label = "Choosing...";
+    else if (busy) label = (st.state == app::DlcStatus::Copying ? "Copying " : "Checking ") +
+                           std::to_string(int(st.fraction * 100.0f)) + "%";
+    app::Row("Downloadable content");
+    if (app::Button("##dlc", label.c_str(), !busy)) app::StartDlcImport({}, app::SavesDir(), app::Window());
+#ifdef _WIN32
+    app::Hint("Packs you downloaded on an Xbox: maps, 'Mechs and game types. Choose the folder that holds them, from "
+              "the Xbox's hard disk (E:\\TDATA\\4D530017) or a backup. Each pack is checked, then copied into your "
+              "saves. Multiplayer lists them from the next time you open it.");
+#else
+    app::Hint("Packs you downloaded on an Xbox: maps, 'Mechs and game types. Put them in the dlc folder beside "
+              "MechAssault (the Xbox's E:\\TDATA\\4D530017 folder, or its packs), then choose Import. Multiplayer lists "
+              "them from the next time you open it.");
+#endif
+    // what it is doing or did, else what is there
+    std::string line = st.state != app::DlcStatus::Idle ? st.line
+                                                        : app::DlcInstalledLine(app::SavesDir(), ImGui::IsWindowAppearing());
+    if (line.empty()) line = "None imported yet";
+    app::Note(line.c_str());
+}
+
+// the F1 menu's game tabs: Controls, then Gameplay (field of view, language, the campaign unlock, downloadable content)
 void GameMenu() {
     mechassault::MouseMenu();
     if (app::MenuPage("Graphics")) {
@@ -66,6 +93,7 @@ void GameMenu() {
     if (app::Toggle("##unlock", mechassault::g_unlock_campaign)) app::Save();
     app::Hint("Every mission and movie in the campaign's Select Mission, from the next visit to it. It is saved in your "
               "profile as you play on.");
+    DlcRow();
 }
 
 // keyboard and mouse buttons (rebindable), then a test script's presses when XBE_PAD_SCRIPT is set

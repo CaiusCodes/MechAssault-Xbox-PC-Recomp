@@ -22,6 +22,10 @@ bool Toggle(const char* id, bool& value);                                       
 // mechassault-recomp patch: a < name > picker over names (the arrows, left and right step it; A or a click opens
 // the list); index is the chosen name's
 bool Pick(const char* id, int& index, const char* const* names, int count);
+// mechassault-recomp patch: a button filling the control column (true when pressed; off: dimmed, never pressed), and
+// a muted line of text under the row before it
+bool Button(const char* id, const char* label, bool enabled = true);
+void Note(const char* text);
 // the game's page: true on that page ("Display", "Graphics", "Game" or "Gameplay", "Controls", "Network"), its rows
 // open; EndMenuPage closes nothing now and is kept for the game's code
 bool MenuPage(const char* name);

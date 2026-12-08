@@ -30,6 +30,7 @@
 #include <vector>
 
 #include "app/app.h"
+#include "core/dlc_import.h"
 #include "core/game_import.h"
 #include "core/input.h"
 #include "core/log.h"
@@ -96,6 +97,7 @@ enum Hit {
     kLanguage,   // mechassault-recomp patch: GameInfo::languages, a click steps to the next
     kBrowseSaves,  // mechassault-recomp patch: the save location's Browse and Default
     kDefaultSaves,
+    kImportDlc,  // mechassault-recomp patch: the player's own downloadable content (app/dlc.cpp)
     kExtraGame,  // GameInfo::extras from here
 };
 
@@ -136,6 +138,8 @@ struct State {
     std::vector<bool> game_extras;
     size_t language = 0;  // mechassault-recomp patch: index in GameInfo::languages
     fs::path saves;       // mechassault-recomp patch: the save location (SavesDir), written when Play is pressed
+    fs::path dlc_saves;   // mechassault-recomp patch: the save location the last DLC import went to
+    DlcStatus::State dlc_state = DlcStatus::Idle;  // as last drawn
     uint64_t compiler_bytes = 0;
     bool shortcut_made = false;
 
@@ -331,8 +335,12 @@ void Bar(HDC dc, int x, int& y, int right, double frac, const std::wstring& left
 
 bool Busy() { return g->step == Step::Checking || g->step == Step::Importing || g->step == Step::Building; }
 
+// mechassault-recomp patch: the extras' rows: fullscreen, the shortcut, the game's, the language, the save location and
+// downloadable content
+int ExtraRows() { return 4 + int(kGame.extras.size()) + (kGame.languages.empty() ? 0 : 1); }
+
 bool CanPlay() {
-    if (Busy()) return false;
+    if (Busy() || DlcImportBusy()) return false;
     if (g->tab == Tab::Play) return g->step == Step::Ready;
     if (g->tab == Tab::Game)
         return g->step == Step::Ready || g->source == Source::Ok || g->source == Source::Imported;
@@ -405,7 +413,7 @@ void PaintGame(HDC dc, int x, int y, int right) {
 
     Label(dc, x, y, right, L"Optional extras · applied when you press Play");
     top = y;
-    int rows = 3 + int(kGame.extras.size()) + (kGame.languages.empty() ? 0 : 1);
+    int rows = ExtraRows();
     h = S(16) + rows * S(46) - S(4);
     Box(dc, {x, top, right, top + h}, kCard, kLineHi);
     cy = top + S(14);
@@ -440,8 +448,36 @@ void PaintGame(HDC dc, int x, int y, int right) {
         std::wstring where = custom ? g->saves.wstring() : L"Default: resources\\saves beside " + name + L".exe";
         Text(dc, {tx, cy + S(21), inr - buttons - S(12), cy + S(40)}, where, g->fonts.caption, kAsh,
              DT_LEFT | DT_PATH_ELLIPSIS);
-        Button(dc, kBrowseSaves, {inr - bw, cy - S(2), inr, cy + S(30)}, L"Browse…", can);
-        if (custom) Button(dc, kDefaultSaves, {inr - 2 * bw - gap, cy - S(2), inr - bw - gap, cy + S(30)}, L"Default", can);
+        bool dlc_busy = DlcImportBusy();
+        Button(dc, kBrowseSaves, {inr - bw, cy - S(2), inr, cy + S(30)}, L"Browse…", can && !dlc_busy);
+        if (custom)
+            Button(dc, kDefaultSaves, {inr - 2 * bw - gap, cy - S(2), inr - bw - gap, cy + S(30)}, L"Default",
+                   can && !dlc_busy);
+    }
+    cy += S(46);
+    // mechassault-recomp patch: the player's own downloadable content (GitHub issue #8), copied into the save
+    // location's hard disk as soon as it is chosen; the line under it says what is there, or what the import is doing
+    {
+        int tx = in + S(18) + S(12), bw = S(96);
+        bool busy = DlcImportBusy();
+        DlcStatus st = DlcImportStatus();
+        Text(dc, {tx, cy, inr - bw - S(12), cy + S(22)}, L"Downloadable content", g->fonts.body, can ? kBone : kAsh);
+        std::wstring line;
+        COLORREF c = kAsh;
+        if (busy && st.state != DlcStatus::Choosing) {
+            line = Wide(st.line) + L"  " + std::to_wstring(int(st.fraction * 100.0f)) + L"%";
+        } else if (st.state == DlcStatus::Done || st.state == DlcStatus::Failed) {
+            line = Wide(st.line);
+            c = st.state == DlcStatus::Failed ? kBad : kGoodText;
+        } else if (std::string in = DlcInstalledLine(g->saves); !in.empty()) {
+            line = Wide(in) + L" · in your saves";
+            c = kGoodText;
+        } else {
+            line = L"Packs you downloaded on an Xbox: maps, 'Mechs and game types";
+        }
+        Text(dc, {tx, cy + S(21), inr - bw - S(12), cy + S(40)}, line, g->fonts.caption, c);
+        Button(dc, kImportDlc, {inr - bw, cy - S(2), inr, cy + S(30)}, busy ? L"Checking…" : L"Import…",
+               can && !busy);
     }
 }
 
@@ -706,6 +742,17 @@ void ApplyExtras() {
     if (!kGame.languages.empty()) s.language = kGame.languages[g->language].xc;
     Save();
     SetSavesDir(g->saves);  // mechassault-recomp patch
+    // mechassault-recomp patch: downloadable content imported before the save location changed goes along with it
+    if (!g->dlc_saves.empty() && ContentDir(g->dlc_saves) != ContentDir(g->saves)) {
+        std::vector<dlcimport::Package> in = dlcimport::Installed(ContentDir(g->dlc_saves), g->profile->title_id);
+        gameimport::Progress progress;
+        std::string error;
+        if (!in.empty() && !dlcimport::Import(in, ContentDir(g->saves), g->profile->title_id, progress, error))
+            LOGE("Setup: the downloadable content could not go to the new save location: %s", error.c_str());
+        else if (!in.empty())
+            LOGR("Setup: %zu downloadable content pack(s) copied to the new save location", in.size());
+        g->dlc_saves = g->saves;
+    }
     LOGR("Setup: saves in %s", gameimport::Utf8(SavesDir()).c_str());
     if (g->shortcut && !g->shortcut_made) g->shortcut_made = MakeShortcut();
     LOGR("Setup: extras: %s, shortcut %d, delete compiler %d", g->fullscreen ? "fullscreen" : "windowed",
@@ -812,12 +859,24 @@ void OnClick(int h) {
             Choose(Pick(g->hwnd, true));
             break;
         case kBrowseSaves:  // mechassault-recomp patch
-            if (!Busy() && g->step != Step::Ready)
+            if (!Busy() && g->step != Step::Ready && !DlcImportBusy())
                 if (fs::path p = Pick(g->hwnd, true, L"Choose where to keep saved games and profiles"); !p.empty())
                     g->saves = p;
             break;
         case kDefaultSaves:
-            if (!Busy() && g->step != Step::Ready) g->saves = Paths().saves;
+            if (!Busy() && g->step != Step::Ready && !DlcImportBusy()) g->saves = Paths().saves;
+            break;
+        case kImportDlc:  // mechassault-recomp patch; XBE_DLC_SOURCE (tests) names the folder in place of asking
+            if (!Busy() && g->step != Step::Ready && !DlcImportBusy()) {
+                const char* test = std::getenv("XBE_DLC_SOURCE");
+                fs::path p = test && *test ? fs::u8path(test)
+                                           : Pick(g->hwnd, true, L"Choose the folder with your downloaded content "
+                                                                 L"(TDATA\\4D530017, $C or one pack)");
+                if (!p.empty()) {
+                    StartDlcImport(p, g->saves, g->hwnd);
+                    g->dlc_saves = g->saves;
+                }
+            }
             break;
         case kClose:
             Close();
@@ -850,7 +909,13 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         case WM_ERASEBKGND:
             return 1;
         case WM_TIMER:
-            if (Busy()) Redraw();
+            if (Busy() || DlcImportBusy()) Redraw();
+            // mechassault-recomp patch: a downloadable content import that has ended; one that failed says why
+            if (DlcStatus st = DlcImportStatus(); st.state != g->dlc_state) {
+                g->dlc_state = st.state;
+                Redraw();
+                if (st.state == DlcStatus::Failed) MessageBoxW(hwnd, Wide(st.line).c_str(), kGame.title, MB_ICONWARNING);
+            }
             if (GetForegroundWindow() == hwnd) PollController();
             return 0;
         case WM_MOUSEMOVE: {
@@ -983,7 +1048,7 @@ bool RunSetup(const gameimport::Profile& profile, GameFiles& game, bool have_gam
     MakeFonts();
     DWORD style = WS_OVERLAPPED | WS_CAPTION | WS_SYSMENU | WS_MINIMIZEBOX;
     // mechassault-recomp patch: taller by a row for each extra past the four the layout was drawn for
-    int rows = 3 + int(kGame.extras.size()) + (kGame.languages.empty() ? 0 : 1);
+    int rows = ExtraRows();
     RECT r{0, 0, S(kWidth), S(kHeight + 46 * std::max(0, rows - 4))};
     AdjustWindowRectExForDpi(&r, style, FALSE, WS_EX_ACCEPTFILES, state.dpi);
     int w = r.right - r.left, h = r.bottom - r.top;
@@ -1019,6 +1084,7 @@ bool RunSetup(const gameimport::Profile& profile, GameFiles& game, bool have_gam
         DispatchMessageW(&msg);
     }
     state.progress.cancel = true;
+    if (DlcImportBusy()) StopDlcImport();  // mechassault-recomp patch: closed while one was running
     if (!state.result) CancelGameCodeBuild();
     Join();
     JoinGameCodeBuild();

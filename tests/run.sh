@@ -4,6 +4,16 @@ set -e
 cd "$(dirname "$0")/.."
 c++ -std=c++20 -O1 -Isdk/runtime tests/frame_stats_test.cpp sdk/runtime/core/frame_stats.cpp -o /tmp/frame_stats_test -lpthread
 /tmp/frame_stats_test
+# downloadable content import: made-up packs (make_dlc.py), no game files needed
+T=$(mktemp -d)
+C="$T/src/E/TDATA/4D530017/\$C"
+python3 tests/make_dlc.py "$C" >/dev/null
+python3 tests/make_dlc.py "$C" --offer 0xF1 --damage >/dev/null
+python3 tests/make_dlc.py "$T/src/E/TDATA/4D530004/\$C" --title 4D530004 >/dev/null
+mkdir -p "$T/src/E/TDATA/4D530017/\$U/0001"
+c++ -std=c++20 -O1 -Isdk/runtime tests/dlc_import_test.cpp sdk/runtime/core/dlc_import.cpp sdk/runtime/kernel/crypto.cpp -o "$T/dlc_import_test"
+"$T/dlc_import_test" "$T/src" "$T/hdd"
+rm -rf "$T"
 # game import: needs a folder with the game's default.xbe (GAME_DIR, default /home/claude/game); builds small
 # images from a subset with make_xiso.py
 GAME_DIR=${GAME_DIR:-/home/claude/game}

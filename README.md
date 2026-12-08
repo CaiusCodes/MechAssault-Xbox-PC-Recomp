@@ -44,6 +44,7 @@ Free and open-source.
 - **System Link:** over a home network, or online with a virtual LAN or direct address ([how to play online](docs/multiplayer.md))
 - **Unlock the whole campaign:** every mission and movie playable from Select Mission
 - **Three languages:** text and speech in English, Français and Deutsch
+- **Downloadable content:** import the multiplayer maps, 'Mechs and game types you downloaded on your own Xbox, from setup or F1 > Game (none is included)
 
 ## Screenshots
 

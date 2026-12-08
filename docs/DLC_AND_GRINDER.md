@@ -2,7 +2,8 @@
 
 Research for [issue #8](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/8): the Xbox Live content,
 and Grinder with more than two players. Rev 1 (`default.xbe` 2003-08-08) addresses throughout. Read from the game's
-code (`scripts/rev1/xdis2.py`); nothing here was run with real downloaded content, and no content files were used.
+code (`scripts/rev1/xdis2.py`). The importer (below) was tested with made-up packages (`tests/make_dlc.py`); nothing
+here was run with real downloaded content yet, and no content files were used.
 
 ## What was released
 
@@ -23,12 +24,16 @@ closed on 15 April 2010, so the only copies left are on players' own consoles an
 Title ID `4D530017`; `T:` is `E:\TDATA\4D530017`. Each package is a folder `T:\$C\<offering ID, 16 hex digits>\`
 holding `ContentMeta.xbx`, `Package.ini` and the package's files.
 
-- `XFindFirstContent("T:\")` 0x23D350 / `XFindNextContent` 0x23D49D list the `$C` folders. They check nothing.
+- `XFindFirstContent("T:\")` 0x23D350 / `XFindNextContent` 0x23D49D list the `$C` folders whose header region flags
+  (`ContentMeta.xbx` +0x30) share a bit with the console's game region (0x23D2D6; the game passes its region at
+  0xCB0C4). They check no signatures. The scan runs on entering multiplayer (0xCB040 -> 0x21EB10), so a package
+  added while the game runs shows from the next time the player opens Multiplayer.
 - The package manager (`mgCore\Packages`, singleton 0x21E9B0, scan 0x21EB10) opens each one with
   `XLoadContentSignatures` 0x18DAE, which checks the `ContentMeta.xbx` header: key = HMAC-SHA1(XboxHDKey, title ID)
   (0x18A8B), signature = HMAC-SHA1(key, header from 0x14) (0x18AAA), stored in the header's first 20 bytes. The
   XboxHDKey is the console's own, so a package downloaded on one Xbox fails on another until re-signed.
-- Every other file is then checked against its signature in `ContentMeta.xbx` (0x21E510), and `Package.ini` is read:
+- The files the game reads are checked against their signatures in `ContentMeta.xbx` as it reads them (0x21E510),
+  not the whole package up front, and `Package.ini` is read:
   `[PackageInfo]` VersionNumber, PackageNumber, and a `common` file list (0x21F0D0).
 - A package that passes sets bit PackageNumber-1 of a 64-bit installed mask (0x21EE80, read by 0x21E1B0). One that
   fails goes on the list behind "The downloaded content listed below appears to be damaged".
@@ -38,6 +43,21 @@ holding `ContentMeta.xbx`, `Package.ini` and the package's files.
   Skirmish, their team versions and Soccer need a package numbered 9 or more; Assault (probably "Take It") and
   CheckIt 14 or more; Capture the Flag and the disc's modes need none (CTF's maps are all downloaded ones).
 
+`ContentMeta.xbx`, little endian (read from Rev 1's XAPI; some community notes say big endian, which is wrong here):
+
+| Offset | Field |
+|---|---|
+| 0x00 | signature, 20 bytes: HMAC-SHA1(HMAC-SHA1(XboxHDKey, title ID as 4 LE bytes), file[0x14 .. header size]) |
+| 0x14 | `XCSF` |
+| 0x18 / 0x1C / 0x20 | header size (0x88), content type, flags (bit 0: download finished) |
+| 0x24 / 0x28 / 0x2C / 0x30 | title ID, offering ID low and high, region flags |
+| 0x34 / 0x50 / 0x6C | sections, each {offset, length, SHA-1}: names (UTF-16 ini, `[EN]` or `[Default]` `Name=`), table of contents, unused |
+
+Table of contents: u32 N, u32 M, u32 tree offset, N 20-byte signatures, M {size, offset}, then a binary tree of file
+names from the tree offset: {u16 left, u16 right, u16 ranges, u16 name length, u32 file size, ranges x {u32 start,
+u32 size}, ranges x u16 signature index, name}; 0 is no child. Signature index i < M points into the table, i >= M at
+data + 0xC + i x 20. Each is a plain SHA-1 of that range of the file.
+
 Rev 1 is the Xbox Live update build, so every downloadable game type is already in its code and no title update
 (`$U`) is needed. The 2002 disc got this code only through that update.
 
@@ -45,10 +65,48 @@ Rev 1 is the Xbox Live update build, so every downloadable game type is already 
 
 - The file system already reaches it: `T:\$C\...` is `hdd\E\TDATA\4d530017\$C\...` (`sdk/runtime/kernel/files.cpp`).
 - The port's XboxHDKey (kernel export 323, `sdk/runtime/kernel/xboxkrnl.cpp`) is 16 zero bytes. A package copied
-  from a console would fail the header check and show as damaged. Re-signing it for the zero key makes it valid:
-  only the header's 20-byte signature changes; the files and their hashes stay as they were.
+  from a console fails the header check and is ignored. Re-signing it for the zero key makes it valid: only the
+  header's signature changes; the files and their hashes stay as they were.
+- The port reports game region 1 (North America) in English and 4 (Europe) in French or German
+  (`GameRegion()` in `xboxkrnl.cpp`), so a North American package would vanish in French and a European one in
+  English. The importer adds both bits to the region flags before signing.
 - Signature checks run in the recompiled XAPI with the port's `XcHMAC`, as the save game signatures already do.
 - The in-game "Download Content" entry starts `D:\Downloader.xbe` over Xbox Live, which the port hides.
+
+## Import (built)
+
+Two ways in, both on a background thread so the window keeps drawing:
+
+- Setup (Windows): a "Downloadable content" row under the save location, with an Import... button and the packs
+  already imported. Play waits until an import finishes. If the save location changes afterwards, the imported packs
+  are copied to the new one.
+- F1 menu, Game page: a "Downloadable content" row with an Import... button, progress, the result, and the packs
+  imported. On Windows it opens a folder picker; on Linux and the Steam Deck it reads a `dlc` folder beside the game
+  (created, with a message, if empty), since there is no picker over the game there.
+
+The importer (`sdk/runtime/core/dlc_import.cpp`, platform-neutral; `sdk/runtime/app/dlc.cpp` runs it):
+
+1. Finds packages under the chosen folder: a `TDATA\4D530017` folder, a `$C` folder, a single package folder, or
+   anything up to 5 levels above them. A folder with `ContentMeta.xbx` is a package. Packages for other titles and
+   `$U` title updates are counted and left out.
+2. Checks each fully: the table of contents' hash, then every file's size and range hashes. Not the header signature,
+   which is the old console's. A damaged package is left out and named with its first problem.
+3. Copies the good ones to `hdd\E\TDATA\4d530017\$C\<offering ID>` (`hdd2...` for a second instance) through a
+   temporary folder, adds both region bits, re-signs the header for the port's key, and swaps it in (an older copy
+   of the same pack is replaced). The chosen folder is never changed.
+
+Tested (Windows, made-up packages from `tests/make_dlc.py`, one good, one damaged, one signed with a fake console
+key; `XBE_DLC_SOURCE` stands in for the picker):
+
+- `tests/dlc_import_test.cpp` (in `tests/run.sh`): finding, damage, other titles, `$U`, signature and region after
+  import, source untouched, no temporary folders left, re-import in place and replacing an older copy.
+- In game with `XBE_OPENLOG=1`: F1 import kept the good pack and left out the damaged one. On entering Multiplayer the
+  game opened the unimported console-signed pack's `ContentMeta.xbx` and stopped there, and opened the imported
+  pack's `ContentMeta.xbx` and then its `Package.ini`, so it accepted it.
+- Setup: the Import button imported the good pack and named the damaged one.
+
+Not yet tested: the Windows folder picker over the running game, real packages (their maps, 'Mechs and game types),
+System Link with one side missing a pack, and the Linux build.
 
 ## System Link with mismatched content
 
@@ -83,10 +141,7 @@ everyone to have the pack. The port's own rule (same port version to see a game)
 
 ## Plan
 
-1. Import DLC: Windows setup gets an Import DLC option; Linux and the Steam Deck pick up a `dlc` folder beside the
-   game at launch. Accept a `TDATA\4D530017` folder, a `$C` folder or single package folders; keep packages whose
-   `ContentMeta.xbx` names title 4D530017 and whose files match their hashes; copy them to
-   `hdd\E\TDATA\4d530017\$C\`, re-sign the header for the port's key, skip `$U`. Never bundle content. Test with a
-   real package, then System Link with one side missing it.
+1. Import DLC: built (above). Left: test with real packages, then System Link with one side missing one (a second
+   instance uses `hdd2`, so it has none). Maybe a setup row on Linux too. Never bundle content.
 2. Grinder over System Link: the two-instance test above before promising it. If enemies stay in step, show Grinder
    in System Link's game types (and check its player count, waves and end of game with more players).

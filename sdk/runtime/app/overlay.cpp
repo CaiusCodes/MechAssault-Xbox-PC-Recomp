@@ -1302,6 +1302,42 @@ bool Pick(const char* id, int& index, const char* const* names, int count) {
     return Choice<int>(id, index, items);
 }
 
+// mechassault-recomp patch: a button filling the control column, its label in the middle (dimmed when off: it then
+// does nothing)
+bool Button(const char* id, const char* label, bool enabled) {
+    const float em = ImGui::GetFontSize(), h = ImGui::GetFrameHeight();
+    const float w = std::max(ImGui::GetContentRegionAvail().x, 4.0f * h);
+    const ImVec2 a = ImGui::GetCursorScreenPos(), z(a.x + w, a.y + h);
+    const bool pressed = ImGui::InvisibleButton(id, ImVec2(w, h)) && enabled;
+    FocusIfFirst();
+    const bool hovered = ImGui::IsItemHovered() && enabled;
+    ImDrawList* d = ImGui::GetWindowDrawList();
+    d->AddRectFilled(a, z, IM_COL32(255, 255, 255, hovered ? 26 : 15), 0.2f * em);
+    if (enabled) d->AddRect(a, z, ImGui::GetColorU32(ImVec4(CurrentLook().accent.x, CurrentLook().accent.y,
+                                                             CurrentLook().accent.z, hovered ? 0.8f : 0.45f)),
+                            0.2f * em, 0, std::max(1.0f, 0.06f * em));
+    ImGui::RenderNavHighlight(ImRect(a, z), ImGui::GetItemID());
+    const ImVec2 ts = ImGui::CalcTextSize(label);
+    d->PushClipRect(a, z, true);
+    d->AddText(ImVec2(std::max(a.x + (w - ts.x) * 0.5f, a.x + 0.4f * em), a.y + (h - ts.y) * 0.5f),
+               ImGui::GetColorU32(enabled ? ImGuiCol_Text : ImGuiCol_TextDisabled), label);
+    d->PopClipRect();
+    return pressed;
+}
+
+// mechassault-recomp patch: a muted line under the row before it, wrapped in the name column
+void Note(const char* text) {
+    Rows(true);
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::PushTextWrapPos(0.0f);
+    ImGui::PushStyleColor(ImGuiCol_Text, Rgba(181, 169, 165, 1.0f));
+    ImGui::TextUnformatted(text);
+    ImGui::PopStyleColor();
+    ImGui::PopTextWrapPos();
+    ImGui::TableNextColumn();
+}
+
 bool MenuOpen() { return g_menu.load(std::memory_order_relaxed); }
 void ToggleMenu() {
     g_menu = !g_menu;
