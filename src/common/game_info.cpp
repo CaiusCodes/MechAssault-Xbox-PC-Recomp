@@ -31,7 +31,7 @@ extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
 bool DatagramOk(uint16_t port, const uint8_t* data, int size);  // src/common/datagram_check.cpp
 const char* OnlineCompat();  // src/common/online_games.cpp
 std::vector<uint8_t> MakeSearch();
-bool AnswerSearch(const uint8_t* search, int size, std::vector<uint8_t>& announcement);
+bool AnswerSearch(const uint8_t* search, int size, uint32_t host, std::vector<uint8_t>& announcement);
 extern uint32_t g_draw_distance;
 extern bool g_unlock_campaign;  // src/game/campaign.cpp
 void UpdatePrompts();          // src/game/prompts.cpp

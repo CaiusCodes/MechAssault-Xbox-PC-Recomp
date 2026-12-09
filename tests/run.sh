@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 c++ -std=c++20 -O1 -Isdk/runtime tests/frame_stats_test.cpp sdk/runtime/core/frame_stats.cpp -o /tmp/frame_stats_test -lpthread
 /tmp/frame_stats_test
 # Online Play's games list hooks (no game data)
-c++ -std=c++20 -O1 -Isrc tests/online_games_test.cpp src/common/online_games.cpp -o /tmp/online_games_test
+c++ -std=c++20 -O1 -Isrc tests/online_games_test.cpp src/common/online_games.cpp src/common/datagram_check.cpp -o /tmp/online_games_test
 /tmp/online_games_test
 # downloadable content import: made-up packs (make_dlc.py), no game files needed
 T=$(mktemp -d)

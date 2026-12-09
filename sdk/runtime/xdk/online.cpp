@@ -509,8 +509,11 @@ bool Service(Room& room, const Info& info) {
         }
         // listed again only when it changed: each costs the server a write
         std::vector<uint8_t> fitted = announcement;
-        if (!announcement.empty() && app::kGame.answer_search(room.search.data(), int(room.search.size()), fitted) &&
-            fitted != room.listed) {
+        if (announcement.empty()) {
+        } else if (!app::kGame.answer_search(room.search.data(), int(room.search.size()), g_standin, fitted)) {
+            LOG_FIRST(5, "online: your game's announcement (%zu bytes) is not in the game's own shape: not listed",
+                      announcement.size());
+        } else if (fitted != room.listed) {
             room.listed = fitted;
             room.announced = now;
             room.signal->Send({{"type", "beacon"}, {"port", port}, {"data", Base64Url(announcement)}});
@@ -691,7 +694,7 @@ void Send(uint16_t src_port, uint32_t address, uint16_t port, const uint8_t* dat
         return;
     }
     for (Game& g : answers) {
-        if (app::kGame.answer_search && app::kGame.answer_search(data, size, g.announcement))
+        if (app::kGame.answer_search && app::kGame.answer_search(data, size, g.addr, g.announcement))
             xnet::Inject(port, g.addr, g.port, g.announcement.data(), int(g.announcement.size()));
         else
             LOG_FIRST(5, "online: a listed announcement (%zu bytes) does not answer the title's search (%d bytes)",
