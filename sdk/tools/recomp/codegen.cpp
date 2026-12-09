@@ -237,7 +237,9 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
                 if (t == next) {  // call $+5 only pushes eip
                     Line(Fmt("\tX86_PUSH32(0x%Xu);", next));
                 } else if (an_.functions.count(t)) {
-                    Line(Fmt("\tX86_PUSH32(0x%Xu); %s(ctx, base);", next, FuncName(t).c_str()));
+                    // mechassault-recomp patch: the return address check (cpu/x86_ops.h)
+                    Line(Fmt("\tX86_PUSH32(0x%Xu); X86_CALL_IN(0x%Xu); %s(ctx, base); X86_CALL_OUT();", next, next,
+                             FuncName(t).c_str()));
                 } else {
                     Line(Fmt("\tX86_PUSH32(0x%Xu); x86_icall(ctx, base, 0x%Xu);", next, t));
                 }
@@ -289,7 +291,7 @@ void CodeGen::EmitInsn(uint32_t va, const ZydisDecodedInstruction& in, const Zyd
         }
         case ZYDIS_MNEMONIC_RET: {
             uint32_t n = in.operand_count_visible && ops[0].type == ZYDIS_OPERAND_TYPE_IMMEDIATE ? uint32_t(ops[0].imm.value.u) : 0;
-            Line(Fmt("\tctx.esp += %u; return;", 4 + n));
+            Line(Fmt("\tX86_RET_CHECK(0x%Xu); ctx.esp += %u; return;", va, 4 + n));  // mechassault-recomp patch
             pending_.valid = false;
             return;
         }

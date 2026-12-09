@@ -24,6 +24,12 @@ struct alignas(64) X86Context {
     uint32_t thread_handle;
     uint32_t last_icall;
     void* host;
+    // mechassault-recomp patch: the return address each guest call pushed, kept in host memory the guest cannot write
+    // (X86_CALL_IN, x86_icall); a guest ret checks the address it takes off the stack against the newest
+    // (X86_RET_CHECK), so a call's return address overwritten on the guest stack (a buffer overrun) is caught before
+    // the caller runs on. ret_cap entries (none: nothing checked); deeper calls are counted, not kept
+    uint32_t* ret_stack;
+    uint32_t ret_cap, ret_depth;
 };
 
 using X86Func = void(X86Context& __restrict ctx, uint8_t* base);

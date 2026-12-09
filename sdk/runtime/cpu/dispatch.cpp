@@ -15,6 +15,7 @@
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
+#include <cstring>
 #include <filesystem>
 #include <mutex>
 #include <unordered_set>
@@ -177,7 +178,11 @@ void x86_icall(X86Context& ctx, uint8_t* base, uint32_t target) {
     ctx.last_icall = target;
     if (target >= g_lo && target < g_hi && g_continuation[target - g_lo]) throw X86Resume{target, ctx.esp};
     if (X86Func* f = dispatch::Find(target)) {
+        // mechassault-recomp patch: the return address the caller pushed, for the callee's ret to check (an indirect
+        // jump keeps its own function's: the same slot, so the same address)
+        X86_CALL_IN(kernel::R32(ctx.esp));
         f(ctx, base);
+        X86_CALL_OUT();
         return;
     }
     if (target >= kKernelThunkBase && target < kKernelThunkBase + 400 * 4) {
@@ -294,6 +299,25 @@ void x86_trap(X86Context& ctx, uint32_t va, const char* what) {
     __debugbreak();
 #endif
     std::abort();
+}
+
+// mechassault-recomp patch: a guest ret about to take a return address its call never pushed: the guest overwrote it,
+// as a buffer overrun on the stack does (the System Link fuzz crash in 0x1CB9E0 was one). The host returns to the
+// caller either way, but the caller's saved registers came off that same overwritten stack, so it would run on with
+// values the overrun chose: the game stops here instead. XBE_RET_CHECK=log only logs it (finding any false alarm).
+void x86_bad_return(X86Context& ctx, uint32_t va) {
+    static const bool stop = [] {
+        const char* v = std::getenv("XBE_RET_CHECK");
+        return !(v && std::strcmp(v, "log") == 0);
+    }();
+    const uint32_t d = ctx.ret_depth - 1, pushed = d < ctx.ret_cap ? ctx.ret_stack[d] : 0, found = kernel::R32(ctx.esp);
+    static std::atomic<uint32_t> count{0};
+    const uint32_t n = ++count;
+    if (!stop && n > 20 && (n & (n - 1)) != 0) return;  // the first 20, then the 32nd, 64th, ...
+    LOGE("guest ret at %08X: its call pushed return address %08X but the stack holds %08X (overwritten; %u so far)", va,
+         pushed, found, n);
+    if (!stop) return;
+    x86_trap(ctx, va, "a return address on the guest stack was overwritten");
 }
 
 uint32_t x86_trace(X86Context& ctx, uint32_t va, uint32_t ret) {
