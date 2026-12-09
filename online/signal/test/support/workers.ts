@@ -150,7 +150,10 @@ export async function list(env: Env, compat: string, ip = "1.2.3.4") {
   const response = await worker.fetch(new Request(`https://signal.test/v1/games?compat=${compat}`, {
     headers: { "CF-Connecting-IP": ip },
   }), env);
-  return { status: response.status, body: await response.json() as { games?: Record<string, unknown>[]; error?: string } };
+  return {
+    status: response.status,
+    body: await response.json() as { type?: string; games?: Record<string, unknown>[]; error?: string },
+  };
 }
 
 /** Host query string for a test game. */

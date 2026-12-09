@@ -45,8 +45,8 @@ npm run dev:local-relay   # with the relay, against ../tools/local_turn.exe (sta
 
 | Request | Answer |
 |---|---|
-| `GET /v1/info` | `{type: "info", protocol, features, stun}`; features name `relay` only when it is on; `stun` lists the STUN servers Direct players use |
-| `GET /v1/games?compat=KEY` | `{games: [...]}`: open games of that version, oldest first, at most 100 |
+| `GET /v1/info` | `{type: "info", protocol, features, stun, status, min_build?, notice?}`; features name `relay` only when it is on, and none while paused; `stun` lists the STUN servers Direct players use; `status` is `on` or `paused` |
+| `GET /v1/games?compat=KEY` | `{type: "games", games: [...]}`: open games of that version, oldest first, at most 100 |
 | WebSocket `/v1/host?name&compat&mode&seats&privacy&addr` | `hosted {room, you: "m1", seats}` |
 | WebSocket `/v1/join/<room>?name&compat&privacy&addr` | `welcome {room, you, host, seats, members: [{id, name, addr}]}` |
 
@@ -86,6 +86,24 @@ candidate line.
 
 Addresses are only ever kept as `SHA-256(ADDRESS_SECRET, address)`, cut to 16 bytes. Without
 `ADDRESS_SECRET` the server refuses everything (`unavailable`) and `/v1/info` lists no features.
+
+## Pausing Online Play
+
+The emergency switch, for a security problem in the game or an attack on the server. Three variables
+(`wrangler.toml`, `[vars]`):
+
+| Variable | Effect |
+|---|---|
+| `ONLINE_SWITCH = "off"` | Nothing is listed, hosted or joined (`paused`), and every open room closes on its next message or its 5-minute beat, which ends its game. `/v1/info` offers no features, so even builds that predate the switch stop |
+| `MIN_BUILD = "N"` | Builds older than N (their `X-Online-Build` header; none is 0) are refused (`update`). Raise it with a release that fixes a hole, so copies that still have it meet nobody |
+| `NOTICE = "..."` | A line the games show while paused or refused, printable ASCII, at most 160 characters |
+
+From a phone or any browser: Cloudflare dashboard, Workers & Pages, `recomp-online-signal`, Settings,
+Variables and Secrets: set `ONLINE_SWITCH` to `off` (and `NOTICE`), then Deploy. Or from this folder:
+change `wrangler.toml` and `npx wrangler deploy`. A later `wrangler deploy` puts back what
+`wrangler.toml` says, so change it there too. Games read the switch every 5 minutes and after every
+game; Cloudflare may let a busy room keep its old settings for up to 300 seconds, so allow about 10
+minutes. Copies that ignore the switch still lose the list and the rooms, so they cannot find anyone.
 
 ## Relay
 

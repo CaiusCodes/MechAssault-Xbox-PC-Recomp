@@ -49,6 +49,14 @@ export interface Env extends RelayEnv {
   ADDRESS_SECRET?: string;
   /** STUN servers for Direct players (limits.ts stunServers), so changing them needs no game update. */
   STUN?: string;
+  /** The emergency switch (README.md, "Pausing Online Play"): "off" refuses every listing, game and
+   * member and closes the games' rooms. Anything else, or unset, is on. */
+  ONLINE_SWITCH?: string;
+  /** The oldest game build that may play (the X-Online-Build header; none is build 0). Raised when a
+   * game update fixes a security hole, so the builds that have it can no longer meet anyone. */
+  MIN_BUILD?: string;
+  /** A short line the games show while paused or too old, such as where to read why. */
+  NOTICE?: string;
 }
 declare const WebSocketPair: { new (): { 0: WebSocketLike; 1: WebSocketLike } };
 declare const WebSocketRequestResponsePair: { new (request: string, response: string): unknown } | undefined;
@@ -99,14 +107,49 @@ function ledgerOf(env: Env): Stub | null {
   return env.RELAY && relayEnabled(env) ? env.RELAY.get(env.RELAY.idFromName("relay")) : null;
 }
 
+export function paused(env: Env): boolean {
+  return env.ONLINE_SWITCH === "off";
+}
+
+export function minBuild(env: Env): number {
+  const n = Number(env.MIN_BUILD ?? 0);
+  return Number.isSafeInteger(n) && n > 0 ? n : 0;
+}
+
+/** The notice for players: printable ASCII only, 160 characters at most (games show it as text). */
+export function noticeOf(env: Env): string {
+  return (env.NOTICE ?? "").replace(/[^ -~]/g, "").trim().slice(0, 160);
+}
+
+/** The caller's build (X-Online-Build, a whole number; none or anything else is 0). */
+function buildOf(request: Request): number {
+  const text = request.headers.get("X-Online-Build") ?? "";
+  return /^[0-9]{1,9}$/.test(text) ? Number(text) : 0;
+}
+
+/** Why the switch or the build turns the caller away, or null: before any other check. */
+function gate(request: Request, env: Env): ErrorReason | null {
+  if (paused(env)) return "paused";
+  if (buildOf(request) < minBuild(env)) return "update";
+  return null;
+}
+
 /** What this server can do, so a game offers only that (GET /v1/info): Private Connection only
  * with "relay" listed, and the STUN servers Direct players use. Turning the relay on changes this
- * answer, not the game. */
-export function info(env: Env): { type: "info"; protocol: string; features: string[]; stun: string[] } {
+ * answer, not the game. Paused, it offers nothing, so a game too old to know the switch stops too. */
+export function info(env: Env): {
+  type: "info"; protocol: string; features: string[]; stun: string[]; status: "on" | "paused"; min_build?: number;
+  notice?: string;
+} {
   const features = ["public-games", "mesh"];
   if (ledgerOf(env)) features.push("relay");
-  if (!env.ADDRESS_SECRET) features.length = 0; // not set up: nothing works yet
-  return { type: "info", protocol: PROTOCOL, features, stun: stunServers(env.STUN) };
+  if (!env.ADDRESS_SECRET || paused(env)) features.length = 0; // not set up or paused: nothing works
+  const answer: ReturnType<typeof info> = {
+    type: "info", protocol: PROTOCOL, features, stun: stunServers(env.STUN), status: paused(env) ? "paused" : "on",
+  };
+  if (minBuild(env)) answer.min_build = minBuild(env);
+  if (noticeOf(env)) answer.notice = noticeOf(env);
+  return answer;
 }
 
 async function listGames(request: Request, url: URL, env: Env): Promise<Response> {
@@ -114,6 +157,8 @@ async function listGames(request: Request, url: URL, env: Env): Promise<Response
   const refuse = (reason: ErrorReason, status: number) =>
     wantsSocket(request) ? refused(reason) : Response.json({ error: reason }, { status, headers: NO_STORE });
   if (!validCompat(compat)) return refuse("bad-request", 400);
+  const stop = gate(request, env);
+  if (stop) return refuse(stop, 503);
   const address = await callerKey(request, env);
   if (!address) return refuse("unavailable", 503);
   if (!(await allowed(env.LIST_LIMIT, address))) return refuse("limit", 429);
@@ -123,6 +168,8 @@ async function listGames(request: Request, url: URL, env: Env): Promise<Response
 }
 
 async function host(request: Request, url: URL, env: Env): Promise<Response> {
+  const stop = gate(request, env);
+  if (stop) return refused(stop);
   const address = await callerKey(request, env);
   if (!address) return refused("unavailable");
   if (!(await allowed(env.HOST_LIMIT, address))) return refused("limit");
@@ -148,6 +195,8 @@ async function host(request: Request, url: URL, env: Env): Promise<Response> {
 }
 
 async function join(request: Request, url: URL, id: string, env: Env): Promise<Response> {
+  const stop = gate(request, env);
+  if (stop) return refused(stop);
   const address = await callerKey(request, env);
   if (!address) return refused("unavailable");
   if (!(await allowed(env.JOIN_LIMIT, address))) return refused("limit");
@@ -184,10 +233,12 @@ export default {
 /** One game's room (room.ts) on a Durable Object, its sockets kept across hibernation. */
 export class RoomObject {
   #ctx: DurableObjectStateLike;
+  #env: Env;
   #room: Room;
 
   constructor(ctx: DurableObjectStateLike, env: Env) {
     this.#ctx = ctx;
+    this.#env = env;
     // A game's keep-alive ("ping") is answered without waking the object.
     if (ctx.setWebSocketAutoResponse && typeof WebSocketRequestResponsePair !== "undefined") {
       ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
@@ -271,6 +322,9 @@ export class RoomObject {
   }
 
   async webSocketMessage(socket: WebSocketLike, message: string | ArrayBuffer): Promise<void> {
+    // Paused (a changed variable restarts every room, closing their sockets): a room still talking
+    // closes, its members hear why and it leaves the list.
+    if (paused(this.#env)) return this.#room.close("paused");
     await this.#room.message(socket, message);
   }
 
@@ -283,6 +337,7 @@ export class RoomObject {
   }
 
   async alarm(): Promise<void> {
+    if (paused(this.#env)) return this.#room.close("paused");
     await this.#room.alarm();
   }
 }

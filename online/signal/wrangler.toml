@@ -20,6 +20,10 @@ class_name = "RelayObject"
 tag = "v1"
 new_sqlite_classes = ["RoomObject", "DirectoryObject", "RelayObject"]
 
+# No request logs: Workers Logs would keep each request's details, the caller's address among them.
+[observability]
+enabled = false
+
 # Limits per address (hashed; README.md, "Limits"). Each Cloudflare location counts on its own, so they
 # are approximate: enough against a script, never felt by a player.
 [[ratelimits]]
@@ -45,6 +49,11 @@ simple = { limit = 15, period = 10 }
 # /v1/info, so they need no update. Only j turns it on (2026-12-09: Cloudflare's TURN needs a payment
 # method). These limits are not a spending cap (README.md, "What the relay can still cost").
 [vars]
+# The emergency switch (README.md, "Pausing Online Play"): "off" stops every listing, game and member
+# at once; games show NOTICE. MIN_BUILD turns away game builds older than a security fix.
+ONLINE_SWITCH = "on"
+MIN_BUILD = "1"
+NOTICE = ""
 RELAY_SWITCH = "off"
 # Direct players find their public address with these (Cloudflare's free STUN; no account needed).
 STUN = "stun:stun.cloudflare.com:3478"

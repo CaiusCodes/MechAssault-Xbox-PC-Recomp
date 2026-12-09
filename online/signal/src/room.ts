@@ -32,7 +32,7 @@ export interface Socket {
 
 export type ErrorReason =
   | "no-room" | "full" | "version" | "limit" | "bad-name" | "bad-request" | "closed" | "expired" | "kicked"
-  | "replaced" | "unavailable" | "taken";
+  | "replaced" | "unavailable" | "taken" | "paused" | "update";
 
 /** What the room needs of its Durable Object (worker.ts) or of the tests' fakes. */
 export interface RoomState {

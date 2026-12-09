@@ -98,7 +98,8 @@ export class DirectoryObject {
       .sort((a, b) => a.createdAt - b.createdAt)
       .slice(0, MAX_LIST_ANSWER)
       .map(shown);
-    return Response.json({ games }, { headers: { "Cache-Control": "no-store" } });
+    // typed like every other message: a game's client keeps only messages that name their type
+    return Response.json({ type: "games", games }, { headers: { "Cache-Control": "no-store" } });
   }
 
   /** A room lists itself, updates its entry, or (null) leaves. A new game is refused (409) while the

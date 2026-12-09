@@ -39,8 +39,43 @@ async function game(s: ReturnType<typeof server>, extra: Record<string, string> 
 test("/v1/info says what the server can do, and which STUN servers Direct players use", async () => {
   const s = server({ STUN: "stun:stun.cloudflare.com:3478, turn:evil.example:3478, stun:Bad Host:1" });
   const answer = await worker.fetch(new Request("https://signal.test/v1/info"), s.env);
-  assert.deepEqual(await answer.json(),
-    { type: "info", protocol: "v1", features: ["public-games", "mesh"], stun: ["stun:stun.cloudflare.com:3478"] });
+  assert.deepEqual(await answer.json(), {
+    type: "info", protocol: "v1", features: ["public-games", "mesh"], stun: ["stun:stun.cloudflare.com:3478"], status: "on",
+  });
+});
+
+test("the emergency switch: paused, nothing is listed, hosted or joined, and a running game's room closes", async () => {
+  const s = server();
+  const { host, id } = await game(s);
+  const member = await connect(s.env, joinPath(id), "5.6.7.8");
+  assert.equal(member.heard()[0].type, "welcome");
+  s.env.ONLINE_SWITCH = "off";
+  s.env.NOTICE = "Paused while we fix a problem: see the project's page.";
+  const answer = await (await worker.fetch(new Request("https://signal.test/v1/info"), s.env)).json();
+  assert.equal(answer.status, "paused");
+  assert.deepEqual(answer.features, []);
+  assert.equal(answer.notice, "Paused while we fix a problem: see the project's page.");
+  assert.deepEqual((await list(s.env, COMPAT)).body, { error: "paused" });
+  assert.deepEqual((await connect(s.env, hostPath(), "9.9.9.9")).heard(), [{ type: "error", reason: "paused" }]);
+  assert.deepEqual((await connect(s.env, joinPath(id), "9.9.9.8")).heard(), [{ type: "error", reason: "paused" }]);
+  await say(s, id, host.server, { type: "ping" });
+  assert.deepEqual(host.last(), { type: "error", reason: "paused" });
+  assert.deepEqual(member.last(), { type: "error", reason: "paused" });
+  s.env.ONLINE_SWITCH = "on";
+  // typed, as the game's client keeps only messages with a type
+  assert.deepEqual((await list(s.env, COMPAT)).body, { type: "games", games: [] });
+});
+
+test("a build older than the minimum is turned away before anything else", async () => {
+  const s = server({ MIN_BUILD: "2" });
+  const info = await (await worker.fetch(new Request("https://signal.test/v1/info"), s.env)).json();
+  assert.equal(info.min_build, 2);
+  assert.deepEqual((await list(s.env, COMPAT)).body, { error: "update" });
+  assert.deepEqual((await connect(s.env, hostPath())).heard(), [{ type: "error", reason: "update" }]);
+  const answer = await worker.fetch(new Request(`https://signal.test/v1/games?compat=${COMPAT}`, {
+    headers: { "CF-Connecting-IP": "1.2.3.4", "X-Online-Build": "2" },
+  }), s.env);
+  assert.equal(answer.status, 200);
 });
 
 test("without its hashing secret the server refuses everything", async () => {
