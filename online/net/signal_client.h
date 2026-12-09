@@ -39,6 +39,9 @@ struct ClientIdentity {
 
 // A new guest key: 32 random bytes, base64url without padding (43 characters).
 std::string NewGuestKey();
+// A new stand-in address, "10.x.y.z" at random (z from 1 to 254): what this PC's game uses as its own
+// address in a game over the internet, and what the other players' games see for it.
+std::string NewStandIn();
 // Whether text is a guest key as NewGuestKey makes them.
 bool ValidGuestKey(const std::string &text);
 

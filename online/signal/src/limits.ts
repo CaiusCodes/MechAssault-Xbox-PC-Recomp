@@ -95,6 +95,39 @@ async function keyed(secret: string, text: string): Promise<string> {
   return [...digest.slice(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
 }
 
+/**
+ * A player's stand-in address: what its game uses as its own address and what the other players'
+ * games see for it, in place of any real one. The game picks one at random each run, 10.x.y.z with
+ * z from 1 to 254. Two members of a room never share one.
+ */
+export function validStandIn(address: string | null): address is string {
+  const m = /^10\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$/.exec(address ?? "");
+  if (!m) return false;
+  const [b, c, d] = [Number(m[1]), Number(m[2]), Number(m[3])];
+  return b <= 255 && c <= 255 && d >= 1 && d <= 254 && address === `10.${b}.${c}.${d}`;
+}
+
+/** The largest announcement a host's game may list (MechAssault's is 273 bytes), and how often a
+ * room takes a new one. */
+export const MAX_BEACON = 512;
+export const BEACON_SPACING_MS = 10 * 1000;
+
+/** A game's announcement as a host lists it: the port its game sent it to and its bytes, base64url.
+ * Searching games see it as if their LAN had carried it (the game's own checks still apply). */
+export interface Beacon {
+  port: number;
+  data: string;
+}
+
+export function validBeacon(value: unknown): value is Beacon {
+  if (typeof value !== "object" || value === null) return false;
+  const { port, data } = value as Beacon;
+  if (!Number.isInteger(port) || port < 1 || port > 65535) return false;
+  if (typeof data !== "string" || !/^[A-Za-z0-9_-]+$/.test(data) || data.length % 4 === 1) return false;
+  const bytes = Math.floor((data.length * 3) / 4);
+  return bytes >= 1 && bytes <= MAX_BEACON;
+}
+
 /** STUN servers for Direct players, from the STUN setting: "stun:host:port" entries, comma-separated.
  * Anything else in it is dropped. */
 export function stunServers(setting: string | undefined): string[] {

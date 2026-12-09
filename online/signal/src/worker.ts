@@ -6,7 +6,7 @@ import { DirectoryObject } from "./directory.ts";
 import { newRoomId, PROTOCOL, validRoomId } from "./ids.ts";
 import {
   addressKey, allowed, guestId, privacyOf, type RateLimit, seatsOf, stunServers, validCompat, validGuestKey,
-  validMode, validName,
+  validMode, validName, validStandIn,
 } from "./limits.ts";
 import { type IssueResult, RelayLedger, type RelayEnv, relayEnabled } from "./relay.ts";
 import { type ErrorReason, reject, Room, type RoomState, type Socket } from "./room.ts";
@@ -133,11 +133,14 @@ async function host(request: Request, url: URL, env: Env): Promise<Response> {
   const mode = url.searchParams.get("mode") ?? "";
   const seats = seatsOf(url.searchParams.get("seats"));
   const privacy = privacyOf(url.searchParams.get("privacy"));
+  const addr = url.searchParams.get("addr");
   if (!validName(name)) return refused("bad-name");
-  if (!validCompat(compat) || !validMode(mode) || seats === null || privacy === null) return refused("bad-request");
+  if (!validCompat(compat) || !validMode(mode) || seats === null || privacy === null || !validStandIn(addr)) {
+    return refused("bad-request");
+  }
   for (let attempt = 0; attempt < HOST_ATTEMPTS; attempt++) {
     const id = newRoomId();
-    const query = new URLSearchParams({ id, name, compat, mode, seats: String(seats), privacy, address, guest });
+    const query = new URLSearchParams({ id, name, compat, mode, seats: String(seats), privacy, address, guest, addr });
     const response = await env.ROOMS.get(env.ROOMS.idFromName(id)).fetch(new Request(`https://room/host?${query}`, request));
     if (response.status !== 409) return response;
   }
@@ -154,9 +157,10 @@ async function join(request: Request, url: URL, id: string, env: Env): Promise<R
   const name = url.searchParams.get("name") ?? "";
   const compat = url.searchParams.get("compat") ?? "";
   const privacy = privacyOf(url.searchParams.get("privacy"));
+  const addr = url.searchParams.get("addr");
   if (!validName(name)) return refused("bad-name");
-  if (!validCompat(compat) || privacy === null) return refused("bad-request");
-  const query = new URLSearchParams({ name, compat, privacy, address, guest });
+  if (!validCompat(compat) || privacy === null || !validStandIn(addr)) return refused("bad-request");
+  const query = new URLSearchParams({ name, compat, privacy, address, guest, addr });
   return env.ROOMS.get(env.ROOMS.idFromName(id)).fetch(new Request(`https://room/join?${query}`, request));
 }
 
@@ -239,6 +243,7 @@ export class RoomObject {
         privacy: asked.get("privacy") === "direct" ? "direct" : "private",
         address: asked.get("address") ?? "",
         guest: asked.get("guest") ?? "",
+        addr: asked.get("addr") ?? "",
       });
       if (opened === false) return new Response(null, { status: 409 });
       if (opened === "limit") return refused("limit");
@@ -246,7 +251,8 @@ export class RoomObject {
       const compat = asked.get("compat") ?? "";
       // A refused member is never accepted by the object: its socket only hears why.
       const guest = asked.get("guest") ?? "";
-      const refusal = await this.#room.admits(compat, guest);
+      const addr = asked.get("addr") ?? "";
+      const refusal = await this.#room.admits(compat, guest, addr);
       if (refusal) {
         pair[1].accept();
         reject(pair[1], refusal);
@@ -258,6 +264,7 @@ export class RoomObject {
         privacy: asked.get("privacy") === "direct" ? "direct" : "private",
         address: asked.get("address") ?? "",
         guest,
+        addr,
       });
     }
     return upgraded(pair[0]);

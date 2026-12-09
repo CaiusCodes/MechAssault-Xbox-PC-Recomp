@@ -11,7 +11,9 @@
 // - Public games only for now (j, 2026-12-09): every room is listed.
 import { type DirectoryEntry, ROOM_REFRESH_MS } from "./directory.ts";
 import { validMemberTag } from "./ids.ts";
-import { MAX_MESSAGE, type Privacy, SIGNAL_BUDGET, SIGNAL_WINDOW_MS } from "./limits.ts";
+import {
+  type Beacon, BEACON_SPACING_MS, MAX_MESSAGE, type Privacy, SIGNAL_BUDGET, SIGNAL_WINDOW_MS, validBeacon,
+} from "./limits.ts";
 import type { IceServer, IssueResult } from "./relay.ts";
 import { forPrivate, parseSignal } from "./sdp.ts";
 
@@ -30,7 +32,7 @@ export interface Socket {
 
 export type ErrorReason =
   | "no-room" | "full" | "version" | "limit" | "bad-name" | "bad-request" | "closed" | "expired" | "kicked"
-  | "replaced" | "unavailable";
+  | "replaced" | "unavailable" | "taken";
 
 /** What the room needs of its Durable Object (worker.ts) or of the tests' fakes. */
 export interface RoomState {
@@ -57,6 +59,8 @@ interface Member {
   /** The player's guest id (limits.ts guestId): one seat each, taken back on a rejoin. Never sent to
    * the other players. */
   guest: string;
+  /** Its stand-in address (limits.ts validStandIn), which the others' games see for it. */
+  addr: string;
   joinedAt: number;
   relayUntil?: number;
   relayAskedAt?: number;
@@ -73,6 +77,9 @@ interface RoomRecord {
   open: boolean;
   next: number;
   members: Record<string, Member>;
+  /** The host's game announcement, and when the room last took one. */
+  beacon?: Beacon | null;
+  beaconAt?: number;
 }
 
 export interface HostOptions {
@@ -84,6 +91,7 @@ export interface HostOptions {
   privacy: Privacy;
   address: string;
   guest: string;
+  addr: string;
 }
 
 export interface JoinOptions {
@@ -92,6 +100,7 @@ export interface JoinOptions {
   privacy: Privacy;
   address: string;
   guest: string;
+  addr: string;
 }
 
 function text(value: object): string {
@@ -152,6 +161,8 @@ export class Room {
       createdAt: room.createdAt,
       updatedAt: this.#now(),
       addressKey: room.members.m1?.address ?? "",
+      addr: room.members.m1?.addr ?? "",
+      beacon: room.beacon ?? null,
     };
   }
 
@@ -171,7 +182,10 @@ export class Room {
       open: true,
       next: 2,
       members: {
-        m1: { name: options.name, privacy: options.privacy, address: options.address, guest: options.guest, joinedAt: now },
+        m1: {
+          name: options.name, privacy: options.privacy, address: options.address, guest: options.guest,
+          addr: options.addr, joinedAt: now,
+        },
       },
     };
     if ((await this.#state.publish(room.id, this.#entry(room))) === "refused") return "limit";
@@ -185,12 +199,13 @@ export class Room {
   /** Whether a member would get in now; a socket that would not is accepted only to hear why. A
    * player already in (the same guest) is let in to take their seat back, except the host, whose
    * game ends when they leave. */
-  async admits(compat: string, guest: string): Promise<ErrorReason | null> {
+  async admits(compat: string, guest: string, addr: string): Promise<ErrorReason | null> {
     const room = await this.#load();
     if (!room) return "no-room";
     if (room.compat !== compat) return "version";
     const seat = this.#seatOf(room, guest);
     if (seat === "m1") return "bad-request";
+    if (Object.entries(room.members).some(([tag, member]) => tag !== seat && member.addr === addr)) return "taken";
     if (seat) return null;
     if (Object.keys(room.members).length >= room.seats) return "full";
     if (room.phase === "playing" && !room.open) return "full";
@@ -203,7 +218,7 @@ export class Room {
   }
 
   async join(socket: Socket, options: JoinOptions): Promise<void> {
-    const refusal = await this.admits(options.compat, options.guest);
+    const refusal = await this.admits(options.compat, options.guest, options.addr);
     let room = await this.#load();
     if (refusal || !room) {
       reject(socket, refusal ?? "no-room");
@@ -221,7 +236,8 @@ export class Room {
     const tag = `m${room.next++}`;
     const others = Object.entries(room.members);
     room.members[tag] = {
-      name: options.name, privacy: options.privacy, address: options.address, guest: options.guest, joinedAt: this.#now(),
+      name: options.name, privacy: options.privacy, address: options.address, guest: options.guest, addr: options.addr,
+      joinedAt: this.#now(),
     };
     await this.#save(room);
     this.#state.accept(socket, tag);
@@ -231,9 +247,11 @@ export class Room {
       you: tag,
       host: "m1",
       seats: room.seats,
-      members: others.map(([id, member]) => ({ id, name: member.name })),
+      members: others.map(([id, member]) => ({ id, name: member.name, addr: member.addr })),
     });
-    for (const [id] of others) trySend(this.#state.socket(id), { type: "member", id: tag, name: options.name });
+    for (const [id] of others) {
+      trySend(this.#state.socket(id), { type: "member", id: tag, name: options.name, addr: options.addr });
+    }
     await this.#state.publish(room.id, this.#entry(room));
     // Relay credentials for every Private member who now has someone to connect to and none yet.
     const now = this.#now();
@@ -326,6 +344,19 @@ export class Room {
       if ((phase !== "lobby" && phase !== "playing") || (open !== undefined && typeof open !== "boolean")) return;
       room.phase = phase;
       room.open = open ?? true;
+      await this.#save(room);
+      await this.#state.publish(room.id, this.#entry(room));
+    } else if (parsed.type === "beacon" && tag === "m1") {
+      // The host's game announcement, for the list: at most one each BEACON_SPACING_MS.
+      const beacon = { port: parsed.port, data: parsed.data };
+      if (!validBeacon(beacon)) return;
+      const now = this.#now();
+      if (now - (room.beaconAt ?? 0) < BEACON_SPACING_MS) {
+        trySend(socket, { type: "beacon", error: "too-soon" });
+        return;
+      }
+      room.beacon = beacon;
+      room.beaconAt = now;
       await this.#save(room);
       await this.#state.publish(room.id, this.#entry(room));
     } else if (parsed.type === "kick" && tag === "m1") {

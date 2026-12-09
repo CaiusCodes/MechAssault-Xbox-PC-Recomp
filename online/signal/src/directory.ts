@@ -3,7 +3,9 @@
 // register, update and remove themselves, and the list answers only public fields. Changed: games are
 // keyed by an internal room id (no join code), a listing never holds an address (only the hashed key
 // used for the per-address limit, never answered), and a room keeps its entry fresh itself.
-import { MAX_LIST_ANSWER, MAX_LISTED_GAMES, MAX_SEATS, OPEN_GAMES_PER_ADDRESS } from "./limits.ts";
+import {
+  type Beacon, MAX_LIST_ANSWER, MAX_LISTED_GAMES, MAX_SEATS, OPEN_GAMES_PER_ADDRESS, validBeacon, validStandIn,
+} from "./limits.ts";
 
 /** A room refreshes its entry every ROOM_REFRESH_MS; one not refreshed for ENTRY_MAX_AGE_MS goes. */
 export const ROOM_REFRESH_MS = 5 * 60 * 1000;
@@ -22,6 +24,10 @@ export interface GameListing {
   open: boolean;
   createdAt: number;
   updatedAt: number;
+  /** The host's stand-in address (limits.ts validStandIn), never a real one. */
+  addr: string;
+  /** The host's game announcement, for searching games (limits.ts Beacon); null until it has one. */
+  beacon: Beacon | null;
 }
 
 /** A listing plus what only the directory keeps: the host address's key, for the per-address limit. */
@@ -49,7 +55,8 @@ export function validEntry(entry: unknown, id: string): entry is DirectoryEntry 
     Number.isInteger(e.players) && e.players >= 1 && e.players <= e.capacity &&
     (e.phase === "lobby" || e.phase === "playing") && typeof e.open === "boolean" &&
     typeof e.compat === "string" && typeof e.mode === "string" && typeof e.hostName === "string" &&
-    typeof e.addressKey === "string" && Number.isFinite(e.createdAt) && Number.isFinite(e.updatedAt);
+    typeof e.addressKey === "string" && Number.isFinite(e.createdAt) && Number.isFinite(e.updatedAt) &&
+    validStandIn(e.addr) && (e.beacon === null || validBeacon(e.beacon));
 }
 
 export class DirectoryObject {

@@ -154,10 +154,16 @@ export async function list(env: Env, compat: string, ip = "1.2.3.4") {
 }
 
 /** Host query string for a test game. */
+/** A stand-in address as a game picks one: 10.x.y.z, random. */
+export function standIn(): string {
+  const [b, c, d] = crypto.getRandomValues(new Uint8Array(3));
+  return `10.${b}.${c}.${1 + (d % 254)}`;
+}
+
 export function hostPath(extra: Record<string, string> = {}): string {
-  return `/v1/host?${new URLSearchParams({ name: "Host", compat: "mechassault-rev1", mode: "destruction", privacy: "private", ...extra })}`;
+  return `/v1/host?${new URLSearchParams({ name: "Host", compat: "mechassault-rev1", mode: "destruction", privacy: "private", addr: standIn(), ...extra })}`;
 }
 
 export function joinPath(id: string, extra: Record<string, string> = {}): string {
-  return `/v1/join/${id}?${new URLSearchParams({ name: "Guest", compat: "mechassault-rev1", privacy: "private", ...extra })}`;
+  return `/v1/join/${id}?${new URLSearchParams({ name: "Guest", compat: "mechassault-rev1", privacy: "private", addr: standIn(), ...extra })}`;
 }

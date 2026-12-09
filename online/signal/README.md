@@ -47,11 +47,15 @@ npm run dev:local-relay   # with the relay, against ../tools/local_turn.exe (sta
 |---|---|
 | `GET /v1/info` | `{type: "info", protocol, features, stun}`; features name `relay` only when it is on; `stun` lists the STUN servers Direct players use |
 | `GET /v1/games?compat=KEY` | `{games: [...]}`: open games of that version, oldest first, at most 100 |
-| WebSocket `/v1/host?name&compat&mode&seats&privacy` | `hosted {room, you: "m1", seats}` |
-| WebSocket `/v1/join/<room>?name&compat&privacy` | `welcome {room, you, host, seats, members}` |
+| WebSocket `/v1/host?name&compat&mode&seats&privacy&addr` | `hosted {room, you: "m1", seats}` |
+| WebSocket `/v1/join/<room>?name&compat&privacy&addr` | `welcome {room, you, host, seats, members: [{id, name, addr}]}` |
 
-`privacy` is `private` or `direct` and has no default. A listing has the room id, host's nickname,
-mode, players, capacity, phase and times: no address, hashed or not.
+`privacy` is `private` or `direct` and has no default. `addr` is the player's stand-in address,
+10.x.y.z, picked at random by its game each run: the address its game uses for itself and the
+others' games see for it, so no game ever sees a real one. Two members of a room never share one
+(`taken`). A listing has the room id, host's nickname, mode, players, capacity, phase, times, the
+host's stand-in address and its game's announcement (`beacon {port, data}`, base64url, at most 512
+bytes, or null): no real address, hashed or not.
 
 Hosting and joining need the player's guest key in an `X-Online-Guest` header: 256 random bits
 the game makes once and keeps (no account, name or password). The server keeps only
@@ -63,7 +67,7 @@ Clients must name themselves in `User-Agent`: Cloudflare turns away requests to 
 carry a library's default one, or none, before the Worker runs.
 
 Messages a member sends: `signal {to, data}`, `relay` (asks for fresh credentials near expiry),
-`state {phase, open}` and `kick {id}` (host only). Messages it hears: `member`, `left`, `signal
+`state {phase, open}`, `kick {id}` and `beacon {port, data}` (host only; one each 10 seconds). Messages it hears: `member`, `left`, `signal
 {from, data}`, `relay {iceServers, expiresAt}` or `relay {error}`, and `error {reason}` before the
 socket closes. `data` is a description (`offer` or `answer` with a generation number) or a single
 candidate line.

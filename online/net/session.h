@@ -48,6 +48,15 @@ struct SessionConfig {
 	bool unsafeAllowNamedCandidates = false; // let peers' candidate names be looked up
 };
 
+// Another member of the game: its tag in the room, nickname and stand-in address (signal/src/limits.ts
+// validStandIn), as the server gave them.
+struct Member {
+	std::string id;
+	std::string name;
+	std::string addr;
+	bool open = false; // its connection carries data now
+};
+
 struct PeerReport {
 	std::string id;
 	std::string name;
@@ -78,6 +87,10 @@ public:
 	void Redial();
 	// Sends to every peer with an open channel; returns how many.
 	size_t Broadcast(const std::byte *data, size_t size);
+	// Sends to one peer (its tag); false when its channel is not open or the message is too big.
+	bool Send(const std::string &to, const std::byte *data, size_t size);
+	// The other members, as last heard.
+	std::vector<Member> Members();
 	void OnData(DataCallback callback);
 	void Close();
 

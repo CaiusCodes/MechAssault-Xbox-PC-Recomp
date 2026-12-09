@@ -185,9 +185,9 @@ int main(int argc, char **argv) {
 	const std::string base = o.server + "/" + kProtocol;
 	std::string url = o.host ? base + "/host?name=" + UrlEncode(o.name) + "&compat=" + UrlEncode(o.compat) +
 	                               "&mode=" + UrlEncode(o.mode) + "&seats=" + std::to_string(o.seats) +
-	                               "&privacy=" + o.privacy
+	                               "&privacy=" + o.privacy + "&addr=" + NewStandIn()
 	                         : base + "/join/" + UrlEncode(o.join) + "?name=" + UrlEncode(o.name) +
-	                               "&compat=" + UrlEncode(o.compat) + "&privacy=" + o.privacy;
+	                               "&compat=" + UrlEncode(o.compat) + "&privacy=" + o.privacy + "&addr=" + NewStandIn();
 	SignalClient signal(url, o.identity);
 	auto first = signal.Next(seconds(10));
 	if (!first || (first->value("type", "") != "hosted" && first->value("type", "") != "welcome")) {

@@ -70,16 +70,18 @@ test("a player who comes back takes their own seat: the old one goes, nobody els
   const other = await connect(s.env, joinPath(id, { privacy: "direct" }), "9.9.9.9");
   assert.equal(first.heard()[0].you, "m2");
   // The game is full, but the same player is let back in: m2's seat goes to them as m4.
+  // Its new run picked a new stand-in address, or the same: either is fine.
   const again = await connect(s.env, joinPath(id, { privacy: "direct" }), "5.6.7.9", key);
   assert.equal(again.heard()[0].type, "welcome");
   assert.equal(again.heard()[0].you, "m4");
   assert.deepEqual(again.heard()[0].members.map((m: { id: string }) => m.id), ["m1", "m3"]);
   assert.equal(first.server.closed, "replaced");
-  assert.deepEqual(host.heard().slice(-2), [{ type: "left", id: "m2" }, { type: "member", id: "m4", name: "Guest" }]);
-  assert.deepEqual(other.heard().slice(-2), [{ type: "left", id: "m2" }, { type: "member", id: "m4", name: "Guest" }]);
+  const plain = (heard: Record<string, unknown>[]) => heard.slice(-2).map(({ addr: _addr, ...m }) => m);
+  assert.deepEqual(plain(host.heard()), [{ type: "left", id: "m2" }, { type: "member", id: "m4", name: "Guest" }]);
+  assert.deepEqual(plain(other.heard()), [{ type: "left", id: "m2" }, { type: "member", id: "m4", name: "Guest" }]);
   // The old socket closing later changes nothing: nobody hears a second leave, and the game is still full.
   await gone(s, id, first.server);
-  assert.deepEqual(host.last(), { type: "member", id: "m4", name: "Guest" });
+  assert.deepEqual(plain(host.heard()).pop(), { type: "member", id: "m4", name: "Guest" });
   assert.deepEqual((await connect(s.env, joinPath(id, { privacy: "direct" }), "8.8.8.8")).heard(), [{ type: "error", reason: "full" }]);
   // The host's own key cannot join the host's game.
   assert.deepEqual((await connect(s.env, joinPath(id, { privacy: "direct" }), "1.2.3.4", hostKey)).heard(), [{ type: "error", reason: "bad-request" }]);
@@ -90,17 +92,51 @@ test("a player who comes back takes their own seat: the old one goes, nobody els
 
 test("a hosted game is listed by its internal id and public fields only, for its own compatibility key", async () => {
   const s = server();
-  const { id } = await game(s);
+  const { id } = await game(s, { addr: "10.1.2.3" });
   assert.match(id, /^[a-z2-7]{26}$/);
   const { body } = await list(s.env, COMPAT);
   assert.equal(body.games!.length, 1);
   assert.deepEqual(Object.keys(body.games![0]).sort(),
-    ["capacity", "compat", "createdAt", "hostName", "id", "mode", "open", "phase", "players", "updatedAt"]);
+    ["addr", "beacon", "capacity", "compat", "createdAt", "hostName", "id", "mode", "open", "phase", "players", "updatedAt"]);
   assert.deepEqual([body.games![0].id, body.games![0].hostName, body.games![0].players, body.games![0].capacity],
     [id, "Host", 1, 8]);
+  assert.deepEqual([body.games![0].addr, body.games![0].beacon], ["10.1.2.3", null]);
   assert.doesNotMatch(JSON.stringify(body), /1\.2\.3\.4|addressKey|joinCode/);
   assert.deepEqual((await list(s.env, "mechassault-rev0")).body.games, []);
   assert.equal((await list(s.env, "Bad Key!")).status, 400);
+});
+
+test("the host's game announcement is listed for searching games, checked and spaced out", async () => {
+  const c = clock();
+  const s = server({ NOW: c.NOW });
+  const { host, id } = await game(s, { privacy: "direct", addr: "10.9.8.7" });
+  const a = await connect(s.env, joinPath(id, { privacy: "direct" }), "5.6.7.8");
+  const announcement = Buffer.from(new Uint8Array(273).fill(7)).toString("base64url");
+  // Only the host's, only a valid one: a member's, a huge one or a bad port are ignored.
+  await say(s, id, a.server, { type: "beacon", port: 1001, data: announcement });
+  await say(s, id, host.server, { type: "beacon", port: 1001, data: Buffer.alloc(600).toString("base64url") });
+  await say(s, id, host.server, { type: "beacon", port: 70000, data: announcement });
+  await say(s, id, host.server, { type: "beacon", port: 1001, data: "not base64!" });
+  assert.equal((await list(s.env, COMPAT)).body.games![0].beacon, null);
+  await say(s, id, host.server, { type: "beacon", port: 1001, data: announcement });
+  assert.deepEqual((await list(s.env, COMPAT)).body.games![0].beacon, { port: 1001, data: announcement });
+  // A second one too soon is refused; after the spacing it replaces the first.
+  const next = Buffer.from(new Uint8Array(273).fill(8)).toString("base64url");
+  await say(s, id, host.server, { type: "beacon", port: 1001, data: next });
+  assert.deepEqual(host.last(), { type: "beacon", error: "too-soon" });
+  c.now += 10_000;
+  await say(s, id, host.server, { type: "beacon", port: 1001, data: next });
+  const listed = (await list(s.env, COMPAT, "4.4.4.4")).body.games![0];
+  assert.deepEqual([listed.addr, listed.beacon], ["10.9.8.7", { port: 1001, data: next }]);
+});
+
+test("hosting and joining need a stand-in address in 10.0.0.0/8", async () => {
+  const s = server();
+  for (const addr of ["", "192.168.1.5", "10.0.0.0", "10.0.0.255", "10.256.0.1", "10.01.0.1", "10.0.0.1 "]) {
+    assert.deepEqual((await connect(s.env, hostPath({ addr }))).heard(), [{ type: "error", reason: "bad-request" }], addr);
+  }
+  const { id } = await game(s);
+  assert.deepEqual((await connect(s.env, joinPath(id, { addr: "127.0.0.1" }), "5.6.7.8")).heard(), [{ type: "error", reason: "bad-request" }]);
 });
 
 test("hosting refuses a bad nickname, a missing privacy choice, odd seats or mode", async () => {
@@ -127,15 +163,19 @@ test("a Private member hears when there is no relay: it cannot connect, and is n
 
 test("a mesh of three: everyone hears who is in, and a newcomer offers to each member", async () => {
   const s = server();
-  const { host, id } = await game(s, { privacy: "direct" });
-  const a = await connect(s.env, joinPath(id, { name: "Ann", privacy: "direct" }), "5.6.7.8");
-  assert.deepEqual(a.heard(), [{ type: "welcome", room: id, you: "m2", host: "m1", seats: 8, members: [{ id: "m1", name: "Host" }] }]);
-  assert.deepEqual(host.last(), { type: "member", id: "m2", name: "Ann" });
-  const b = await connect(s.env, joinPath(id, { name: "Bo" }), "9.9.9.9");
+  const { host, id } = await game(s, { privacy: "direct", addr: "10.0.0.1" });
+  const a = await connect(s.env, joinPath(id, { name: "Ann", privacy: "direct", addr: "10.0.0.2" }), "5.6.7.8");
+  assert.deepEqual(a.heard(), [{
+    type: "welcome", room: id, you: "m2", host: "m1", seats: 8, members: [{ id: "m1", name: "Host", addr: "10.0.0.1" }],
+  }]);
+  assert.deepEqual(host.last(), { type: "member", id: "m2", name: "Ann", addr: "10.0.0.2" });
+  // Two members never share a stand-in address.
+  assert.deepEqual((await connect(s.env, joinPath(id, { addr: "10.0.0.2" }), "7.7.7.7")).heard(), [{ type: "error", reason: "taken" }]);
+  const b = await connect(s.env, joinPath(id, { name: "Bo", addr: "10.0.0.3" }), "9.9.9.9");
   assert.deepEqual(b.last(), { type: "relay", error: "off" });
-  assert.deepEqual(b.heard()[0].members, [{ id: "m1", name: "Host" }, { id: "m2", name: "Ann" }]);
-  assert.deepEqual(host.last(), { type: "member", id: "m3", name: "Bo" });
-  assert.deepEqual(a.last(), { type: "member", id: "m3", name: "Bo" });
+  assert.deepEqual(b.heard()[0].members, [{ id: "m1", name: "Host", addr: "10.0.0.1" }, { id: "m2", name: "Ann", addr: "10.0.0.2" }]);
+  assert.deepEqual(host.last(), { type: "member", id: "m3", name: "Bo", addr: "10.0.0.3" });
+  assert.deepEqual(a.last(), { type: "member", id: "m3", name: "Bo", addr: "10.0.0.3" });
   assert.equal((await list(s.env, COMPAT)).body.games![0].players, 3);
 
   // Bo's offer to Ann reaches Ann alone, marked from Bo; Bo cannot write as someone else.

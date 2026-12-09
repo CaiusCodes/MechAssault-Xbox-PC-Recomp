@@ -140,7 +140,7 @@ int main(int argc, char **argv) {
 	const auto own = OwnAddresses();
 
 	const std::string base = server + "/" + kProtocol;
-	const std::string query = "name=Probe&compat=mechassault-rev1&privacy=direct";
+	const std::string query = "name=Probe&compat=mechassault-rev1&privacy=direct&addr=" + NewStandIn();
 	SignalClient signal(host ? base + "/host?" + query + "&mode=destruction" : base + "/join/" + UrlEncode(join) + "?" + query,
 	                    ClientIdentity{"online_probe", NewGuestKey()});
 	auto first = signal.Next(std::chrono::seconds(10));

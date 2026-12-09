@@ -89,6 +89,7 @@ struct Session::Link {
 struct Session::Peer {
 	std::string id;
 	std::string name;
+	std::string addr;
 	std::shared_ptr<Link> link;     // the newest connection
 	std::shared_ptr<Link> previous; // the open one the game uses while `link` connects
 	std::vector<Json> waiting;      // signals that came before this member's relay credentials
@@ -188,6 +189,7 @@ void Session::Welcome(const Json &welcome) {
 		Peer &peer = mPeers[id];
 		peer.id = id;
 		peer.name = member.value("name", "");
+		peer.addr = member.value("addr", "");
 		mOwedOffers.push_back(id);
 	}
 	if (Ready())
@@ -216,6 +218,7 @@ bool Session::Handle(const Json &message) {
 				Peer &peer = mPeers[id];
 				peer.id = id;
 				peer.name = message.value("name", "");
+				peer.addr = message.value("addr", "");
 				Log("member " + id + " (" + peer.name + ") joined");
 			}
 		} else if (type == "left") {
@@ -606,6 +609,36 @@ size_t Session::Broadcast(const std::byte *data, size_t size) {
 		}
 	}
 	return sent;
+}
+
+bool Session::Send(const std::string &to, const std::byte *data, size_t size) {
+	std::lock_guard lock(mMutex);
+	if (mStopped || size == 0 || size > kMaxGameMessage)
+		return false;
+	auto it = mPeers.find(to);
+	if (it == mPeers.end())
+		return false;
+	Peer &peer = it->second;
+	Link *link = peer.link && peer.link->open ? peer.link.get() : peer.previous && peer.previous->open ? peer.previous.get() : nullptr;
+	if (!link || !link->channel)
+		return false;
+	try {
+		if (!link->channel->send(data, size))
+			return false;
+	} catch (const std::exception &) {
+		return false;
+	}
+	++peer.messagesSent;
+	return true;
+}
+
+std::vector<Member> Session::Members() {
+	std::lock_guard lock(mMutex);
+	std::vector<Member> members;
+	for (auto &[id, peer] : mPeers)
+		members.push_back({id, peer.name, peer.addr,
+		                   (peer.link && peer.link->open) || (peer.previous && peer.previous->open)});
+	return members;
 }
 
 void Session::OnData(DataCallback callback) {

@@ -46,6 +46,13 @@ std::string NewGuestKey() {
 	return key;
 }
 
+std::string NewStandIn() {
+	std::random_device random;
+	const unsigned value = random();
+	return "10." + std::to_string(value & 0xFF) + "." + std::to_string((value >> 8) & 0xFF) + "." +
+	       std::to_string(1 + ((value >> 16) & 0xFFFF) % 254);
+}
+
 bool ValidGuestKey(const std::string &text) {
 	static const std::regex kKey(R"(^[A-Za-z0-9_-]{43}$)");
 	return std::regex_match(text, kKey);
