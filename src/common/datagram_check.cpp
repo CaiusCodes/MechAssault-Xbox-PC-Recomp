@@ -12,8 +12,9 @@
 // size follows the host's name, the mission's names and its numbers (each 1 to 5 bytes), so it is not fixed: a check
 // for the 273 bytes of the first captures hid most games.
 //
-// The game's traffic is checked as far as its packet header, which the game unpacks onto its stack (see below). Its
-// messages after that are not checked yet.
+// The game's traffic is checked through its packet framing: the header the game unpacks onto its stack, and the
+// lengths of the messages it carries, which must add up to the datagram exactly (GameMessageOk below). What each
+// message says is not checked yet.
 #include "common/datagram_check.h"
 
 #include <cstring>
@@ -108,19 +109,69 @@ bool AnnouncementOk(const uint8_t* d, int size) {
 
 // A datagram to the game's port: its 16-bit length, then the packet header the game unpacks (sub_001D8470) into 24
 // bytes on its receiving function's stack (sub_001D5FC0, right below its return address): 4 bytes, the last giving the
-// packet's kind (7 when any of its bits 1-3 is set, else its top 4 bits). Kind 7 goes on with a byte, a count n, and n
-// + 1 bytes copied into a 5-byte field: one byte with two high bits for each of n message lengths, then their low
-// bytes. n came from the packet unchecked, so it could copy up to 256 bytes over the stack above, return addresses
+// packet's kind (7 when any of its bits 1-3 is set, else its top 4 bits; bit 0 adds a second block at the end).
+// - kind 1 and 2 go on with 2 bytes; the others with nothing
+// - kind 7 carries the game's messages: a byte, a count n, then n + 1 bytes copied into a 5-byte field (one byte with
+//   two high bits of each message's 10-bit length, then their low bytes), a byte, and a block: its length (15 bits in
+//   1 or 2 bytes, big endian, the first with its top bit set when there are 2) and that many bytes, which the game
+//   splits into the n messages
+// - a block (the messages, or the second one) is a length as above and its bytes
+// n came from the packet unchecked, so it could copy up to 256 bytes over the stack above, return addresses
 // included: a local fuzz run found it (a datagram's bytes came back as an object pointer, then as return addresses).
-// The game's own copies send n of 1 or 2; 4 is the most its field holds. Each copy of the game writes at least the
-// length and the 4 bytes (sub_001D83E0).
+// A message of no bytes stops the game at its own check in the messaging layer (sub_001D9DD0, "Invalid parameter"),
+// and so does a message whose first byte, its type, is not one the game knows (sub_001DA130, "No factory for this
+// message type"; past that check its factory pointer is null): two more fuzz runs found them. The game registers 45
+// message types at startup, numbered from 0 in order (sub_001C4AC0, called from 45 static constructors), so types run
+// 0 to 44. So every byte must be accounted for, as the game's own copies send them (1963 captured datagrams, from the
+// games list through a match: 18 of the types, the highest 44): n of 1 to 4, messages of 1 byte or more, each
+// starting with a known type, whose lengths add up to the block's, and nothing left over.
+namespace {
+
+bool Block(const uint8_t* d, int size, int& at, int& length) {
+    if (at >= size) return false;
+    length = d[at++];
+    if (length & 0x80) {
+        if (at >= size) return false;
+        length = (length & 0x7F) << 8 | d[at++];
+    }
+    if (length > size - at) return false;
+    at += length;
+    return true;
+}
+
+}  // namespace
+
 bool GameMessageOk(const uint8_t* d, int size) {
-    constexpr int kHeader = 6;    // the length and the 4 bytes
-    constexpr int kMaxLengths = 4;
+    constexpr int kHeader = 6;  // the length and the 4 bytes
+    constexpr int kMaxMessages = 4;
+    constexpr int kMessageTypes = 45;
     if (size < kHeader || (d[0] | d[1] << 8) != size - 2) return false;
     const int kind = (d[5] & 0x0E) ? 7 : d[5] >> 4;
-    if (kind != 7) return true;
-    return size >= kHeader + 2 && d[7] <= kMaxLengths;
+    int at = kHeader, length = 0;
+    if (kind == 1 || kind == 2) {
+        at += 2;
+    } else if (kind == 7) {
+        if (size < at + 3) return false;
+        const int n = d[at + 1];
+        if (n < 1 || n > kMaxMessages) return false;
+        const uint8_t high = d[at + 2];
+        at += 3;
+        if (size < at + n + 1) return false;
+        int messages[kMaxMessages], total = 0;
+        for (int i = 0; i < n; i++) {
+            messages[i] = ((high >> 2 * i) & 3) << 8 | d[at + i];
+            if (messages[i] == 0) return false;
+            total += messages[i];
+        }
+        at += n + 1;  // the low bytes and the byte after them
+        if (!Block(d, size, at, length) || length != total) return false;
+        for (int i = 0, m = at - length; i < n; m += messages[i++])
+            if (d[m] >= kMessageTypes) return false;
+    }
+    if (d[5] & 1) {
+        if (!Block(d, size, at, length)) return false;
+    }
+    return at == size;
 }
 
 bool DatagramOk(uint16_t port, const uint8_t* data, int size) {

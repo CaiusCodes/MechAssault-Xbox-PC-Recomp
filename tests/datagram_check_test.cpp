@@ -202,39 +202,127 @@ int main() {
     }
     std::printf("random damage: %d of 200000 still well formed\n", accepted);
 
-    // the game's own traffic (port 1000): its length, then a packet header whose kind 7 count must fit the game's
-    // 5-byte field (made-up bytes after the header)
-    auto Game = [](std::initializer_list<uint8_t> rest) {
-        Bytes d = {0, 0};
-        d.insert(d.end(), rest);
+    // the game's own traffic (port 1000): its length, a packet header, and for kind 7 the messages' lengths, which
+    // must add up to the block that follows and fill the datagram exactly (made-up bytes)
+    auto Finish = [](Bytes d) {
+        d.insert(d.begin(), {0, 0});
         d[0] = uint8_t(d.size() - 2), d[1] = uint8_t((d.size() - 2) >> 8);
         return d;
     };
+    auto Put = [](Bytes& d, int length, uint8_t fill) {  // a block: its length (1 or 2 bytes) and its bytes
+        if (length > 0x7F) d.push_back(uint8_t(0x80 | length >> 8));
+        d.push_back(uint8_t(length));
+        d.insert(d.end(), size_t(length), fill);
+    };
+    auto Kind7 = [&](std::initializer_list<int> messages, uint8_t h3 = 0x02) {
+        Bytes d = {0x10, 0x20, 0x30, h3, 0x00, uint8_t(messages.size())};
+        uint8_t high = 0;
+        int i = 0, total = 0;
+        for (int m : messages) high |= uint8_t((m >> 8) << 2 * i++), total += m;
+        d.push_back(high);
+        for (int m : messages) d.push_back(uint8_t(m));
+        d.push_back(0x01);  // the byte after the lengths
+        Put(d, total, 0x11);  // each message's type, 17, and its bytes
+        return Finish(d);
+    };
     auto GameOk = [](const Bytes& d) { return DatagramOk(1000, d.data(), int(d.size())); };
-    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x02, 0x00, 0x01, 0x40, 0x05, 9, 9, 9, 9, 9})));  // kind 7, n = 1
-    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x34, 0x00, 0x02, 0x50, 0x05, 0x06, 9, 9})));     // kind 7, n = 2
-    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x02, 0x00, 0x04, 0, 1, 2, 3, 4, 9})));          // n = 4 fills the field
-    CHECK(!GameOk(Game({0x10, 0x20, 0x30, 0x02, 0x00, 0x05, 0, 1, 2, 3, 4, 5, 9})));      // n = 5 does not
-    for (int n = 5; n < 256; n++) {
-        Bytes d = Game({0x10, 0x20, 0x30, 0x02, 0x00, uint8_t(n)});
-        d.resize(300, 0x41);
-        d[0] = uint8_t(d.size() - 2), d[1] = uint8_t((d.size() - 2) >> 8);
+    CHECK(GameOk(Kind7({26})));
+    CHECK(GameOk(Kind7({60, 7})));
+    CHECK(GameOk(Kind7({1, 2, 3, 4})));
+    CHECK(GameOk(Kind7({300})));           // a length past 255 (high bits) and a 2-byte block length
+    CHECK(GameOk(Kind7({1000, 200, 5})));  // up to the datagram limit
+    for (uint8_t k : {0x02, 0x04, 0x08, 0x0E, 0x34, 0x72, 0xF2}) CHECK(GameOk(Kind7({5}, k)));  // bytes giving kind 7
+    CHECK(GameOk(Finish({0x10, 0x20, 0x30, 0x10, 0x05, 0x00})));  // kind 1: 2 bytes
+    CHECK(GameOk(Finish({0x10, 0x20, 0x30, 0x40})));              // kind 4: nothing more
+    Bytes second = {0x10, 0x20, 0x30, 0x41};                      // bit 0: a second block
+    Put(second, 3, 0x11);
+    CHECK(GameOk(Finish(second)));
+
+    // the count must fit the game's 5-byte field, and a message cannot be empty
+    Bytes over = Kind7({1, 1, 1, 1});
+    over[7] = 5;
+    CHECK(!GameOk(over));
+    for (int n = 5; n < 256; n++) {  // a count past the field, with plenty of bytes after it
+        Bytes d = {0x10, 0x20, 0x30, 0x02, 0x00, uint8_t(n)};
+        d.resize(298, 0x41);
+        CHECK(!GameOk(Finish(d)));
+    }
+    Bytes none = Kind7({1});
+    none[7] = 0;
+    CHECK(!GameOk(none));  // no messages
+    Bytes empty = Finish({0x10, 0x20, 0x30, 0x02, 0x00, 0x01, 0x00, 0x00, 0x01, 0x00});
+    CHECK(!GameOk(empty));  // one message of no bytes
+    Bytes empty2 = Kind7({4, 4});
+    empty2[10] = 0, empty2[12] = 8;  // the second message empty, the block still adding up
+    CHECK(!GameOk(empty2));
+
+    // each message must start with a type the game registered (0 to 44)
+    auto TypeAt = [](std::initializer_list<int> messages, int which) {  // where message `which` starts
+        int total = 0, at = 2 + 4 + 3 + int(messages.size()) + 1, i = 0;
+        for (int m : messages) total += m;
+        at += total > 0x7F ? 2 : 1;
+        for (int m : messages) {
+            if (i++ == which) break;
+            at += m;
+        }
+        return size_t(at);
+    };
+    for (int type : {0, 1, 17, 44}) {
+        Bytes d = Kind7({26});
+        d[TypeAt({26}, 0)] = uint8_t(type);
+        CHECK(GameOk(d));
+    }
+    for (int type : {45, 46, 0x80, 0xFF}) {
+        Bytes d = Kind7({26});
+        d[TypeAt({26}, 0)] = uint8_t(type);
         CHECK(!GameOk(d));
+        Bytes two = Kind7({300, 4, 9});  // a later message too
+        two[TypeAt({300, 4, 9}, 2)] = uint8_t(type);
+        CHECK(!GameOk(two));
+        two[TypeAt({300, 4, 9}, 2)] = 44;
+        CHECK(GameOk(two));
     }
-    for (uint8_t k : {0x02, 0x04, 0x08, 0x0E, 0x72, 0x7F, 0xF2}) {  // bytes that make kind 7
-        CHECK(!GameOk(Game({0x10, 0x20, 0x30, k, 0x00, 0x31, 0, 0, 0, 0, 0, 0, 0, 0})));
-        CHECK(GameOk(Game({0x10, 0x20, 0x30, k, 0x00, 0x01, 0x40, 0x05, 9})));
+
+    // the lengths and the block must agree and fill the datagram exactly
+    Bytes more = Kind7({8});
+    more[9] = 9;
+    CHECK(!GameOk(more));  // the message says 9, the block 8
+    Bytes extra = Kind7({8});
+    extra.push_back(0);
+    extra[0]++;
+    CHECK(!GameOk(extra));  // a byte left over
+    Bytes cut = Kind7({8});
+    cut.pop_back();
+    cut[0]--;
+    CHECK(!GameOk(cut));  // the block runs past the end
+    for (size_t n = 0; n < cut.size(); n++) {  // every cut of a good one
+        Bytes c(cut.begin(), cut.begin() + n);
+        if (c.size() >= 2) c[0] = uint8_t(c.size() - 2), c[1] = 0;
+        CHECK(!GameOk(c));
     }
-    CHECK(!GameOk(Game({0x10, 0x20, 0x30, 0x02, 0x00})));      // kind 7 cut before its count
-    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x10, 0x05, 0x00})));  // kind 1: a 16-bit number
-    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x40})));              // kind 4: the 4 bytes only
-    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x70, 0x00, 0x01, 0x40, 0x05, 9})));  // kind 7 from its top 4 bits
-    CHECK(!GameOk(Game({0x10, 0x20, 0x30, 0x70, 0x00, 0xFF, 1, 2, 3, 4, 5, 6})));
-    CHECK(!GameOk(Game({0x10, 0x20, 0x30})));  // shorter than any header
+    CHECK(!GameOk(Finish({0x10, 0x20, 0x30, 0x10, 0x05})));       // kind 1 short
+    CHECK(!GameOk(Finish({0x10, 0x20, 0x30, 0x40, 0x00})));       // kind 4 with a byte left over
+    CHECK(!GameOk(Finish({0x10, 0x20, 0x30, 0x41})));             // bit 0 without its block
+    CHECK(!GameOk(Finish({0x10, 0x20, 0x30})));                   // shorter than any header
     CHECK(!GameOk(Bytes{}));
-    Bytes lie = Game({0x10, 0x20, 0x30, 0x40});
+    Bytes lie = Finish({0x10, 0x20, 0x30, 0x40});
     lie[0]++;
     CHECK(!GameOk(lie));  // its length is not the rest's size
+
+    // random damage to good ones is never read past the end (AddressSanitizer)
+    int game_accepted = 0;
+    const Bytes samples[] = {Kind7({26}), Kind7({60, 7}), Kind7({300, 2}), Finish({0x10, 0x20, 0x30, 0x10, 5, 0})};
+    for (int i = 0; i < 200000; i++) {
+        Bytes m = samples[rng() % 4];
+        for (int f = 1 + int(rng() % 3); f > 0; f--) {
+            const size_t at = 2 + rng() % (m.size() - 2);
+            if (rng() % 4 == 0) m.resize(at); else m[at] = uint8_t(rng());
+            if (m.size() <= 2) break;
+        }
+        if (m.size() >= 2 && rng() % 2) m[0] = uint8_t(m.size() - 2), m[1] = uint8_t((m.size() - 2) >> 8);
+        game_accepted += GameOk(m);
+    }
+    std::printf("game traffic damage: %d of 200000 still well formed\n", game_accepted);
 
     std::printf(g_failures ? "%d FAILED\n" : "ok (%d failures)\n", g_failures);
     return g_failures ? 1 : 0;
