@@ -1,11 +1,63 @@
 #include "signal_client.h"
 
+#include "trust_store.h"
+
 #include <rtc/rtc.hpp>
 
+#include <array>
 #include <cctype>
 #include <cstdio>
+#include <random>
+#include <regex>
 
 namespace online {
+
+namespace {
+
+constexpr const char *kBase64Url = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+
+// The host part of a ws:// or wss:// URL, lower case; empty if it is neither.
+std::string HostOf(const std::string &url, bool &secure) {
+	static const std::regex kUrl(R"(^(wss?)://(\[[0-9A-Fa-f:.]+\]|[A-Za-z0-9.-]+)(:[0-9]{1,5})?(/[^\s]*)?$)");
+	std::smatch match;
+	if (!std::regex_match(url, match, kUrl))
+		return {};
+	secure = match[1] == "wss";
+	std::string host = match[2];
+	for (char &c : host)
+		c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+	return host;
+}
+
+} // namespace
+
+std::string NewGuestKey() {
+	std::random_device random; // the system's random source on Windows and Linux
+	std::array<unsigned char, 33> bytes{};
+	for (size_t i = 0; i < 32; ++i)
+		bytes[i] = static_cast<unsigned char>(random() & 0xFF);
+	std::string key;
+	for (size_t i = 0; i < 33; i += 3) {
+		const unsigned value = (bytes[i] << 16) | (bytes[i + 1] << 8) | bytes[i + 2];
+		for (int shift = 18; shift >= 0; shift -= 6)
+			key += kBase64Url[(value >> shift) & 63];
+	}
+	key.resize(43); // 256 bits
+	return key;
+}
+
+bool ValidGuestKey(const std::string &text) {
+	static const std::regex kKey(R"(^[A-Za-z0-9_-]{43}$)");
+	return std::regex_match(text, kKey);
+}
+
+bool AllowedServerUrl(const std::string &url) {
+	bool secure = false;
+	const std::string host = HostOf(url, secure);
+	if (host.empty())
+		return false;
+	return secure || host == "127.0.0.1" || host == "localhost" || host == "[::1]";
+}
 
 std::string UrlEncode(const std::string &text) {
 	std::string out;
@@ -21,12 +73,18 @@ std::string UrlEncode(const std::string &text) {
 	return out;
 }
 
-SignalClient::SignalClient(const std::string &url) {
+SignalClient::SignalClient(const std::string &url, const ClientIdentity &identity) {
 	rtc::WebSocketConfiguration config;
 	config.maxMessageSize = kMaxServerMessage;
 	config.pingInterval = std::chrono::seconds(20);
 	config.connectionTimeout = std::chrono::seconds(10);
+	config.disableTlsVerification = false;
+	config.caCertificatePemFile = TrustedRoots(); // PEM text, not a path
 	mSocket = std::make_shared<rtc::WebSocket>(config);
+	if (!AllowedServerUrl(url)) {
+		mClosed = true; // never sent in the clear, nor anywhere but a server
+		return;
+	}
 	mSocket->onOpen([this] {
 		std::lock_guard lock(mMutex);
 		mOpen = true;
@@ -52,7 +110,16 @@ SignalClient::SignalClient(const std::string &url) {
 		mQueue.push_back(std::move(message));
 		mChanged.notify_all();
 	});
-	mSocket->open(url);
+	rtc::WebSocket::Headers headers;
+	headers["User-Agent"] = identity.product + " (recomp-online/1)";
+	if (ValidGuestKey(identity.guestKey))
+		headers["X-Online-Guest"] = identity.guestKey;
+	try {
+		mSocket->open(url, headers);
+	} catch (const std::exception &) {
+		std::lock_guard lock(mMutex);
+		mClosed = true;
+	}
 }
 
 SignalClient::~SignalClient() {
@@ -92,8 +159,8 @@ bool SignalClient::Closed() const {
 
 void SignalClient::Close() { mSocket->close(); }
 
-std::optional<Json> Snapshot(const std::string &url, Millis timeout) {
-	SignalClient client(url);
+std::optional<Json> Snapshot(const std::string &url, Millis timeout, const ClientIdentity &identity) {
+	SignalClient client(url, identity);
 	return client.Next(timeout);
 }
 

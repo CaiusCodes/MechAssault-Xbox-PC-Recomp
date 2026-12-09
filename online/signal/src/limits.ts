@@ -72,7 +72,32 @@ export async function allowed(limiter: RateLimit | undefined, key: string): Prom
  * count and block one address, not to read it back; the secret (ADDRESS_SECRET) stays on the server.
  */
 export async function addressKey(address: string, secret: string): Promise<string> {
-  const data = new TextEncoder().encode(`${secret}\u0000${address}`);
+  return keyed(secret, address);
+}
+
+/** A guest key as the game makes it (net/signal_client.cpp NewGuestKey): 256 random bits, base64url. */
+export function validGuestKey(key: string | null): key is string {
+  return key !== null && /^[A-Za-z0-9_-]{43}$/.test(key);
+}
+
+/**
+ * A player's guest id: the first 16 bytes of SHA-256(secret, "guest", key), hex. The game keeps its
+ * key between runs and sends it with each connection (X-Online-Guest), so the same player has the
+ * same id: no account, name or password, and the key itself is never kept.
+ */
+export async function guestId(key: string, secret: string): Promise<string> {
+  return keyed(secret, `guest\u0000${key}`);
+}
+
+async function keyed(secret: string, text: string): Promise<string> {
+  const data = new TextEncoder().encode(`${secret}\u0000${text}`);
   const digest = new Uint8Array(await crypto.subtle.digest("SHA-256", data));
   return [...digest.slice(0, 16)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+}
+
+/** STUN servers for Direct players, from the STUN setting: "stun:host:port" entries, comma-separated.
+ * Anything else in it is dropped. */
+export function stunServers(setting: string | undefined): string[] {
+  return (setting ?? "").split(",").map((entry) => entry.trim())
+    .filter((entry) => /^stun:[a-z0-9.-]{1,253}:[0-9]{1,5}$/.test(entry)).slice(0, 4);
 }

@@ -28,7 +28,9 @@ export interface Socket {
   close(code?: number, reason?: string): void;
 }
 
-export type ErrorReason = "no-room" | "full" | "version" | "limit" | "bad-name" | "bad-request" | "closed" | "expired" | "kicked";
+export type ErrorReason =
+  | "no-room" | "full" | "version" | "limit" | "bad-name" | "bad-request" | "closed" | "expired" | "kicked"
+  | "replaced" | "unavailable";
 
 /** What the room needs of its Durable Object (worker.ts) or of the tests' fakes. */
 export interface RoomState {
@@ -52,6 +54,9 @@ interface Member {
   privacy: Privacy;
   /** The address's key (limits.ts addressKey), for the relay's limits. */
   address: string;
+  /** The player's guest id (limits.ts guestId): one seat each, taken back on a rejoin. Never sent to
+   * the other players. */
+  guest: string;
   joinedAt: number;
   relayUntil?: number;
   relayAskedAt?: number;
@@ -78,6 +83,7 @@ export interface HostOptions {
   seats: number;
   privacy: Privacy;
   address: string;
+  guest: string;
 }
 
 export interface JoinOptions {
@@ -85,6 +91,7 @@ export interface JoinOptions {
   name: string;
   privacy: Privacy;
   address: string;
+  guest: string;
 }
 
 function text(value: object): string {
@@ -163,7 +170,9 @@ export class Room {
       phase: "lobby",
       open: true,
       next: 2,
-      members: { m1: { name: options.name, privacy: options.privacy, address: options.address, joinedAt: now } },
+      members: {
+        m1: { name: options.name, privacy: options.privacy, address: options.address, guest: options.guest, joinedAt: now },
+      },
     };
     if ((await this.#state.publish(room.id, this.#entry(room))) === "refused") return "limit";
     await this.#save(room);
@@ -173,26 +182,47 @@ export class Room {
     return true;
   }
 
-  /** Whether a member would get in now; a socket that would not is accepted only to hear why. */
-  async admits(compat: string): Promise<ErrorReason | null> {
+  /** Whether a member would get in now; a socket that would not is accepted only to hear why. A
+   * player already in (the same guest) is let in to take their seat back, except the host, whose
+   * game ends when they leave. */
+  async admits(compat: string, guest: string): Promise<ErrorReason | null> {
     const room = await this.#load();
     if (!room) return "no-room";
     if (room.compat !== compat) return "version";
+    const seat = this.#seatOf(room, guest);
+    if (seat === "m1") return "bad-request";
+    if (seat) return null;
     if (Object.keys(room.members).length >= room.seats) return "full";
     if (room.phase === "playing" && !room.open) return "full";
     return null;
   }
 
+  #seatOf(room: RoomRecord, guest: string): string | null {
+    if (!guest) return null;
+    return Object.entries(room.members).find(([, member]) => member.guest === guest)?.[0] ?? null;
+  }
+
   async join(socket: Socket, options: JoinOptions): Promise<void> {
-    const refusal = await this.admits(options.compat);
-    const room = await this.#load();
+    const refusal = await this.admits(options.compat, options.guest);
+    let room = await this.#load();
     if (refusal || !room) {
       reject(socket, refusal ?? "no-room");
       return;
     }
+    // The same player again (their game dropped and came back): the old seat goes first, so no
+    // ghost holds it. The others see that member leave and this one come in.
+    const old = this.#seatOf(room, options.guest);
+    if (old) {
+      const stale = this.#state.socket(old);
+      await this.#leave(room, old);
+      if (stale) reject(stale, "replaced");
+      room = (await this.#load())!;
+    }
     const tag = `m${room.next++}`;
     const others = Object.entries(room.members);
-    room.members[tag] = { name: options.name, privacy: options.privacy, address: options.address, joinedAt: this.#now() };
+    room.members[tag] = {
+      name: options.name, privacy: options.privacy, address: options.address, guest: options.guest, joinedAt: this.#now(),
+    };
     await this.#save(room);
     this.#state.accept(socket, tag);
     trySend(socket, {

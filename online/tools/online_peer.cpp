@@ -2,6 +2,7 @@
 // server, connects to every member, and sends game-sized datagrams at the game's rate.
 //
 //   online_peer --server ws://127.0.0.1:8787 --list
+//   online_peer --server wss://NAME.workers.dev --info
 //   online_peer --server URL --name Ann --privacy private|direct (--host [--seats N] | --join ID | --join-first)
 //               [--expect N] [--seconds S] [--rate 20] [--size 38] [--fire-size 69] [--fire-every 4]
 //               [--ports 52000-52099] [--stun stun:host:port] [--redial-after S] [--room-file PATH]
@@ -43,7 +44,8 @@ struct Options {
 	std::string roomFile;
 	std::vector<std::pair<double, int>> trace;
 	rtc::LogLevel rtcLog = rtc::LogLevel::Warning;
-	bool list = false, host = false, joinFirst = false;
+	ClientIdentity identity{"online_peer", ""};
+	bool list = false, info = false, serverStun = false, host = false, joinFirst = false;
 	int seats = 8, expect = 1;
 	double seconds = 10, rate = 20, redialAfter = -1, linger = 0, giveUp = 60;
 	int size = 38, fireSize = 69, fireEvery = 4;
@@ -99,6 +101,9 @@ bool Parse(int argc, char **argv, Options &o) {
 			         : level == "info" ? rtc::LogLevel::Info : rtc::LogLevel::Warning;
 		}
 		else if (a == "--stun") o.session.stunServers.push_back(next());
+		else if (a == "--server-stun") o.serverStun = true; // Direct: the STUN servers /v1/info lists
+		else if (a == "--info") o.info = true;
+		else if (a == "--guest") o.identity.guestKey = next();
 		else if (a == "--ports") {
 			unsigned b = 0, e = 0;
 			std::sscanf(next().c_str(), "%u-%u", &b, &e);
@@ -116,11 +121,17 @@ bool Parse(int argc, char **argv, Options &o) {
 	o.session.privacy = o.privacy == "private" ? Privacy::Private : Privacy::Direct;
 	o.size = std::clamp(o.size, 8, int(kMaxGameMessage));
 	o.fireSize = std::clamp(o.fireSize, 8, int(kMaxGameMessage));
-	return o.list || o.host || !o.join.empty() || o.joinFirst;
+	if (o.identity.guestKey.empty())
+		o.identity.guestKey = NewGuestKey(); // a new player each run unless --guest
+	return o.list || o.info || o.host || !o.join.empty() || o.joinFirst;
 }
 
 std::optional<Json> Games(const Options &o) {
-	return Snapshot(o.server + "/" + kProtocol + "/games?compat=" + UrlEncode(o.compat), seconds(10));
+	return Snapshot(o.server + "/" + kProtocol + "/games?compat=" + UrlEncode(o.compat), seconds(10), o.identity);
+}
+
+std::optional<Json> Info(const Options &o) {
+	return Snapshot(o.server + "/" + kProtocol + "/info", seconds(10), o.identity);
 }
 
 struct Received {
@@ -138,6 +149,21 @@ int main(int argc, char **argv) {
 		return 1;
 	}
 	rtc::InitLogger(o.rtcLog, [](rtc::LogLevel, std::string text) { Say("  [rtc] %s\n", text); });
+
+	if (o.info || o.serverStun) {
+		auto info = Info(o);
+		if (!info) {
+			std::fprintf(stderr, "online_peer: no answer from %s\n", o.server.c_str());
+			return 2;
+		}
+		if (o.info) {
+			std::printf("%s\n", info->dump(2).c_str());
+			return 0;
+		}
+		for (const auto &url : info->value("stun", Json::array()))
+			if (url.is_string())
+				o.session.stunServers.push_back(url.get<std::string>());
+	}
 
 	if (o.list || o.joinFirst) {
 		auto games = Games(o);
@@ -162,7 +188,7 @@ int main(int argc, char **argv) {
 	                               "&privacy=" + o.privacy
 	                         : base + "/join/" + UrlEncode(o.join) + "?name=" + UrlEncode(o.name) +
 	                               "&compat=" + UrlEncode(o.compat) + "&privacy=" + o.privacy;
-	SignalClient signal(url);
+	SignalClient signal(url, o.identity);
 	auto first = signal.Next(seconds(10));
 	if (!first || (first->value("type", "") != "hosted" && first->value("type", "") != "welcome")) {
 		std::fprintf(stderr, "online_peer: refused: %s\n", first ? first->dump().c_str() : "no answer");

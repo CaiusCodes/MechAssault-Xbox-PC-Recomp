@@ -50,11 +50,12 @@ set(NO_TESTS ON CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(NO_SERVER OFF CACHE BOOL "" FORCE) # libjuice's TURN server: tools/local_turn.cpp
 set(PATCH_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch.cmake)
-if(ONLINE_STOCK_LIBJUICE)
-	set(LDC_PATCH "")
-else()
-	set(LDC_PATCH
-		${CMAKE_COMMAND} -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/libjuice-relay-policy.patch -P ${PATCH_SCRIPT}
+# Every build checks the signalling server's certificate on Windows too (net/trust_store.cpp).
+set(LDC_PATCH
+	${CMAKE_COMMAND} -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/libdatachannel-windows-tls-verify.patch -P ${PATCH_SCRIPT})
+if(NOT ONLINE_STOCK_LIBJUICE)
+	list(APPEND LDC_PATCH
+		COMMAND ${CMAKE_COMMAND} -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/libjuice-relay-policy.patch -P ${PATCH_SCRIPT}
 		COMMAND ${CMAKE_COMMAND} -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/libdatachannel-relay-policy.patch -P ${PATCH_SCRIPT})
 endif()
 FetchContent_Declare(libdatachannel
@@ -76,11 +77,15 @@ endif()
 add_library(recomp_online STATIC
 	net/privacy.cpp
 	net/signal_client.cpp
-	net/session.cpp)
+	net/session.cpp
+	net/trust_store.cpp)
 target_include_directories(recomp_online PUBLIC net
 	${libdatachannel_SOURCE_DIR}/deps/json/single_include)
 target_compile_definitions(recomp_online PUBLIC ONLINE_RELAY_POLICY=${ONLINE_RELAY_POLICY})
 target_link_libraries(recomp_online PUBLIC LibDataChannel::LibDataChannelStatic)
+if(WIN32)
+	target_link_libraries(recomp_online PRIVATE crypt32)
+endif()
 
 # Tools (tools/README.md).
 add_executable(online_peer tools/online_peer.cpp)

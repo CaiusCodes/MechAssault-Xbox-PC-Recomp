@@ -83,7 +83,8 @@ to address` lines that are not broadcasts). Traces are derived from play session
 Link `recomp_online` and give it the game's datagrams:
 
 ```cpp
-online::SignalClient signal(url);              // wss://... in production
+online::ClientIdentity me{"MechAssault-Recomp/0.7.2", guestKey}; // guestKey: online::NewGuestKey(), kept
+online::SignalClient signal(url, me);          // wss://, the server's certificate checked
 // host: signal.Send({{"type","host"}, ...}); join: connect to /join?room=...
 auto session = online::Session::Create(signal, config, welcome);
 session->OnData([](const std::string &peer, const std::byte *data, size_t size) { /* to the game's socket */ });
@@ -92,6 +93,11 @@ session->Broadcast(data, size);                // to every open peer
 while (auto message = signal.Next({})) session->Handle(*message);
 session->Tick();
 ```
+
+`SignalClient` checks a wss:// server's certificate against the system's roots plus the roots
+Cloudflare's certificates chain to (`net/trust_store.cpp`; refresh `net/cloudflare_roots.inc` with
+`tools/cloudflare_roots.mjs`). Stock libdatachannel never checks on Windows; our small patch makes
+it check when it is given roots. ws:// is refused for anything but this PC.
 
 All connection work, received data included, happens on the thread that calls `Handle` and `Tick`.
 libdatachannel's own threads only queue what happened, so nothing waits on the game.

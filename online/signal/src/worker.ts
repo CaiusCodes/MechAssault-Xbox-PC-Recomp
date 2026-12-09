@@ -5,7 +5,8 @@
 import { DirectoryObject } from "./directory.ts";
 import { newRoomId, PROTOCOL, validRoomId } from "./ids.ts";
 import {
-  addressKey, allowed, privacyOf, type RateLimit, seatsOf, validCompat, validMode, validName,
+  addressKey, allowed, guestId, privacyOf, type RateLimit, seatsOf, stunServers, validCompat, validGuestKey,
+  validMode, validName,
 } from "./limits.ts";
 import { type IssueResult, RelayLedger, type RelayEnv, relayEnabled } from "./relay.ts";
 import { type ErrorReason, reject, Room, type RoomState, type Socket } from "./room.ts";
@@ -43,8 +44,11 @@ export interface Env extends RelayEnv {
   HOST_LIMIT?: RateLimit;
   JOIN_LIMIT?: RateLimit;
   LIST_LIMIT?: RateLimit;
-  /** The secret that addresses are hashed with (a wrangler secret); "local" in development. */
+  /** The secret that addresses and guest keys are hashed with (a wrangler secret; the dev scripts
+   * pass "local"). Unset, the server refuses everything but /v1/info. */
   ADDRESS_SECRET?: string;
+  /** STUN servers for Direct players (limits.ts stunServers), so changing them needs no game update. */
+  STUN?: string;
 }
 declare const WebSocketPair: { new (): { 0: WebSocketLike; 1: WebSocketLike } };
 declare const WebSocketRequestResponsePair: { new (request: string, response: string): unknown } | undefined;
@@ -74,9 +78,17 @@ function refused(reason: ErrorReason): Response {
 }
 
 /** The caller's address as Cloudflare saw it, hashed (limits.ts addressKey). Never stored or sent
- * as it is. */
-async function callerKey(request: Request, env: Env): Promise<string> {
-  return addressKey(request.headers.get("CF-Connecting-IP") ?? "local", env.ADDRESS_SECRET ?? "local");
+ * as it is. Null without the secret: the server is not set up. */
+async function callerKey(request: Request, env: Env): Promise<string | null> {
+  if (!env.ADDRESS_SECRET) return null;
+  return addressKey(request.headers.get("CF-Connecting-IP") ?? "local", env.ADDRESS_SECRET);
+}
+
+/** The caller's guest id (limits.ts guestId), or null when it sent no valid guest key. */
+async function callerGuest(request: Request, env: Env): Promise<string | null> {
+  const key = request.headers.get("X-Online-Guest");
+  if (!env.ADDRESS_SECRET || !validGuestKey(key)) return null;
+  return guestId(key, env.ADDRESS_SECRET);
 }
 
 function directoryOf(env: Env): Stub {
@@ -87,11 +99,14 @@ function ledgerOf(env: Env): Stub | null {
   return env.RELAY && relayEnabled(env) ? env.RELAY.get(env.RELAY.idFromName("relay")) : null;
 }
 
-/** What this server can do, so a game offers only that (GET /v1/info). */
-export function info(env: Env): { protocol: string; features: string[] } {
+/** What this server can do, so a game offers only that (GET /v1/info): Private Connection only
+ * with "relay" listed, and the STUN servers Direct players use. Turning the relay on changes this
+ * answer, not the game. */
+export function info(env: Env): { type: "info"; protocol: string; features: string[]; stun: string[] } {
   const features = ["public-games", "mesh"];
   if (ledgerOf(env)) features.push("relay");
-  return { protocol: PROTOCOL, features };
+  if (!env.ADDRESS_SECRET) features.length = 0; // not set up: nothing works yet
+  return { type: "info", protocol: PROTOCOL, features, stun: stunServers(env.STUN) };
 }
 
 async function listGames(request: Request, url: URL, env: Env): Promise<Response> {
@@ -99,7 +114,9 @@ async function listGames(request: Request, url: URL, env: Env): Promise<Response
   const refuse = (reason: ErrorReason, status: number) =>
     wantsSocket(request) ? refused(reason) : Response.json({ error: reason }, { status, headers: NO_STORE });
   if (!validCompat(compat)) return refuse("bad-request", 400);
-  if (!(await allowed(env.LIST_LIMIT, await callerKey(request, env)))) return refuse("limit", 429);
+  const address = await callerKey(request, env);
+  if (!address) return refuse("unavailable", 503);
+  if (!(await allowed(env.LIST_LIMIT, address))) return refuse("limit", 429);
   const result = await directoryOf(env).fetch(new Request(`https://directory/games?compat=${encodeURIComponent(compat)}`));
   if (!wantsSocket(request)) return result;
   return snapshot(await result.text(), "snapshot");
@@ -107,7 +124,10 @@ async function listGames(request: Request, url: URL, env: Env): Promise<Response
 
 async function host(request: Request, url: URL, env: Env): Promise<Response> {
   const address = await callerKey(request, env);
+  if (!address) return refused("unavailable");
   if (!(await allowed(env.HOST_LIMIT, address))) return refused("limit");
+  const guest = await callerGuest(request, env);
+  if (!guest) return refused("bad-request");
   const name = url.searchParams.get("name") ?? "";
   const compat = url.searchParams.get("compat") ?? "";
   const mode = url.searchParams.get("mode") ?? "";
@@ -117,7 +137,7 @@ async function host(request: Request, url: URL, env: Env): Promise<Response> {
   if (!validCompat(compat) || !validMode(mode) || seats === null || privacy === null) return refused("bad-request");
   for (let attempt = 0; attempt < HOST_ATTEMPTS; attempt++) {
     const id = newRoomId();
-    const query = new URLSearchParams({ id, name, compat, mode, seats: String(seats), privacy, address });
+    const query = new URLSearchParams({ id, name, compat, mode, seats: String(seats), privacy, address, guest });
     const response = await env.ROOMS.get(env.ROOMS.idFromName(id)).fetch(new Request(`https://room/host?${query}`, request));
     if (response.status !== 409) return response;
   }
@@ -126,14 +146,17 @@ async function host(request: Request, url: URL, env: Env): Promise<Response> {
 
 async function join(request: Request, url: URL, id: string, env: Env): Promise<Response> {
   const address = await callerKey(request, env);
+  if (!address) return refused("unavailable");
   if (!(await allowed(env.JOIN_LIMIT, address))) return refused("limit");
+  const guest = await callerGuest(request, env);
+  if (!guest) return refused("bad-request");
   if (!validRoomId(id)) return refused("no-room");
   const name = url.searchParams.get("name") ?? "";
   const compat = url.searchParams.get("compat") ?? "";
   const privacy = privacyOf(url.searchParams.get("privacy"));
   if (!validName(name)) return refused("bad-name");
   if (!validCompat(compat) || privacy === null) return refused("bad-request");
-  const query = new URLSearchParams({ name, compat, privacy, address });
+  const query = new URLSearchParams({ name, compat, privacy, address, guest });
   return env.ROOMS.get(env.ROOMS.idFromName(id)).fetch(new Request(`https://room/join?${query}`, request));
 }
 
@@ -215,13 +238,15 @@ export class RoomObject {
         seats: Number(asked.get("seats")),
         privacy: asked.get("privacy") === "direct" ? "direct" : "private",
         address: asked.get("address") ?? "",
+        guest: asked.get("guest") ?? "",
       });
       if (opened === false) return new Response(null, { status: 409 });
       if (opened === "limit") return refused("limit");
     } else {
       const compat = asked.get("compat") ?? "";
       // A refused member is never accepted by the object: its socket only hears why.
-      const refusal = await this.#room.admits(compat);
+      const guest = asked.get("guest") ?? "";
+      const refusal = await this.#room.admits(compat, guest);
       if (refusal) {
         pair[1].accept();
         reject(pair[1], refusal);
@@ -232,6 +257,7 @@ export class RoomObject {
         name: asked.get("name") ?? "",
         privacy: asked.get("privacy") === "direct" ? "direct" : "private",
         address: asked.get("address") ?? "",
+        guest,
       });
     }
     return upgraded(pair[0]);

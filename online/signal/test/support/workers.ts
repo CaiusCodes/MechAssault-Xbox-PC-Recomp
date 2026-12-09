@@ -90,7 +90,7 @@ function namespace<T extends { fetch(request: Request): Promise<Response> }>(mak
 }
 
 export function server(extra: Partial<Env> = {}) {
-  const env = { ...extra } as Env;
+  const env = { ADDRESS_SECRET: "test", ...extra } as Env;
   const contexts = new Map<RoomObject, ReturnType<typeof roomContext>>();
   const rooms = namespace(() => {
     const context = roomContext();
@@ -115,11 +115,17 @@ export function server(extra: Partial<Env> = {}) {
 
 export type Server = ReturnType<typeof server>;
 
-/** A WebSocket request to the server; what it heard, and its server side to talk on. */
-export async function connect(env: Env, path: string, ip = "1.2.3.4") {
-  const response = await worker.fetch(new Request(`https://signal.test${path}`, {
-    headers: { Upgrade: "websocket", "CF-Connecting-IP": ip },
-  }), env) as WorkerResponse;
+/** A guest key as a game makes one (net/signal_client.cpp NewGuestKey). */
+export function guestKey(): string {
+  return Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString("base64url");
+}
+
+/** A WebSocket request to the server; what it heard, and its server side to talk on. Each call is
+ * a new player unless it is given a guest key ("" sends none). */
+export async function connect(env: Env, path: string, ip = "1.2.3.4", guest = guestKey()) {
+  const headers: Record<string, string> = { Upgrade: "websocket", "CF-Connecting-IP": ip };
+  if (guest) headers["X-Online-Guest"] = guest;
+  const response = await worker.fetch(new Request(`https://signal.test${path}`, { headers }), env) as WorkerResponse;
   assert.equal(response.status, 101, `${path} upgrades`);
   const client = response.webSocket!;
   return {

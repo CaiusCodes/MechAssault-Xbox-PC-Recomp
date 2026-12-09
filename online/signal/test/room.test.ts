@@ -7,7 +7,7 @@ import worker from "../src/worker.ts";
 import { ENTRY_MAX_AGE_MS, ROOM_REFRESH_MS } from "../src/directory.ts";
 import { LOBBY_LIFETIME_MS } from "../src/room.ts";
 import { SIGNAL_BUDGET } from "../src/limits.ts";
-import { connect, gone, hostPath, joinPath, list, say, server } from "./support/workers.ts";
+import { connect, gone, guestKey, hostPath, joinPath, list, say, server } from "./support/workers.ts";
 
 const COMPAT = "mechassault-rev1";
 const HOST_CANDIDATE = "candidate:1 1 UDP 2122317823 192.168.8.20 52001 typ host";
@@ -36,10 +36,56 @@ async function game(s: ReturnType<typeof server>, extra: Record<string, string> 
   return { host, id: hosted.room as string };
 }
 
-test("/v1/info says what the server can do", async () => {
-  const s = server();
+test("/v1/info says what the server can do, and which STUN servers Direct players use", async () => {
+  const s = server({ STUN: "stun:stun.cloudflare.com:3478, turn:evil.example:3478, stun:Bad Host:1" });
   const answer = await worker.fetch(new Request("https://signal.test/v1/info"), s.env);
-  assert.deepEqual(await answer.json(), { protocol: "v1", features: ["public-games", "mesh"] });
+  assert.deepEqual(await answer.json(),
+    { type: "info", protocol: "v1", features: ["public-games", "mesh"], stun: ["stun:stun.cloudflare.com:3478"] });
+});
+
+test("without its hashing secret the server refuses everything", async () => {
+  const s = server({ ADDRESS_SECRET: "" });
+  const answer = await worker.fetch(new Request("https://signal.test/v1/info"), s.env);
+  assert.deepEqual((await answer.json()).features, []);
+  assert.deepEqual((await connect(s.env, hostPath())).heard(), [{ type: "error", reason: "unavailable" }]);
+  assert.deepEqual((await connect(s.env, joinPath("a".repeat(26)))).heard(), [{ type: "error", reason: "unavailable" }]);
+  assert.equal((await list(s.env, COMPAT)).status, 503);
+});
+
+test("hosting and joining need a guest key", async () => {
+  const s = server();
+  assert.deepEqual((await connect(s.env, hostPath(), "1.2.3.4", "")).heard(), [{ type: "error", reason: "bad-request" }]);
+  assert.deepEqual((await connect(s.env, hostPath(), "1.2.3.4", "too-short")).heard(), [{ type: "error", reason: "bad-request" }]);
+  const { id } = await game(s);
+  assert.deepEqual((await connect(s.env, joinPath(id), "5.6.7.8", "")).heard(), [{ type: "error", reason: "bad-request" }]);
+});
+
+test("a player who comes back takes their own seat: the old one goes, nobody else's", async () => {
+  const s = server();
+  const hostKey = guestKey();
+  const { host, id } = await connect(s.env, hostPath({ seats: "3", privacy: "direct" }), "1.2.3.4", hostKey)
+    .then((h) => ({ host: h, id: h.heard()[0].room as string }));
+  const key = guestKey();
+  const first = await connect(s.env, joinPath(id, { privacy: "direct" }), "5.6.7.8", key);
+  const other = await connect(s.env, joinPath(id, { privacy: "direct" }), "9.9.9.9");
+  assert.equal(first.heard()[0].you, "m2");
+  // The game is full, but the same player is let back in: m2's seat goes to them as m4.
+  const again = await connect(s.env, joinPath(id, { privacy: "direct" }), "5.6.7.9", key);
+  assert.equal(again.heard()[0].type, "welcome");
+  assert.equal(again.heard()[0].you, "m4");
+  assert.deepEqual(again.heard()[0].members.map((m: { id: string }) => m.id), ["m1", "m3"]);
+  assert.equal(first.server.closed, "replaced");
+  assert.deepEqual(host.heard().slice(-2), [{ type: "left", id: "m2" }, { type: "member", id: "m4", name: "Guest" }]);
+  assert.deepEqual(other.heard().slice(-2), [{ type: "left", id: "m2" }, { type: "member", id: "m4", name: "Guest" }]);
+  // The old socket closing later changes nothing: nobody hears a second leave, and the game is still full.
+  await gone(s, id, first.server);
+  assert.deepEqual(host.last(), { type: "member", id: "m4", name: "Guest" });
+  assert.deepEqual((await connect(s.env, joinPath(id, { privacy: "direct" }), "8.8.8.8")).heard(), [{ type: "error", reason: "full" }]);
+  // The host's own key cannot join the host's game.
+  assert.deepEqual((await connect(s.env, joinPath(id, { privacy: "direct" }), "1.2.3.4", hostKey)).heard(), [{ type: "error", reason: "bad-request" }]);
+  // Guest ids are never shown to players or in the list.
+  const everything = JSON.stringify([host.heard(), other.heard(), again.heard(), await list(s.env, COMPAT)]);
+  assert.ok(!everything.includes(key) && !everything.includes("guest"));
 });
 
 test("a hosted game is listed by its internal id and public fields only, for its own compatibility key", async () => {

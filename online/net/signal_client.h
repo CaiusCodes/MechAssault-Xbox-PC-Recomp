@@ -26,10 +26,27 @@ inline constexpr size_t kMaxServerMessage = 64 * 1024;
 
 std::string UrlEncode(const std::string &text);
 
+// Who is calling, sent with every connection to the server.
+struct ClientIdentity {
+	// The game and its version ("MechAssault-Recomp/0.7.2"). Cloudflare turns away clients that name
+	// no application before the server runs.
+	std::string product = "recomp-online";
+	// The player's guest key (NewGuestKey), kept by the game between runs. The server derives a
+	// stable guest id from it, so a player who drops can take their seat back; it never sees a name,
+	// an account or a password. Empty: none.
+	std::string guestKey;
+};
+
+// A new guest key: 32 random bytes, base64url without padding (43 characters).
+std::string NewGuestKey();
+// Whether text is a guest key as NewGuestKey makes them.
+bool ValidGuestKey(const std::string &text);
+
 class SignalClient {
 public:
-	// Opens a WebSocket to url (ws:// for the local server, wss:// for a deployed one).
-	explicit SignalClient(const std::string &url);
+	// Opens a WebSocket to url: wss:// (the server's certificate checked against TrustedRoots), or
+	// ws:// to this PC only (the local test server). Any other URL closes at once.
+	explicit SignalClient(const std::string &url, const ClientIdentity &identity = {});
 	~SignalClient();
 	SignalClient(const SignalClient &) = delete;
 	SignalClient &operator=(const SignalClient &) = delete;
@@ -52,6 +69,9 @@ private:
 };
 
 // The server's one answer to url (info, games): it sends one message and closes.
-std::optional<Json> Snapshot(const std::string &url, Millis timeout);
+std::optional<Json> Snapshot(const std::string &url, Millis timeout, const ClientIdentity &identity = {});
+
+// Whether url is one SignalClient connects to (see its constructor).
+bool AllowedServerUrl(const std::string &url);
 
 } // namespace online

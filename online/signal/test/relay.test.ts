@@ -11,6 +11,7 @@ import { RENEW_SPACING_MS, RENEW_WINDOW_MS } from "../src/room.ts";
 import { connect, gone, hostPath, joinPath, say, server } from "./support/workers.ts";
 
 const SECRETS = {
+  RELAY_SWITCH: "on",
   TURN_KEY_ID: "key123",
   TURN_KEY_API_TOKEN: "secret",
   TURN_ANALYTICS_TOKEN: "analytics",
@@ -90,12 +91,15 @@ test("relayServers keeps UDP TURN only: no STUN, TCP, TLS or port 53", () => {
   assert.deepEqual(relayServers(null), []);
 });
 
-test("/v1/info offers the relay only with every secret set", async () => {
+test("/v1/info offers the relay only when switched on with every secret set", async () => {
   const { s } = setup();
   assert.deepEqual((await (await worker.fetch(new Request("https://signal.test/v1/info"), s.env)).json()).features,
     ["public-games", "mesh", "relay"]);
   const partial = server({ TURN_KEY_ID: "key", TURN_KEY_API_TOKEN: "secret" });
   assert.deepEqual((await (await worker.fetch(new Request("https://signal.test/v1/info"), partial.env)).json()).features,
+    ["public-games", "mesh"]);
+  const switchedOff = server({ ...SECRETS, RELAY_SWITCH: "off" });
+  assert.deepEqual((await (await worker.fetch(new Request("https://signal.test/v1/info"), switchedOff.env)).json()).features,
     ["public-games", "mesh"]);
   const odd = server({ ...SECRETS, RELAY_STOP_GB: "lots" });
   assert.deepEqual((await (await worker.fetch(new Request("https://signal.test/v1/info"), odd.env)).json()).features,

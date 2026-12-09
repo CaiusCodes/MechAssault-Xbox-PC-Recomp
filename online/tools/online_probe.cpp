@@ -141,7 +141,8 @@ int main(int argc, char **argv) {
 
 	const std::string base = server + "/" + kProtocol;
 	const std::string query = "name=Probe&compat=mechassault-rev1&privacy=direct";
-	SignalClient signal(host ? base + "/host?" + query + "&mode=destruction" : base + "/join/" + UrlEncode(join) + "?" + query);
+	SignalClient signal(host ? base + "/host?" + query + "&mode=destruction" : base + "/join/" + UrlEncode(join) + "?" + query,
+	                    ClientIdentity{"online_probe", NewGuestKey()});
 	auto first = signal.Next(std::chrono::seconds(10));
 	if (!first || (first->value("type", "") != "hosted" && first->value("type", "") != "welcome")) {
 		std::fprintf(stderr, "online_probe: refused: %s\n", first ? first->dump().c_str() : "no answer");

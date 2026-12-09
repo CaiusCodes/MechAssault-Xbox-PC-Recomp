@@ -5,7 +5,8 @@ to each other, and hands Private Connection players short-lived relay credential
 game traffic, never stores or sends a player's IP address, and has no accounts, passwords or join
 codes.
 
-Nothing here is deployed. Deploying it, or turning on the relay, needs j's approval.
+Deploying it, or turning on the relay, needs j's approval. j approved the Workers Free plan with
+the relay off (2026-12-09); the relay stays off until j approves it.
 
 ## Where it comes from
 
@@ -44,13 +45,22 @@ npm run dev:local-relay   # with the relay, against ../tools/local_turn.exe (sta
 
 | Request | Answer |
 |---|---|
-| `GET /v1/info` | `{protocol, features}`; features name `relay` only when it is on |
+| `GET /v1/info` | `{type: "info", protocol, features, stun}`; features name `relay` only when it is on; `stun` lists the STUN servers Direct players use |
 | `GET /v1/games?compat=KEY` | `{games: [...]}`: open games of that version, oldest first, at most 100 |
 | WebSocket `/v1/host?name&compat&mode&seats&privacy` | `hosted {room, you: "m1", seats}` |
 | WebSocket `/v1/join/<room>?name&compat&privacy` | `welcome {room, you, host, seats, members}` |
 
 `privacy` is `private` or `direct` and has no default. A listing has the room id, host's nickname,
 mode, players, capacity, phase and times: no address, hashed or not.
+
+Hosting and joining need the player's guest key in an `X-Online-Guest` header: 256 random bits
+the game makes once and keeps (no account, name or password). The server keeps only
+`SHA-256(ADDRESS_SECRET, "guest", key)`, cut to 16 bytes, as the member's guest id, and never
+sends it. A player who joins a game they are already in (their game dropped and came back) takes
+their seat back: the old one is closed with `replaced`. The host cannot rejoin their own game.
+
+Clients must name themselves in `User-Agent`: Cloudflare turns away requests to workers.dev that
+carry a library's default one, or none, before the Worker runs.
 
 Messages a member sends: `signal {to, data}`, `relay` (asks for fresh credentials near expiry),
 `state {phase, open}` and `kick {id}` (host only). Messages it hears: `member`, `left`, `signal
@@ -70,12 +80,15 @@ candidate line.
 | Message size | 16 KiB; a description 8 KiB, a candidate 512 bytes |
 | Game lifetime | 3 hours in the lobby, 8 hours playing |
 
-Addresses are only ever kept as `SHA-256(ADDRESS_SECRET, address)`, cut to 16 bytes.
+Addresses are only ever kept as `SHA-256(ADDRESS_SECRET, address)`, cut to 16 bytes. Without
+`ADDRESS_SECRET` the server refuses everything (`unavailable`) and `/v1/info` lists no features.
 
 ## Relay
 
-Off unless all of `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`, `TURN_ANALYTICS_TOKEN` and
-`CLOUDFLARE_ACCOUNT_ID` are set, and off if any relay setting is not a number. A Private player
+Off unless `RELAY_SWITCH = "on"` in `wrangler.toml` and all of `TURN_KEY_ID`, `TURN_KEY_API_TOKEN`,
+`TURN_ANALYTICS_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` are set, and off if any relay setting is not a
+number. It ships switched off. Games read the relay's state from `/v1/info`, so turning it on later
+needs no game update. A Private player
 with no relay cannot connect: the game says so. It is never moved to Direct.
 
 A credential goes to a Private member only once its game has someone to connect to, lives 30
@@ -116,14 +129,23 @@ The watchdog lowers the cost of abuse; it does not cap it. Know these before tur
   not settled (see the proof-of-concept report): if it can, test what happens at the free limit
   before relying on it.
 
-## Deploying (not done)
+## Deploying
+
+With the relay off, a deployment needs one secret:
 
 ```powershell
-npx wrangler secret put ADDRESS_SECRET          # any long random string
-npx wrangler secret put TURN_KEY_ID             # only to turn the relay on
+npx wrangler deploy
+npx wrangler secret put ADDRESS_SECRET          # any long random string; keep no copy
+```
+
+To turn the relay on later (only with j's approval), also:
+
+```powershell
+npx wrangler secret put TURN_KEY_ID
 npx wrangler secret put TURN_KEY_API_TOKEN
 npx wrangler secret put TURN_ANALYTICS_TOKEN    # an API token with Account Analytics: Read
 npx wrangler secret put CLOUDFLARE_ACCOUNT_ID
+# then RELAY_SWITCH = "on" in wrangler.toml, and:
 npx wrangler deploy
 ```
 

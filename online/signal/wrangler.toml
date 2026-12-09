@@ -37,10 +37,17 @@ name = "LIST_LIMIT"
 namespace_id = "3103"
 simple = { limit = 6, period = 10 }
 
-# The relay (README.md, "Relay"): off until whoever deploys it sets five secrets with
-# `npx wrangler secret put`: TURN_KEY_ID, TURN_KEY_API_TOKEN, TURN_ANALYTICS_TOKEN, CLOUDFLARE_ACCOUNT_ID
-# and ADDRESS_SECRET. These limits are not a spending cap (README.md, "What the relay can still cost").
+# Every deployment needs one secret, ADDRESS_SECRET (`npx wrangler secret put ADDRESS_SECRET`):
+# addresses and guest keys are hashed with it. Without it the server refuses everything.
+#
+# The relay (README.md, "Relay") is OFF. Turning it on takes RELAY_SWITCH = "on" here and four more secrets:
+# TURN_KEY_ID, TURN_KEY_API_TOKEN, TURN_ANALYTICS_TOKEN and CLOUDFLARE_ACCOUNT_ID. Games learn it from
+# /v1/info, so they need no update. Only j turns it on (2026-12-09: Cloudflare's TURN needs a payment
+# method). These limits are not a spending cap (README.md, "What the relay can still cost").
 [vars]
+RELAY_SWITCH = "off"
+# Direct players find their public address with these (Cloudflare's free STUN; no account needed).
+STUN = "stun:stun.cloudflare.com:3478"
 RELAY_STOP_GB = 500
 RELAY_TTL_S = 1800
 RELAY_MAX_ACTIVE = 64

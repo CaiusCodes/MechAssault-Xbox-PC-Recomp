@@ -1,0 +1,18 @@
+libdatachannel: verify a wss:// server's certificate on Windows too when CA certificates are given
+(stock libdatachannel never verifies there).
+
+diff --git a/src/impl/websocket.cpp b/src/impl/websocket.cpp
+index c0cffa9..4da7da0 100644
+--- a/src/impl/websocket.cpp
++++ b/src/impl/websocket.cpp
+@@ -386,7 +386,9 @@ shared_ptr<TlsTransport> WebSocket::initTlsTransport() {
+ 		bool verify = tlsHost.has_value() && !config.disableTlsVerification;
+ 
+ #ifdef _WIN32
+-		if (std::exchange(verify, false)) {
++		// Given the CA certificates (Online Play's net/trust_store.cpp exports the system's), Windows
++		// verifies the server's certificate like the other platforms
++		if (!config.caCertificatePemFile && std::exchange(verify, false)) {
+ 			PLOG_WARNING << "TLS certificate verification with root CA is not supported on Windows";
+ 		}
+ #endif

@@ -24,6 +24,9 @@ export interface IceServer {
 export type Fetcher = (input: string, init?: RequestInit) => Promise<Response>;
 
 export interface RelayEnv {
+  /** The relay's switch (wrangler.toml): "on" or anything else, off. Off, nothing below is used, and
+   * the secrets may as well be unset. Only j turns it on (2026-12-09). */
+  RELAY_SWITCH?: string;
   TURN_KEY_ID?: string;
   TURN_KEY_API_TOKEN?: string;
   TURN_ANALYTICS_TOKEN?: string;
@@ -89,6 +92,7 @@ export function relaySettings(env: RelayEnv) {
 }
 
 export function relayEnabled(env: RelayEnv): boolean {
+  if (env.RELAY_SWITCH !== "on") return false;
   if (!(env.TURN_KEY_ID && env.TURN_KEY_API_TOKEN && env.TURN_ANALYTICS_TOKEN && env.CLOUDFLARE_ACCOUNT_ID)) return false;
   // A setting that is not a number turns the relay off rather than guessing.
   return Object.values(relaySettings(env)).every((value) => Number.isFinite(value));
