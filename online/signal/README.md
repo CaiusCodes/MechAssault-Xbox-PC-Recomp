@@ -76,7 +76,7 @@ candidate line.
 
 | What | Limit |
 |---|---|
-| Hosting, joining, listing | 4, 12 and 6 a minute per address (Workers rate limiting, per location) |
+| Hosting, joining, listing | 4 and 12 a minute, and 15 each 10 seconds, per address (Workers rate limiting, per location; a game lists every 5 seconds while its games list shows, so a few players behind one router fit) |
 | Open games per address | 3 |
 | Games listed | 300 |
 | Members per game | 2 to 8 |

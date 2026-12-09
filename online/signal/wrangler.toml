@@ -35,7 +35,7 @@ simple = { limit = 12, period = 60 }
 [[ratelimits]]
 name = "LIST_LIMIT"
 namespace_id = "3103"
-simple = { limit = 6, period = 10 }
+simple = { limit = 15, period = 10 }
 
 # Every deployment needs one secret, ADDRESS_SECRET (`npx wrangler secret put ADDRESS_SECRET`):
 # addresses and guest keys are hashed with it. Without it the server refuses everything.

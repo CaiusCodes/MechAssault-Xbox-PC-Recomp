@@ -67,7 +67,9 @@ constexpr const char* kWarning =
 
 #if XBE_ONLINE
 
-constexpr auto kListEvery = std::chrono::seconds(3);       // the games list, while the title searches
+// the games list, while the title searches: each costs two of the free plan's 100,000 requests a day (the Worker's
+// and its directory's), so a player searching for an hour uses 1,440
+constexpr auto kListEvery = std::chrono::seconds(5);
 constexpr auto kSearchFor = std::chrono::seconds(6);       // a search goes on this long after the title's last one
 constexpr auto kAnnounceEvery = std::chrono::seconds(10);  // the server's BEACON_SPACING_MS
 constexpr auto kOpenWithin = std::chrono::seconds(15);     // a room that does not open by then is given up
