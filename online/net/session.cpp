@@ -110,8 +110,12 @@ Session::~Session() { Close(); }
 void Session::Log(std::string line) { mLog.push_back(std::move(line)); }
 
 void Session::Post(std::function<void()> event) {
-	std::lock_guard lock(mEventsMutex);
-	mEvents.push_back(std::move(event));
+	{
+		std::lock_guard lock(mEventsMutex);
+		mEvents.push_back(std::move(event));
+	}
+	if (mConfig.wake)
+		mConfig.wake();
 }
 
 void Session::Pump() {
@@ -449,9 +453,14 @@ void Session::Watch(const std::shared_ptr<rtc::DataChannel> &channel, const std:
 		auto &data = std::get<rtc::binary>(message);
 		if (data.empty() || data.size() > kMaxGameMessage)
 			return;
-		std::lock_guard lock(self->mEventsMutex);
-		if (self->mData.size() < kMaxQueuedDatagrams)
+		{
+			std::lock_guard lock(self->mEventsMutex);
+			if (self->mData.size() >= kMaxQueuedDatagrams)
+				return;
 			self->mData.push_back({id, std::move(data)});
+		}
+		if (self->mConfig.wake)
+			self->mConfig.wake();
 	});
 }
 

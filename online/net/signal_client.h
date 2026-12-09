@@ -3,6 +3,7 @@
 
 #include <chrono>
 #include <condition_variable>
+#include <functional>
 #include <deque>
 #include <memory>
 #include <mutex>
@@ -48,8 +49,10 @@ bool ValidGuestKey(const std::string &text);
 class SignalClient {
 public:
 	// Opens a WebSocket to url: wss:// (the server's certificate checked against TrustedRoots), or
-	// ws:// to this PC only (the local test server). Any other URL closes at once.
-	explicit SignalClient(const std::string &url, const ClientIdentity &identity = {});
+	// ws:// to this PC only (the local test server). Any other URL closes at once. wake, if given, is
+	// called from the socket's thread when a message comes or the socket opens or closes.
+	explicit SignalClient(const std::string &url, const ClientIdentity &identity = {},
+	                      std::function<void()> wake = {});
 	~SignalClient();
 	SignalClient(const SignalClient &) = delete;
 	SignalClient &operator=(const SignalClient &) = delete;
@@ -64,6 +67,7 @@ public:
 
 private:
 	std::shared_ptr<rtc::WebSocket> mSocket;
+	std::function<void()> mWake;
 	mutable std::mutex mMutex;
 	std::condition_variable mChanged;
 	std::deque<Json> mQueue;

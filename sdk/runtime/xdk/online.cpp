@@ -1,8 +1,7 @@
-// mechassault-recomp patch: the game list client (online.h). One background thread talks to the list service over
-// HTTPS (WinHTTP), so the game's threads never wait on the network: a host checks in every kBeatMs while it hosts and
-// is taken off when it stops; a search fetches the list at most every kListMs while the game keeps searching; a
-// host's check-in answers with the PCs searching, which its game's announcements also go to. Nothing is opened on the
-// router (UPnP is gone, j 2026-12-09): a host its players cannot reach forwards its ports by hand.
+// mechassault-recomp patch: Online Play (online.h). One thread (Worker) talks to the signalling server and makes and
+// ends the game's room and its peer connections; the title's threads only note what they want and send on connections
+// already open, so they never wait on the network. Builds without the transport (XBE_ONLINE unset, the Linux build
+// for now) never offer Online Play.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -11,349 +10,685 @@
 #endif
 #include <winsock2.h>
 #include <ws2tcpip.h>
-#include <windows.h>
-#ifdef _WIN32
-#include <winhttp.h>
-#else
-// mechassault-recomp patch (native Linux build): the list service through curl (SteamOS and desktops have it)
-#include <stdio.h>
-#endif
 
 #include <algorithm>
 #include <atomic>
-#include <cctype>
 #include <chrono>
-#include <cstdio>
-#include <cstdlib>
-#include <cstring>
 #include <condition_variable>
+#include <cstring>
+#include <deque>
+#include <filesystem>
+#include <fstream>
+#include <memory>
 #include <mutex>
-#include <sstream>
 #include <string>
 #include <thread>
+#include <unordered_map>
+#include <vector>
 
 #include "app/app.h"
+#include "app/overlay.h"
 #include "core/log.h"
 #include "xdk/online.h"
 
-#pragma comment(lib, "winhttp.lib")
+#if XBE_ONLINE
+#include "session.h"
+#include "signal_client.h"
+#endif
 
 namespace online {
 namespace {
 
-// the public list service (tools/lobby/README.md); Settings::lobby_url replaces it, empty here until it is deployed
-constexpr const char* kDefaultLobby = "";
-constexpr const char* kGame = "ma1pc";
-constexpr const char* kVersion = "1";  // games of other versions are not listed to each other
-constexpr int kBeatMs = 5000;
-constexpr int kListMs = 4000;
-constexpr int kSearchMs = 6000;  // a search counts as going on this long after its last broadcast
-
 using Clock = std::chrono::steady_clock;
 
-std::mutex g_lock;
-std::condition_variable g_wake;
-bool g_started = false;
-// wanted state, set by the game's threads
-bool g_hosting = false;
-uint32_t g_local = 0;
-uint16_t g_port = 0, g_search_port = 0;
-std::vector<uint16_t> g_ports;
-Clock::time_point g_searched{};
-// what the thread has done
-std::vector<Peer> g_hosts, g_searchers;
-std::string g_listed;  // the addr this PC is listed under, empty when it is not
-std::atomic<uint32_t> g_public{0};
-std::atomic<bool> g_internet{false};  // the player chose Online Play (Choose)
+// the public signalling server (online/signal), empty until it is deployed; Settings::lobby_url replaces it
+constexpr const char* kDefaultServer = "";
 
-std::string Ip(uint32_t a) {
-    char s[32];
-    std::snprintf(s, sizeof(s), "%u.%u.%u.%u", a & 0xFF, (a >> 8) & 0xFF, (a >> 16) & 0xFF, a >> 24);
-    return s;
-}
+std::atomic<bool> g_chosen{false};
+std::atomic<bool> g_direct{false};    // Settings::online_direct, read once and kept by MenuRows
+std::atomic<int> g_asking{0};         // the warning's number while it waits for an answer
+std::atomic<int> g_asks{0};
+std::atomic<bool> g_declined{false};  // "Not now", until the player next chooses Online Play
 
-std::string Url() {
+std::string Server() {
     std::lock_guard<std::recursive_mutex> ui(app::UiLock());
-    const std::string& u = app::Get().lobby_url;
-    return u.empty() ? kDefaultLobby : u;
+    std::string u = app::Get().lobby_url.empty() ? kDefaultServer : app::Get().lobby_url;
+    while (!u.empty() && u.back() == '/') u.pop_back();
+    return u;
 }
 
-bool LocalLobby(const std::string& url) { return url.find("://127.") != std::string::npos; }
+const char* Compat() { return app::kGame.online_compat ? app::kGame.online_compat() : nullptr; }
 
-#ifndef _WIN32
-// one request through curl; the body, or empty on any failure (logged once in a while)
-std::string Request(const std::string& url, const char* method, const std::string& path) {
-    std::string full = url + path;
-    for (char c : full)  // the address goes into a shell command: only what a URL needs
-        if (!std::isalnum(static_cast<unsigned char>(c)) && !std::strchr(":/.-_~?&=%+,@", c)) return {};
-    std::string cmd = std::string("curl -s -f -m 5 -A MechAssault-PC/1 -X ") + method + " '" + full + "' 2>/dev/null";
-    std::string body;
-    if (FILE* p = popen(cmd.c_str(), "r")) {
-        char buf[4096];
-        size_t n;
-        while ((n = fread(buf, 1, sizeof(buf), p)) > 0) body.append(buf, n);
-        int code = pclose(p);
-        if (code != 0) {
-            LOG_FIRST(20, "online: %s %s failed (curl %d)", method, full.c_str(), code);
-            body.clear();
+constexpr const char* kWarning =
+    "Online Play connects you straight to the other players in each game you host or join (Direct Connection). "
+    "Every player in that game can see your IP address, and you can see theirs. With it someone can tell roughly "
+    "where you are (your town or internet provider) and could try to flood your connection. Play with people you "
+    "trust. A Private Connection that hides your address is not available yet.";
+
+#if XBE_ONLINE
+
+constexpr auto kListEvery = std::chrono::seconds(3);       // the games list, while the title searches
+constexpr auto kSearchFor = std::chrono::seconds(6);       // a search goes on this long after the title's last one
+constexpr auto kAnnounceEvery = std::chrono::seconds(10);  // the server's BEACON_SPACING_MS
+constexpr auto kOpenWithin = std::chrono::seconds(15);     // a room that does not open by then is given up
+constexpr auto kIdleLeave = std::chrono::seconds(60);      // a joined game the title sends nothing to is left
+constexpr auto kWaitFor = std::chrono::seconds(5);         // a datagram held for a peer whose connection opens
+constexpr auto kRefusedFor = std::chrono::seconds(10);     // a game that refused or dropped this PC: asked again after
+constexpr auto kHostAgain = std::chrono::seconds(15);      // a host whose listing failed lists again after
+constexpr size_t kMaxWaiting = 32;
+// each datagram between players: its source and destination ports (the title's own numbers, big endian), then the
+// title's bytes
+constexpr int kHeader = 4;
+constexpr size_t kMaxListed = 64;
+const uint32_t kAsker = htonl(0x0AFFFF00);  // 10.255.255.0: who a host's own search for its announcement comes from
+
+struct Game {  // a listed game
+    std::string id;
+    uint32_t addr = 0;  // its host's stand-in, network order
+    uint16_t port = 0;  // its announcement's port
+    std::vector<uint8_t> announcement;
+};
+
+struct Waiting {
+    uint32_t addr;
+    std::vector<std::byte> frame;
+    Clock::time_point at;
+};
+
+std::mutex g_lock;  // everything below
+std::condition_variable g_wake;
+uint32_t g_standin = 0;
+std::string g_standin_text;
+std::vector<Game> g_games;
+Clock::time_point g_listed_at{}, g_searched_at{};
+std::unordered_map<std::string, Clock::time_point> g_refused;  // room id -> when it refused this PC
+bool g_hosting = false;  // the title hosts (Hosting)
+bool g_left = false;     // the title left the game it joined (Left)
+std::string g_join;      // the listed game the title sent to while in none: its room, to join
+std::deque<Waiting> g_waiting;
+std::shared_ptr<Session> g_session;                   // the room's connections while in one
+std::unordered_map<uint32_t, std::string> g_routes;  // a member's stand-in -> its tag in the room
+std::unordered_map<std::string, uint32_t> g_tags;    // and back
+Clock::time_point g_sent_at{};                        // the title last sent to its game's players
+std::vector<uint8_t> g_announcement;                  // the host's game's latest announcement (Send)
+uint16_t g_announcement_port = 0;
+bool g_announcement_new = false;
+std::string g_status = "Not used yet this run";
+
+void Wake() { g_wake.notify_all(); }
+
+void Status(std::string text) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    if (text != g_status) LOGI("online: %s", text.c_str());
+    g_status = std::move(text);
+}
+
+std::string Base64Url(const std::vector<uint8_t>& in) {
+    static const char* k = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_";
+    std::string out;
+    size_t i = 0;
+    for (; i + 2 < in.size(); i += 3) {
+        uint32_t v = uint32_t(in[i]) << 16 | uint32_t(in[i + 1]) << 8 | in[i + 2];
+        for (int s = 18; s >= 0; s -= 6) out += k[(v >> s) & 63];
+    }
+    if (i + 1 == in.size()) {
+        uint32_t v = uint32_t(in[i]) << 16;
+        out += k[(v >> 18) & 63];
+        out += k[(v >> 12) & 63];
+    } else if (i + 2 == in.size()) {
+        uint32_t v = uint32_t(in[i]) << 16 | uint32_t(in[i + 1]) << 8;
+        for (int s = 18; s >= 6; s -= 6) out += k[(v >> s) & 63];
+    }
+    return out;
+}
+
+bool FromBase64Url(const std::string& in, std::vector<uint8_t>& out) {
+    out.clear();
+    uint32_t v = 0;
+    int bits = 0;
+    for (char c : in) {
+        int d = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52
+              : c == '-' ? 62 : c == '_' ? 63 : -1;
+        if (d < 0) return false;
+        v = v << 6 | uint32_t(d);
+        bits += 6;
+        if (bits >= 8) {
+            bits -= 8;
+            out.push_back(uint8_t(v >> bits));
         }
     }
-    return body;
-}
-#else
-// one request; the body, or empty on any failure (logged once in a while)
-std::string Request(const std::string& url, const char* method, const std::string& path) {
-    std::wstring full(url.begin(), url.end());
-    full += std::wstring(path.begin(), path.end());
-    URL_COMPONENTS c{sizeof(c)};
-    wchar_t host[256] = {}, rest[1024] = {};
-    c.lpszHostName = host;
-    c.dwHostNameLength = 256;
-    c.lpszUrlPath = rest;
-    c.dwUrlPathLength = 1024;
-    if (!WinHttpCrackUrl(full.c_str(), 0, 0, &c)) return {};
-    std::string body;
-    HINTERNET s = WinHttpOpen(L"MechAssault-PC/1", WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, nullptr, nullptr, 0);
-    HINTERNET h = s ? WinHttpConnect(s, host, c.nPort, 0) : nullptr;
-    std::wstring verb(method, method + std::strlen(method));
-    HINTERNET r = h ? WinHttpOpenRequest(h, verb.c_str(), rest, nullptr, nullptr, nullptr,
-                                         c.nScheme == INTERNET_SCHEME_HTTPS ? WINHTTP_FLAG_SECURE : 0)
-                    : nullptr;
-    if (s) WinHttpSetTimeouts(s, 5000, 5000, 5000, 5000);
-    DWORD status = 0, size = sizeof(status);
-    if (r && WinHttpSendRequest(r, nullptr, 0, nullptr, 0, 0, 0) && WinHttpReceiveResponse(r, nullptr) &&
-        WinHttpQueryHeaders(r, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER, nullptr, &status, &size, nullptr)) {
-        char buf[4096];
-        DWORD n = 0;
-        while (WinHttpReadData(r, buf, sizeof(buf), &n) && n) body.append(buf, n);
-        if (status != 200) {
-            LOG_FIRST(20, "online: %s %s: %lu %s", method, path.c_str(), status, body.c_str());
-            body.clear();
-        }
-    } else {
-        LOG_FIRST(20, "online: %s %s%s failed (%lu)", method, url.c_str(), path.c_str(), GetLastError());
-    }
-    if (r) WinHttpCloseHandle(r);
-    if (h) WinHttpCloseHandle(h);
-    if (s) WinHttpCloseHandle(s);
-    return body;
-}
-#endif
-
-// "1.2.3.4" (or "1.2.3.4:5") into a network order address and port
-bool Parse(const std::string& text, Peer& p) {
-    unsigned b[4], port = 0;
-    int n = std::sscanf(text.c_str(), "%u.%u.%u.%u:%u", &b[0], &b[1], &b[2], &b[3], &port);
-    if (n < 4 || b[0] > 255 || b[1] > 255 || b[2] > 255 || b[3] > 255 || port > 65535) return false;
-    p.address = b[0] | b[1] << 8 | b[2] << 16 | b[3] << 24;
-    p.port = htons(uint16_t(port));
     return true;
 }
 
-// "you 1.2.3.4" or "ok 1.2.3.4": this PC's public IPv4 address, when the service saw one
-void NotePublic(const std::string& word) {
-    Peer p{};
-    if (!Parse(word, p)) return;
-    if (g_public.exchange(p.address) != p.address) LOGI("online: this PC is %s on the internet", Ip(p.address).c_str());
+uint32_t Parse(const std::string& text) {
+    in_addr a{};
+    return inet_pton(AF_INET, text.c_str(), &a) == 1 ? a.s_addr : 0;
 }
 
-// this PC's public IPv4 address from a public STUN server (RFC 5389 binding request), for when the list service saw
-// it over IPv6; 0 when none answers
-uint32_t Stun() {
-    addrinfo hints{}, *res = nullptr;
-    hints.ai_family = AF_INET;
-    hints.ai_socktype = SOCK_DGRAM;
-    if (getaddrinfo("stun.l.google.com", "19302", &hints, &res) != 0 || !res) return 0;
-    sockaddr_in server = *reinterpret_cast<sockaddr_in*>(res->ai_addr);
-    freeaddrinfo(res);
-    SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-    if (s == INVALID_SOCKET) return 0;
-#ifdef _WIN32
-    DWORD timeout = 2000;
-#else
-    timeval timeout{2, 0};  // mechassault-recomp patch (native Linux build): POSIX takes a timeval
-#endif
-    ::setsockopt(s, SOL_SOCKET, SO_RCVTIMEO, reinterpret_cast<const char*>(&timeout), int(sizeof(timeout)));
-    uint8_t req[20] = {0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42};  // binding request, magic cookie
-    for (int i = 8; i < 20; i++) req[i] = uint8_t(std::rand());
-    uint32_t found = 0;
-    for (int attempt = 0; attempt < 3 && !found; attempt++) {
-        ::sendto(s, reinterpret_cast<const char*>(req), sizeof(req), 0, reinterpret_cast<sockaddr*>(&server), sizeof(server));
-        uint8_t buf[512];
-        int n = ::recv(s, reinterpret_cast<char*>(buf), sizeof(buf), 0);
-        if (n < 20 || buf[0] != 0x01 || buf[1] != 0x01 || std::memcmp(buf + 4, req + 4, 16) != 0) continue;
-        for (int at = 20; at + 4 <= n;) {
-            int type = buf[at] << 8 | buf[at + 1], len = buf[at + 2] << 8 | buf[at + 3];
-            if (at + 4 + len > n) break;
-            const uint8_t* v = buf + at + 4;
-            if ((type == 0x0020 || type == 0x0001) && len >= 8 && v[1] == 0x01) {  // (XOR-)MAPPED-ADDRESS, IPv4
-                uint8_t ip[4] = {v[4], v[5], v[6], v[7]};
-                if (type == 0x0020)
-                    for (int i = 0; i < 4; i++) ip[i] ^= req[4 + i];
-                found = ip[0] | ip[1] << 8 | ip[2] << 16 | uint32_t(ip[3]) << 24;
-                if (type == 0x0020) break;
-            }
-            at += 4 + ((len + 3) & ~3);
+// the player's guest key, kept beside the settings (the server derives a guest id from it, so a dropped player gets
+// their seat back; it is never shown to the other players)
+std::string GuestKey() {
+    const std::filesystem::path file = app::Paths().settings / "online_guest.key";
+    std::string key;
+    if (std::ifstream in(file); in) std::getline(in, key);
+    while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back();
+    if (ValidGuestKey(key)) return key;
+    key = NewGuestKey();
+    if (std::ofstream out(file, std::ios::trunc); out) out << key << '\n';
+    return key;
+}
+
+ClientIdentity Identity() {
+    static const ClientIdentity identity = [] {
+        ClientIdentity id;
+        id.product.clear();
+        for (const wchar_t* p = app::kGame.name; p && *p; p++)
+            if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')) id.product += char(*p);
+        id.product += "-Recomp";
+        id.guestKey = GuestKey();
+        return id;
+    }();
+    return identity;
+}
+
+// a datagram for the other players: the header, then the title's bytes
+std::vector<std::byte> Frame(uint16_t src_port, uint16_t port, const uint8_t* data, int size) {
+    std::vector<std::byte> f(size_t(kHeader + size));
+    f[0] = std::byte(src_port >> 8);
+    f[1] = std::byte(src_port);
+    f[2] = std::byte(port >> 8);
+    f[3] = std::byte(port);
+    std::memcpy(f.data() + kHeader, data, size_t(size));
+    return f;
+}
+
+// a datagram from a player of the title's game (the worker's thread, from Session::Tick)
+void OnData(const std::string& from, const std::byte* data, size_t size) {
+    if (size <= size_t(kHeader)) return;
+    uint32_t addr = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        if (auto it = g_tags.find(from); it != g_tags.end()) addr = it->second;
+    }
+    if (!addr) return;
+    const auto* p = reinterpret_cast<const uint8_t*>(data);
+    const uint16_t src_port = uint16_t(p[0] << 8 | p[1]), port = uint16_t(p[2] << 8 | p[3]);
+    xnet::Inject(port, addr, src_port, p + kHeader, int(size) - kHeader);
+}
+
+struct Room {
+    std::unique_ptr<SignalClient> signal;
+    std::shared_ptr<Session> session;
+    bool host = false;
+    std::string id;  // the joined game's room
+    Clock::time_point opened{}, searched{}, announced{};
+    std::vector<uint8_t> listed;  // the announcement last listed, fitted to a fixed search (Listable)
+    std::vector<uint8_t> search;  // this room's own search, asked of its own game
+};
+
+struct Info {
+    bool known = false, ready = false;
+    std::vector<std::string> stun;
+    Clock::time_point asked{};
+};
+
+// what the server offers (GET /v1/info): ready once it is set up; Direct Connection's STUN servers
+void AskInfo(Info& info) {
+    if (info.known || Clock::now() - info.asked < std::chrono::seconds(20)) return;
+    info.asked = Clock::now();
+    auto answer = Snapshot(Server() + "/v1/info", std::chrono::seconds(5), Identity());
+    if (!answer) {
+        Status("Can't reach the Online Play server");
+        return;
+    }
+    info.known = true;
+    if ((*answer)["features"].is_array())
+        for (const auto& f : (*answer)["features"])
+            if (f.is_string() && f.get<std::string>() == "public-games") info.ready = true;
+    if ((*answer)["stun"].is_array())
+        for (const auto& s : (*answer)["stun"])
+            if (s.is_string()) info.stun.push_back(s.get<std::string>());
+    if (!info.ready) Status("The Online Play server is not set up yet");
+}
+
+// the games list for the title's search
+void List() {
+    const char* compat = Compat();
+    if (!compat) return;
+    auto answer = Snapshot(Server() + "/v1/games?compat=" + UrlEncode(compat), std::chrono::seconds(4), Identity());
+    std::vector<Game> games;
+    if (answer && (*answer)["games"].is_array()) {
+        for (const auto& g : (*answer)["games"]) {
+            if (games.size() == kMaxListed || !g.is_object() || !g["beacon"].is_object()) continue;
+            Game game;
+            game.id = g.value("id", "");
+            game.addr = Parse(g.value("addr", ""));
+            game.port = uint16_t(g["beacon"].value("port", 0));
+            if (game.id.empty() || !game.addr || !game.port ||
+                !FromBase64Url(g["beacon"].value("data", ""), game.announcement) || game.announcement.empty())
+                continue;
+            games.push_back(std::move(game));
         }
     }
-    ::closesocket(s);
-    return found;
+    std::lock_guard<std::mutex> lock(g_lock);
+    g_listed_at = Clock::now();
+    if (!answer) {
+        g_status = "Can't reach the Online Play server";
+        return;
+    }
+    g_games = std::move(games);
+    std::erase_if(g_games, [](const Game& g) { return g.addr == g_standin; });
+    g_status = g_games.empty() ? "Looking for games: none listed right now"
+                               : "Looking for games: " + std::to_string(g_games.size()) + " listed";
 }
 
-void Thread() {
-    Clock::time_point beat{}, listed{}, asked{};
-    std::unique_lock<std::mutex> lock(g_lock);
-    for (;;) {
-        g_wake.wait_for(lock, std::chrono::milliseconds(500));
-        auto now = Clock::now();
-        bool hosting = g_hosting && Enabled();
-        bool searching = now - g_searched < std::chrono::milliseconds(kSearchMs) && Enabled();
-        uint32_t local = g_local;
-        uint16_t port = g_port, search_port = g_search_port;
-        std::string url = Url();
-        lock.unlock();
-        bool local_lobby = LocalLobby(url);
-        std::string listed_as;
-        {
-            std::lock_guard<std::mutex> l(g_lock);
-            listed_as = g_listed;
+void Close(Room& room, const char* why) {
+    if (!room.signal) return;
+    LOGI("online: %s the game%s%s", room.host ? "stopped hosting" : "left", why ? ": " : "", why ? why : "");
+    std::shared_ptr<Session> old;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        old = std::exchange(g_session, nullptr);
+        g_routes.clear();
+        g_tags.clear();
+        g_waiting.clear();
+        if (!room.host) {
+            // the title's next datagram to it joins again, after a pause (the server limits joins)
+            if (why) g_refused[room.id] = Clock::now();
+            g_join.clear();
+            g_left = false;
         }
-        // this PC's public address, which hosting lists and every XNADDR carries (xnet.cpp OwnXnAddr): from the list
-        // service's answers, or a STUN server when the service saw this PC over IPv6; asked again a beat later
-        if ((hosting || searching) && !local_lobby && !g_public.load() &&
-            now - asked > std::chrono::milliseconds(kBeatMs)) {
-            asked = now;
-            std::string body = Request(url, "GET", std::string("/v1/list?game=") + kGame + "&ver=" + kVersion);
-            if (body.rfind("you ", 0) == 0) NotePublic(body.substr(4, body.find('\n') - 4));
-            if (!g_public.load())
-                if (uint32_t a = Stun()) NotePublic(Ip(a));
-        }
-        uint32_t address = local_lobby ? local : g_public.load();
-        auto at = [&](uint16_t p) { return address ? Ip(address) + ":" + std::to_string(ntohs(p)) : std::string(); };
-        std::string addr = at(port);
-        std::vector<Peer> searchers;
-        bool beat_done = false;
-        if (hosting && address && (addr != listed_as || now - beat > std::chrono::milliseconds(kBeatMs))) {
-            std::istringstream in(Request(url, "POST", std::string("/v1/host?game=") + kGame + "&ver=" + kVersion +
-                                                           "&addr=" + addr));
-            beat = now;
-            std::string word, value;
-            while (in >> word >> value) {
-                Peer p{};
-                if (word == "ok") {
-                    if (addr != listed_as) LOGI("online: your game is listed as %s", addr.c_str());
-                    listed_as = addr;
-                } else if (word == "searcher" && Parse(value, p)) {
-                    searchers.push_back(p);
+    }
+    if (old) {
+        old->Close();
+        // the title's threads hold it only for a send: the last one goes here, not on theirs
+        for (int i = 0; i < 100 && old.use_count() > 2; i++) std::this_thread::sleep_for(std::chrono::milliseconds(1));
+    }
+    old.reset();
+    room.session.reset();
+    room.signal->Close();
+    room = Room{};
+}
+
+void Open(Room& room, bool host, const std::string& id) {
+    const char* compat = Compat();
+    if (!compat) return;
+    std::string addr;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        addr = g_standin_text;
+    }
+    // the server's nickname for the player, which no game shows (the title's own name for it travels in its
+    // datagrams), and Direct Connection: the only one while the server has no relay
+    std::string url = Server() + (host ? "/v1/host?mode=system-link&seats=8&" : "/v1/join/" + UrlEncode(id) + "?") +
+                      "name=Player&compat=" + UrlEncode(compat) + "&privacy=direct&addr=" + addr;
+    room.signal = std::make_unique<SignalClient>(url, Identity(), Wake);
+    room.host = host;
+    room.id = id;
+    room.opened = Clock::now();
+    Status(host ? "Hosting: listing your game" : "Joining a game");
+}
+
+// the room's news, its connections' data, and a host's announcement listed
+bool Service(Room& room, const Info& info) {
+    while (auto m = room.signal->Next(std::chrono::milliseconds(0))) {
+        const std::string type = m->value("type", "");
+        if (!room.session) {
+            if (type == "error") {
+                const std::string reason = m->value("reason", "");
+                LOGW("online: the server refused %s: %s", room.host ? "hosting" : "joining", reason.c_str());
+                if (!room.host) {
+                    std::lock_guard<std::mutex> lock(g_lock);
+                    g_refused[room.id] = Clock::now();
                 }
+                Status(reason == "full" ? "That game is full" : reason == "limit" ? "Too many tries: wait a minute"
+                                                                                  : "The server refused: " + reason);
+                return false;
             }
-            beat_done = true;
+            if (type != "hosted" && type != "welcome") continue;
+            SessionConfig config;
+            config.privacy = Privacy::Direct;
+            config.stunServers = info.stun;
+            config.wake = Wake;
+            room.session = Session::Create(*room.signal, config, *m);
+            room.session->OnData(OnData);
+            std::lock_guard<std::mutex> lock(g_lock);
+            g_session = room.session;
+            g_sent_at = Clock::now();
+            continue;
         }
-        if (!listed_as.empty() && (!hosting || addr != listed_as)) {
-            Request(url, "POST", std::string("/v1/unhost?game=") + kGame + "&ver=" + kVersion + "&addr=" + listed_as);
-            LOGI("online: your game %s is no longer listed", listed_as.c_str());
-            listed_as.clear();
-        }
-        std::vector<Peer> hosts;
-        bool got = false;
-        if (searching && !hosting && now - listed > std::chrono::milliseconds(kListMs)) {
-            listed = now;
-            std::string me = search_port ? at(search_port) : "";
-            std::istringstream in(Request(url, "GET", std::string("/v1/list?game=") + kGame + "&ver=" + kVersion +
-                                                          (me.empty() ? "" : "&addr=" + me)));
-            std::string word, value;
-            while (in >> word >> value) {
-                Peer p{};
-                if (word == "you") NotePublic(value);
-                else if (word == "host" && Parse(value, p) && value != listed_as) hosts.push_back(p);
+        if (type == "beacon" && m->value("error", "") == "too-soon") room.announced = Clock::now();
+        if (!room.session->Handle(*m)) return false;
+    }
+    if (!room.session) return !room.signal->Closed() && Clock::now() - room.opened < kOpenWithin;
+    room.session->Tick();
+    for (const std::string& line : room.session->TakeLog()) LOGI("online: %s", line.c_str());
+    if (room.signal->Closed()) return false;
+
+    const std::vector<Member> members = room.session->Members();
+    size_t open = 0;
+    std::vector<Waiting> ready;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        g_routes.clear();
+        g_tags.clear();
+        for (const Member& m : members) {
+            if (uint32_t a = Parse(m.addr); a && a != g_standin) {
+                g_routes[a] = m.id;
+                g_tags[m.id] = a;
             }
-            got = true;
+            if (m.open) open++;
         }
-        lock.lock();
-        g_listed = listed_as;
-        if (got) {
-            if (hosts.size() != g_hosts.size()) LOGI("online: %zu games listed", hosts.size());
-            g_hosts = hosts;
+        const auto now = Clock::now();
+        for (auto it = g_waiting.begin(); it != g_waiting.end();) {
+            if (now - it->at > kWaitFor) {
+                it = g_waiting.erase(it);
+            } else if (auto r = g_routes.find(it->addr); r != g_routes.end()) {
+                ready.push_back(*it);
+                it = g_waiting.erase(it);
+            } else {
+                ++it;
+            }
         }
-        if (beat_done) {
-            if (searchers.size() != g_searchers.size()) LOGI("online: %zu players searching", searchers.size());
-            g_searchers = searchers;
+        if (!room.host && now - g_sent_at > kIdleLeave) return false;
+    }
+    for (Waiting& w : ready) {
+        std::string tag;
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            if (auto r = g_routes.find(w.addr); r != g_routes.end()) tag = r->second;
         }
-        if (!hosting) g_searchers.clear();
+        if (!room.session->Send(tag, w.frame.data(), w.frame.size())) {
+            std::lock_guard<std::mutex> lock(g_lock);
+            if (g_waiting.size() < kMaxWaiting) g_waiting.push_back(std::move(w));  // its connection opens soon
+        }
+    }
+    const std::string players = std::to_string(open) + (open == 1 ? " other player" : " other players");
+    Status(room.host ? "Hosting: " + players + " connected" : "In a game: " + players + " connected");
+
+    if (room.host && app::kGame.make_search && app::kGame.answer_search) {
+        const auto now = Clock::now();
+        // ask the title for its announcement, as a search from the LAN would (it answers by broadcast: Send)
+        if (room.search.empty()) room.search = app::kGame.make_search();
+        if (now - room.searched >= kAnnounceEvery && !room.search.empty()) {
+            room.searched = now;
+            // from an address no player has (a stand-in never ends in 0), in case the title passes over its own
+            xnet::Inject(app::kGame.games_port, kAsker, app::kGame.games_port, room.search.data(), int(room.search.size()));
+        }
+        std::vector<uint8_t> announcement;
+        uint16_t port = 0;
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            if (g_announcement_new && now - room.announced >= kAnnounceEvery) {
+                g_announcement_new = false;
+                announcement = g_announcement;
+                port = g_announcement_port;
+            }
+        }
+        // listed again only when it changed: each costs the server a write
+        std::vector<uint8_t> fitted = announcement;
+        if (!announcement.empty() && app::kGame.answer_search(room.search.data(), int(room.search.size()), fitted) &&
+            fitted != room.listed) {
+            room.listed = fitted;
+            room.announced = now;
+            room.signal->Send({{"type", "beacon"}, {"port", port}, {"data", Base64Url(announcement)}});
+            LOGI("online: your game is listed (%zu byte announcement)", announcement.size());
+        }
+    }
+    return true;
+}
+
+void Worker() {
+    Room room;
+    Info info;
+    Clock::time_point host_again{};
+    for (;;) {
+        bool hosting, left, searching, list_due;
+        std::string join;
+        {
+            std::unique_lock<std::mutex> lock(g_lock);
+            g_wake.wait_for(lock, std::chrono::milliseconds(room.signal ? 25 : 250));
+            hosting = g_hosting;
+            left = g_left;
+            join = g_join;
+            const auto now = Clock::now();
+            searching = now - g_searched_at < kSearchFor;
+            list_due = now - g_listed_at >= kListEvery;
+        }
+        const bool on = Enabled() && g_direct.load();
+        if (on) AskInfo(info);
+        const bool ready = on && info.ready;
+        const bool want_host = ready && hosting;
+        const bool want_join = ready && !hosting && !join.empty() && !left;
+        if (room.signal && ((room.host && !want_host) || (!room.host && (!want_join || join != room.id))))
+            Close(room, nullptr);
+        if (!room.signal && want_host && Clock::now() >= host_again) Open(room, true, "");
+        else if (!room.signal && want_join) Open(room, false, join);
+        if (room.signal) {
+            if (!Service(room, info)) {
+                if (room.host) host_again = Clock::now() + kHostAgain;
+                Close(room, "its connection ended");
+            }
+        } else if (ready && searching && list_due) {
+            List();
+        }
     }
 }
 
 void Start() {
-    if (g_started) return;
-    g_started = true;
-    std::thread(Thread).detach();
+    static std::once_flag once;
+    std::call_once(once, [] {
+        {
+            std::lock_guard<std::recursive_mutex> ui(app::UiLock());
+            g_direct = app::Get().online_direct;
+        }
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            g_standin_text = NewStandIn();
+            g_standin = Parse(g_standin_text);
+        }
+        LOGI("online: this PC is %s in Online Play games", g_standin_text.c_str());
+        std::thread(Worker).detach();
+    });
 }
+
+void Ask() {
+    if (g_declined.load() || g_asking.load()) return;
+    g_asking = ++g_asks;
+    LOGI("online: Direct Connection's warning shown (F1 > Network)");
+}
+
+#endif  // XBE_ONLINE
 
 }  // namespace
 
 bool Offered() {
-    if (Url().empty()) return false;
+#if XBE_ONLINE
+    if (!Compat() || !app::kGame.games_port || Server().empty()) return false;
     std::lock_guard<std::recursive_mutex> ui(app::UiLock());
     return app::Get().online_games;
+#else
+    return false;
+#endif
 }
 
 void Choose(bool internet) {
-    if (g_internet.exchange(internet) != internet)
-        LOGI("online: %s", internet ? "Online Play: games are listed on the internet" : "System Link: this network only");
+    if (g_chosen.exchange(internet) == internet) return;
+    LOGI("online: %s", internet ? "Online Play: System Link over the internet" : "System Link: this network only");
+#if XBE_ONLINE
+    if (internet) {
+        g_declined = false;
+        Enabled();  // its answer kept here, so xnet's receives never wait on the settings' lock for it
+        Start();
+    }
+    Wake();
+#endif
 }
 
-bool Enabled() { return g_internet.load() && Offered(); }
-
-void Ports(uint32_t local, const std::vector<uint16_t>& ports) {
-    std::lock_guard<std::mutex> lock(g_lock);
-    g_local = local;
-    g_ports = ports;
+bool Enabled() {
+    if (!g_chosen.load()) return false;
+    static std::atomic<int> offered{-1};  // asked once: its settings change only in the setup and settings file
+    int o = offered.load();
+    if (o < 0) offered = o = Offered() ? 1 : 0;
+    return o == 1;
 }
 
-void Hosting(bool on, uint16_t port) {
-    if (on && !Enabled()) return;
+#if XBE_ONLINE
+
+uint32_t StandIn() {
+    Start();
     std::lock_guard<std::mutex> lock(g_lock);
-    if (on == g_hosting && (!on || port == g_port)) return;
+    return g_standin;
+}
+
+void Send(uint16_t src_port, uint32_t address, uint16_t port, const uint8_t* data, int size) {
+    if (size <= 0 || size + kHeader > int(kMaxGameMessage)) return;
+    Start();
+    if (!g_direct.load()) {  // nothing leaves this PC before the warning is answered
+        Ask();
+        return;
+    }
+    const bool broadcast = address == INADDR_BROADCAST;
+    std::vector<Game> answers;
+    std::shared_ptr<Session> session;
+    std::string tag;
+    uint32_t self;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        self = g_standin;
+        if (!broadcast && address != self) {
+            if (auto r = g_routes.find(address); r != g_routes.end() && g_session) {
+                session = g_session;
+                tag = r->second;
+                g_sent_at = Clock::now();
+            } else if (!g_session && !g_hosting) {
+                // a listed game: join it; the datagram waits for its connection
+                auto game = std::find_if(g_games.begin(), g_games.end(), [&](const Game& g) { return g.addr == address; });
+                auto refused = game != g_games.end() ? g_refused.find(game->id) : g_refused.end();
+                if (game == g_games.end() || (refused != g_refused.end() && Clock::now() - refused->second < kRefusedFor))
+                    return;
+                if (g_join != game->id) {
+                    char text[INET_ADDRSTRLEN] = "?";
+                    inet_ntop(AF_INET, &address, text, sizeof(text));
+                    LOGI("online: joining the game at %s", text);
+                }
+                g_join = game->id;
+                g_left = false;
+                g_sent_at = Clock::now();
+                if (g_waiting.size() < kMaxWaiting) g_waiting.push_back({address, Frame(src_port, port, data, size), Clock::now()});
+                g_wake.notify_all();
+                return;
+            } else {
+                // a member whose connection is not up yet
+                if (g_session && g_waiting.size() < kMaxWaiting)
+                    g_waiting.push_back({address, Frame(src_port, port, data, size), Clock::now()});
+                return;
+            }
+        } else if (broadcast) {
+            session = g_session;
+            if (g_hosting && src_port == app::kGame.games_port) {
+                // the host's game's announcement (an answer to a search, by broadcast): listed by the worker
+                g_announcement.assign(data, data + size);
+                g_announcement_port = port;
+                g_announcement_new = true;
+                g_wake.notify_all();
+            } else if (!g_session && !g_hosting && port == app::kGame.games_port) {
+                // a search: answered with each listed game's announcement, fitted to it
+                g_searched_at = Clock::now();
+                if (Clock::now() - g_listed_at >= kListEvery) g_wake.notify_all();
+                for (const Game& g : g_games)
+                    if (g.port == port) answers.push_back(g);
+            }
+        }
+    }
+    if (address == self) {
+        xnet::Inject(port, self, src_port, data, size);
+        return;
+    }
+    for (Game& g : answers)
+        if (app::kGame.answer_search && app::kGame.answer_search(data, size, g.announcement))
+            xnet::Inject(port, g.addr, g.port, g.announcement.data(), int(g.announcement.size()));
+    if (!session) return;
+    const std::vector<std::byte> frame = Frame(src_port, port, data, size);
+    if (broadcast) session->Broadcast(frame.data(), frame.size());
+    else if (!session->Send(tag, frame.data(), frame.size())) {
+        std::lock_guard<std::mutex> lock(g_lock);
+        if (g_waiting.size() < kMaxWaiting) g_waiting.push_back({address, frame, Clock::now()});
+    }
+}
+
+void Hosting(bool on) {
+    std::lock_guard<std::mutex> lock(g_lock);
     g_hosting = on;
-    if (on) g_port = port;
-    Start();
+    if (!on) g_announcement_new = false;
     g_wake.notify_all();
 }
 
-std::vector<Peer> Hosts(uint16_t port) {
-    if (!Enabled()) return {};
+void Left() {
     std::lock_guard<std::mutex> lock(g_lock);
-    if (g_hosting) return {};
-    bool fresh = Clock::now() - g_searched > std::chrono::milliseconds(kSearchMs);
-    g_searched = Clock::now();
-    g_search_port = port;
-    Start();
-    if (fresh) g_wake.notify_all();
-    return g_hosts;
-}
-
-std::vector<Peer> Searchers() {
-    if (!Enabled()) return {};
-    std::lock_guard<std::mutex> lock(g_lock);
-    return g_hosting ? g_searchers : std::vector<Peer>{};
-}
-
-uint32_t PublicAddress() { return g_public.load(); }
-
-bool Listed(uint32_t address) {
-    std::lock_guard<std::mutex> lock(g_lock);
-    auto has = [&](const std::vector<Peer>& v) {
-        return std::any_of(v.begin(), v.end(), [&](const Peer& p) { return p.address == address; });
-    };
-    return has(g_hosts) || has(g_searchers);
-}
-
-void Prepare() {
-    if (!Enabled()) return;
-    std::lock_guard<std::mutex> lock(g_lock);
-    g_searched = Clock::now();
-    Start();
+    if (g_join.empty()) return;
+    g_left = true;
     g_wake.notify_all();
+}
+
+#else
+
+uint32_t StandIn() { return 0; }
+void Send(uint16_t, uint32_t, uint16_t, const uint8_t*, int) {}
+void Hosting(bool) {}
+void Left() {}
+
+#endif  // XBE_ONLINE
+
+int Asking() { return g_asking.load(); }
+
+void NotNow() {
+    if (!g_asking.exchange(0)) return;
+    g_declined = true;
+    LOGI("online: Direct Connection not now: Online Play makes no connections");
+}
+
+void MenuRows() {
+    if (!Offered()) return;
+    app::Settings& s = app::Get();  // the menu holds UiLock
+    app::Heading("Online Play");
+    if (g_asking.load()) {
+        app::Note(kWarning);
+        app::Row("Direct Connection");
+        if (app::Button("##online-yes", "I understand, connect me")) {
+            s.online_direct = true;
+            g_direct = true;
+            g_asking = 0;
+            app::Save();
+            LOGI("online: Direct Connection accepted");
+            if (app::MenuOpen()) app::ToggleMenu();
+        }
+        app::Hint("Online Play then connects you to the players of the games you host or join. You can turn this off "
+                  "here at any time.");
+        app::Row("");
+        if (app::Button("##online-no", "Not now")) {
+            NotNow();
+            if (app::MenuOpen()) app::ToggleMenu();
+        }
+        app::Hint("Online Play makes no connections. Your games stay on this network through System Link.");
+        return;
+    }
+    app::Row("Direct Connection");
+    if (app::Toggle("##online-direct", s.online_direct)) {
+        g_direct = s.online_direct;
+        app::Save();
+    }
+    app::Hint("On: Online Play connects you straight to the players of each game you host or join, and they can see "
+              "your IP address (you can see theirs). Off: Online Play makes no connections. A Private Connection "
+              "that hides your address is not available yet.");
+#if XBE_ONLINE
+    std::string status;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        status = g_status;
+    }
+    app::Note(status.c_str());
+#endif
 }
 
 }  // namespace online

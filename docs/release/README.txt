@@ -45,12 +45,16 @@ System Link works on a LAN, and over the internet three ways:
     System Link;
   - a direct address: the host's public address in F1 > Network > Join address (the host forwards UDP 21000-21002
     and turns on F1 > Network > Players from the internet; turn it off again after), then Multiplayer > System Link;
-  - Online Play (the setup's "Online games"; shown once its game list service is online): Multiplayer > Online Play
-    lists the games hosted from it for everyone else in Online Play. Games hosted from System Link stay on your own
-    network. Hosting needs UDP 21000-21002 forwarded to your PC; the game never opens ports on your router itself.
-The game only hears System Link data from your own networks (LAN, virtual LAN), your join address and listed games,
-or anyone while Players from the internet is on; anything else, or anything not shaped like the game's own data, is
-dropped. Play online only with people you trust.
+  - Online Play (the setup's "Online games"; shown once its server is online): Multiplayer > Online Play lists, in
+    the game's own games list, the games hosted from it by everyone else in Online Play. Games hosted from System
+    Link stay on your own network. No forwarded ports on most home networks; the game never opens ports on your
+    router itself. For now Online Play connects you straight to the other players (Direct Connection), so they can
+    see your IP address and you theirs: the first time, F1 > Network asks you to accept that, and nothing connects
+    until you do (turn it off there at any time). A few strict networks (some mobile and office ones) can't connect
+    this way until a Private Connection that hides your address is ready.
+The game only hears System Link data from your own networks (LAN, virtual LAN) and your join address, or anyone while
+Players from the internet is on, and in Online Play only the players of your game; anything else, or anything not
+shaped like the game's own data, is dropped. Play online only with people you trust.
 Each 'Mech's movement goes to the other players 20 times a second instead of the Xbox's 5, so other 'Mechs and their
 shots show up about 150 ms sooner.
 Xbox Live itself is gone: its button is Online Play when online games are on, else greyed out.

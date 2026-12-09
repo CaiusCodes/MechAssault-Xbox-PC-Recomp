@@ -42,6 +42,9 @@ struct SessionConfig {
 	uint16_t portBegin = 0;               // this PC's UDP ports for the transport (0: any)
 	uint16_t portEnd = 0;
 	size_t maxRemoteCandidates = 16;
+	// Called from libdatachannel's threads whenever something waits for Tick (data in, a connection
+	// opened): a game's network thread can sleep until then. Quick, and it calls nothing here.
+	std::function<void()> wake;
 
 	// The leak test's negative controls only. A game never sets these.
 	bool unsafeAllowStockPrivate = false;   // Private on a build without the relay policy

@@ -104,3 +104,33 @@ libdatachannel's own threads only queue what happened, so nothing waits on the g
 
 What stays per game: how its datagrams map to peers (MechAssault's xnet layer), its menus, and
 its packet checks.
+
+`SessionConfig::wake` and `SignalClient`'s third argument are called (on libdatachannel's threads,
+outside any lock) whenever there is something to handle, so a network thread can sleep on a
+condition variable instead of polling.
+
+## How MechAssault uses it
+
+`sdk/runtime/xdk/online.cpp` (the game side) and `src/common/online_games.cpp` (MechAssault's
+games list). When the player picks ONLINE PLAY in the Multiplayer menu, the game's own System Link
+screens run over the internet:
+
+* Every player gets a random **stand-in address** (`10.x.y.z`) for the run. The game only ever sees
+  stand-ins, in its datagrams and in the XNADDRs it shares, never a real IP address.
+* The game's datagrams go to `online::Send` instead of the network. Each goes to its peer over
+  the data channels as `[source port, u16 BE][destination port, u16 BE][the game's bytes]`.
+* The peers' datagrams reach the game's sockets from a loopback socket of the game's own process,
+  each behind a header with a secret only that run knows. In Online Play nothing else reaches the
+  game's sockets; outside it, nothing from that socket does.
+* **The server browser.** A host's PC hands its own game a System Link search every 10 seconds and
+  lists the announcement the game answers with (the room's `beacon`). A searching player's PC
+  answers the game's own searches from the server's list, each announcement fitted to the search
+  it answers (`GameInfo::answer_search`). Joining is the game's own: its first datagram to a
+  listed game's stand-in joins that game's room.
+* While the server has no relay, Online Play is Direct only, and nothing is sent until the player
+  accepts the one-time warning (F1 > Network opens on it). Turning the relay on later changes only
+  `privacy=direct` in the host and join requests and the Private checks already here.
+
+Local test: run the relay-off Worker (`npx wrangler dev --local --port 8789`), set
+`lobby_url = 'ws://127.0.0.1:8789'` in two copies' `settings.toml`, and start them with
+`--instance 1` and `--instance 2`. `XBE_NETLOG=1` logs what Online Play does.

@@ -57,14 +57,17 @@ struct Settings {
     uint32_t language = 1;    // mechassault-recomp patch: the console language the title is told (XC_LANGUAGE, 1 English)
     uint32_t sharpen = 0;       // mechassault-recomp patch: RCAS on the finished picture when not upscaling, 0 off .. 20
     uint32_t texture_detail = 0;  // mechassault-recomp patch: mip LOD bias toward sharper levels, tenths (0 .. 15)
-    // mechassault-recomp patch: System Link games over the internet (xdk/online.h): hosted games listed, listed ones
-    // searched; lobby_url replaces the built-in list service (tools/lobby)
+    // mechassault-recomp patch: Online Play, System Link games over the internet (xdk/online.h), in the Multiplayer
+    // menu; lobby_url replaces the built-in signalling server (online/signal: wss://..., or ws:// on this PC)
     bool online_games = true;
     std::string lobby_url;
     // mechassault-recomp patch (j, 2026-12-09): System Link datagrams from the internet reach the game (xdk/xnet.cpp
     // Allowed): off, only this PC's own networks, the join address and listed games do. Last, so a game DLL built
     // before it reads the fields above where they were
     bool internet_peers = false;
+    // mechassault-recomp patch: the player read Direct Connection's warning and connects to Online Play's players
+    // directly, their IP address shown to them (xdk/online.h; F1 > Network). Last, as internet_peers
+    bool online_direct = false;
 };
 // mechassault-recomp patch: the displays to choose from (Settings::monitor), and the chosen one (an HMONITOR: the
 // setting's display if it is connected, else the window's)
@@ -279,6 +282,16 @@ struct GameInfo {
     // mechassault-recomp patch (j, 2026-12-09): a datagram that came to one of the title's UDP ports (its own number,
     // host order), before the title sees it: false drops it (xdk/xnet.cpp). Null: the runtime's own checks only
     bool (*datagram_ok)(uint16_t port, const uint8_t* data, int size) = nullptr;
+    // mechassault-recomp patch: Online Play (xdk/online.h). online_compat: which copies can play together (the title,
+    // its release and content, e.g. "mechassault-rev1"), null where Online Play is not offered; games_port: the UDP
+    // port (the title's own number) its System Link search and its games' announcements go to; make_search: a search
+    // as the title's own copies send one, which a host's PC hands its own game for the announcement it lists;
+    // answer_search: a listed announcement fitted to answer one search (the searcher's own id copied in), false when
+    // either is not the title's
+    const char* (*online_compat)() = nullptr;
+    uint16_t games_port = 0;
+    std::vector<uint8_t> (*make_search)() = nullptr;
+    bool (*answer_search)(const uint8_t* search, int size, std::vector<uint8_t>& announcement) = nullptr;
 };
 extern const GameInfo kGame;
 

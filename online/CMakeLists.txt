@@ -35,6 +35,13 @@ FetchContent_Declare(mbedtls
 	GIT_SHALLOW TRUE
 	GIT_SUBMODULES framework
 	GIT_CONFIG core.autocrlf=false)
+# Mbed TLS and usrsctp take any compiler that simulates MSVC for MSVC and give it MSVC's flags (/W3, /wd4100...),
+# which the GNU-style clang the game builds with reads as file names: they see plain clang there (restored after
+# libdatachannel).
+set(ONLINE_C_SIMULATE_ID "${CMAKE_C_SIMULATE_ID}")
+if(CMAKE_C_COMPILER_FRONTEND_VARIANT STREQUAL "GNU")
+	set(CMAKE_C_SIMULATE_ID "")
+endif()
 FetchContent_MakeAvailable(mbedtls)
 if(NOT TARGET MbedTLS::MbedTLS)
 	# Imported, so libdatachannel's install(EXPORT) does not ask for it in an export set.
@@ -67,6 +74,7 @@ FetchContent_Declare(libdatachannel
 	PATCH_COMMAND ${LDC_PATCH}
 	UPDATE_DISCONNECTED TRUE)
 FetchContent_MakeAvailable(libdatachannel)
+set(CMAKE_C_SIMULATE_ID "${ONLINE_C_SIMULATE_ID}")
 if(ONLINE_STOCK_LIBJUICE)
 	set(ONLINE_RELAY_POLICY 0)
 else()

@@ -40,6 +40,7 @@
 #include "core/log.h"
 #include "gpu/widescreen.h"
 #include "app/update.h"
+#include "xdk/online.h"  // mechassault-recomp patch: Online Play's rows
 #ifdef MECHASSAULT_BUILD_INFO
 #include "build_info.h"
 #endif
@@ -767,6 +768,11 @@ void GraphicsPage(Settings& s) {
 
 // System Link's network (app/network.cpp, xdk/xnet.cpp)
 void NetworkPage(Settings& s) {
+    // mechassault-recomp patch: Direct Connection's warning waits for an answer: it alone (xdk/online.h)
+    if (online::Asking()) {
+        online::MenuRows();
+        return;
+    }
     static std::vector<NetAdapter> adapters;
     if (ImGui::IsWindowAppearing() || adapters.empty()) adapters = NetworkAdapters();
     std::vector<std::pair<std::string, std::string>> list{{"Automatic", ""}};
@@ -794,6 +800,7 @@ void NetworkPage(Settings& s) {
                  "anyone who can reach your forwarded ports can send the game data. Only for a host whose friends "
                  "join by its address; turn it off afterwards."))
         Changed();
+    online::MenuRows();  // mechassault-recomp patch: Online Play (Direct Connection's warning, its switch)
     if (kGame.menu) kGame.menu();  // the game's rows on this page (online games)
 }
 
@@ -1428,6 +1435,19 @@ void DrawOverlay() {
     io.MouseDrawCursor = false;
     if (uint32_t o = Get().perf_overlay) FpsCounter(o >= 2);
     BuildTag();
+    // mechassault-recomp patch: Online Play's Direct Connection warning opens the menu on its page once; closed without
+    // an answer, it is not now (xdk/online.h)
+    static int warned = 0;
+    if (const int ask = online::Asking()) {
+        if (ask != warned) {
+            warned = ask;
+            if (!g_menu) ToggleMenu();
+            g_tab = kNetwork;
+            g_focus_first = 1;
+        } else if (!g_menu) {
+            online::NotNow();
+        }
+    }
     if (g_menu) Menu();
     else g_menu_drawn = false;
     RevertPrompt();  // also with the menu closed

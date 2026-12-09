@@ -44,6 +44,16 @@ endif()
 # mechassault-recomp: target must match library = "MechAssault.dll" in game.toml, and main.toml pulls in mechassault.toml
 add_xbe_image(MechAssault default.xbe main.toml ${GAME_PARTITIONS} game)
 
+# mechassault-recomp: Online Play's transport (online/README.md): the signalling client and the peer connections
+# (libdatachannel, Mbed TLS), fetched and built with the game; sdk/runtime/xdk/online.cpp uses them. Windows only for
+# now: elsewhere the game builds without Online Play
+option(MECHASSAULT_ONLINE "Online Play over the internet (online/)" ON)
+if(MECHASSAULT_ONLINE AND WIN32)
+    add_subdirectory(online EXCLUDE_FROM_ALL)
+    target_link_libraries(MechAssault PRIVATE recomp_online)
+    target_compile_definitions(MechAssault PRIVATE XBE_ONLINE=1)
+endif()
+
 # mechassault-recomp: the version (VERSION) and commit, shown small in the menus' corner (app/overlay.cpp)
 add_custom_target(build_info ALL
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/build_info/build_info.h

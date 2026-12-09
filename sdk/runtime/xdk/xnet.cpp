@@ -11,6 +11,10 @@
 // mechassault-recomp patch (j, 2026-12-09): a datagram reaches the title only from a PC it may expect one from, and
 // only in a shape the title's own copies send (Refused); anything else is dropped unread, and its sender is neither
 // remembered nor answered.
+// mechassault-recomp patch: Online Play (online.h). While it is chosen the title's datagrams go to online::Send
+// instead of the LAN, and its own address is its stand-in one; the other players' datagrams come back to its sockets
+// from this process's own loopback socket (Inject), behind a header with a secret only this run knows, and nothing
+// else reaches them.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -69,6 +73,7 @@ struct Socket {
     // mechassault-recomp patch: the address it was bound to and the options set on it, to make it again (Rebind)
     sockaddr_in bound{};
     std::vector<std::pair<std::pair<int, int>, std::string>> options;
+    sockaddr_in peer{};  // mechassault-recomp patch: a UDP socket's connect address, as the title gave it (Online Play)
 };
 
 struct Span {
@@ -110,11 +115,14 @@ struct OwnNet {
 };
 std::vector<OwnNet> g_nets;
 std::chrono::steady_clock::time_point g_nets_at{};
-// PCs let in because the game list service listed them: they stay let in once they leave the list (a joiner stops
-// searching when it joins), at most kMaxAdmitted, the oldest forgotten first
-std::vector<uint32_t> g_admitted;
-constexpr size_t kMaxAdmitted = 16;
 constexpr int kMaxDrops = 64;  // datagrams one receive may drop before it reports none waiting
+
+// mechassault-recomp patch: Online Play's datagrams to the title's sockets come from this socket (127.0.0.1, a port of
+// its own), each behind a header: this run's secret, then the sender's stand-in address and port (network order)
+SOCKET g_injector = INVALID_SOCKET;
+sockaddr_in g_injector_at{};
+std::array<uint8_t, 16> g_secret{};
+constexpr int kInjectHeader = 16 + 4 + 2;
 
 std::string Ip(uint32_t a) {
     char s[32];
@@ -305,7 +313,6 @@ void Init(bool refresh = false) {
         WSAStartup(MAKEWORD(2, 2), &wsa);
         g_instance = app::Instance();
         std::thread(Pump).detach();
-        online::Prepare();  // mechassault-recomp patch
     });
     // mechassault-recomp patch: the address again at every startup (entering System Link), so a change of adapter in
     // F1 > Network applies from the next visit
@@ -375,6 +382,9 @@ std::vector<Span> Spans(uint32_t bufs, uint32_t count) {
     return v;
 }
 
+// mechassault-recomp patch: the title's own address: its stand-in one in Online Play, else its LAN one
+uint32_t Self() { return online::Enabled() ? online::StandIn() : g_local; }
+
 // mechassault-recomp patch: a datagram that carries its sender's own XNADDR (a search reply, a join request) tells
 // what that machine reports for itself, so XNetInAddrToXnAddr gives back exactly that for its address. The copies
 // here all have the same shape (XnAddrOf): the MAC is 00:50:F2 and the LAN address's last three bytes. One is its
@@ -389,7 +399,7 @@ void LearnXnAddr(uint32_t from, const uint8_t* p, int n) {
         uint32_t ina, online;
         std::memcpy(&ina, x, 4);
         std::memcpy(&online, x + kXnAddrOnline, 4);
-        if (!ina || (ina != from && online != from) || ina == g_local) continue;
+        if (!ina || (ina != from && online != from) || ina == g_local || ina == Self()) continue;
         auto& known = g_peers[from];
         if (std::memcmp(known.data(), x, kXnAddrSize) != 0) {
             std::memcpy(known.data(), x, kXnAddrSize);
@@ -427,8 +437,8 @@ bool OwnNetwork(uint32_t peer) {
 }
 
 // with g_lock held: a datagram from this address may reach the title. The Xbox trusted its LAN, and so does this: this
-// PC's own networks; past them only the join address (F1 > Network), the games and searching PCs the game list
-// service listed (xdk/online.h), or anyone once the player turns on Players from the internet (F1 > Network)
+// PC's own networks; past them only the join address (F1 > Network), or anyone once the player turns on Players from
+// the internet (F1 > Network). Online Play's players come another way (Inject)
 bool Allowed(uint32_t peer) {
     if (OwnNetwork(peer)) return true;
     // an adapter that came up since (a VPN connecting): look again, at most once every few seconds
@@ -440,17 +450,8 @@ bool Allowed(uint32_t peer) {
         if (OwnNetwork(peer)) return true;
     }
     if (peer == JoinAddress()) return true;
-    {
-        std::lock_guard<std::recursive_mutex> ui(app::UiLock());
-        if (app::Get().internet_peers) return true;
-    }
-    if (std::find(g_admitted.begin(), g_admitted.end(), peer) != g_admitted.end()) return true;
-    if (online::Enabled() && online::Listed(peer)) {
-        g_admitted.push_back(peer);
-        if (g_admitted.size() > kMaxAdmitted) g_admitted.erase(g_admitted.begin());
-        return true;
-    }
-    return false;
+    std::lock_guard<std::recursive_mutex> ui(app::UiLock());
+    return app::Get().internet_peers;
 }
 
 // XBE_NETLOG=2: each datagram's port, size and bytes too (the first 512)
@@ -507,9 +508,27 @@ void SendStack(int len) {
 #endif
 }
 
-// with g_lock held: why a datagram from src to the title's port (its own number) is dropped, or null to let it in
-const char* Refused(const sockaddr_in& src, uint16_t port, const uint8_t* data, int n) {
-    if (!Allowed(src.sin_addr.s_addr)) return "not from your networks, your join address or a listed game";
+// with g_lock held: why a datagram from src to the title's port (its own number) is dropped, or null to let it in. One
+// from Online Play (its header checked and taken off, src then its sender's stand-in address and the title's port
+// number) sets online.
+const char* Refused(sockaddr_in& src, uint16_t port, uint8_t* data, int& n, bool& online) {
+    online = false;
+    const bool injected = g_injector != INVALID_SOCKET && src.sin_addr.s_addr == g_injector_at.sin_addr.s_addr &&
+                          src.sin_port == g_injector_at.sin_port;
+    if (online::Enabled() != injected || (injected && n < kInjectHeader))
+        return online::Enabled() ? "Online Play: only the game's players over the internet"
+               : injected        ? "Online Play's, after it was left"
+                                 : "not from your networks or your join address";
+    if (injected) {
+        if (std::memcmp(data, g_secret.data(), g_secret.size()) != 0) return "not Online Play's";
+        std::memcpy(&src.sin_addr.s_addr, data + 16, 4);
+        std::memcpy(&src.sin_port, data + 20, 2);
+        n -= kInjectHeader;
+        std::memmove(data, data + kInjectHeader, size_t(n));
+        online = true;
+    } else if (!Allowed(src.sin_addr.s_addr)) {
+        return "not from your networks or your join address";
+    }
     if (app::kGame.datagram_ok && !app::kGame.datagram_ok(port, data, n)) return "not in the game's own shape";
     return nullptr;
 }
@@ -519,6 +538,7 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
     thread_local std::vector<uint8_t> buf(65536);
     sockaddr_in src{};
     int n = 0;
+    bool from_online = false;
     // mechassault-recomp patch (j, 2026-12-09): the title's own number for the port, and each datagram checked before
     // any of it reaches guest memory; one dropped is as if it never came, and the next is read
     uint16_t port = 0;
@@ -535,8 +555,10 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
             if (err != WSAEWOULDBLOCK) LOG_FIRST(20, "xnet: recv %X failed (%d)", sock, err);
             return -1;
         }
-        Dump("in ", port, buf.data(), n);
-        const char* why = Refused(src, port, buf.data(), n);
+        const char* why = Refused(src, port, buf.data(), n, from_online);
+        // never the run's secret: an Online Play datagram refused before its header came off is not shown
+        if (!why || src.sin_port != g_injector_at.sin_port || src.sin_addr.s_addr != g_injector_at.sin_addr.s_addr)
+            Dump("in ", port, buf.data(), n);
         if (!why) break;
         static std::atomic<uint32_t> drops{0};
         uint32_t count = ++drops;
@@ -555,7 +577,7 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
     if (NetLog()) LOGR("xnet: %X got %d from %s", sock, n, Addr(src).c_str());
     uint32_t peer = src.sin_addr.s_addr;
     LearnXnAddr(peer, buf.data(), n);
-    if (peer != g_local && (!Private(peer) || NoLan())) {
+    if (!from_online && peer != g_local && (!Private(peer) || NoLan())) {
         if (g_remote.exchange(peer) != peer) LOGI("xnet: peer %s", Addr(src).c_str());
         auto it = g_sockets.find(sock);
         std::lock_guard<std::mutex> lock(g_nat_lock);
@@ -566,7 +588,7 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
     }
     if (from) {
         sockaddr_in shown = src;
-        shown.sin_port = GuestPort(src.sin_port);  // mechassault-recomp patch: kPortShift
+        if (!from_online) shown.sin_port = GuestPort(src.sin_port);  // mechassault-recomp patch: kPortShift
         std::memcpy(HostPtr(from), &shown, sizeof(shown));
     }
     if (fromlen) W32(fromlen, sizeof(src));
@@ -588,17 +610,6 @@ int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
         if (uint32_t join = JoinAddress()) {
             also.push_back(d);
             also.back().sin_addr.s_addr = join;
-        }
-        // mechassault-recomp patch: a System Link search also reaches the games listed online, and a host's
-        // announcements the PCs searching online (xdk/online.h)
-        for (const online::Peer& h : online::Hosts(d.sin_port)) {
-            also.push_back(d);
-            also.back().sin_addr.s_addr = h.address;
-        }
-        for (const online::Peer& p : online::Searchers()) {
-            also.push_back(d);
-            also.back().sin_addr.s_addr = p.address;
-            also.back().sin_port = p.port;
         }
         {
             std::lock_guard<std::mutex> lock(g_nat_lock);
@@ -630,7 +641,15 @@ int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
 }
 
 int Send(uint32_t sock, SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
-    if (NetDump()) Dump("out", ntohs(GuestPort(Find(sock).port)), data, len);
+    const Socket k = Find(sock);
+    if (NetDump()) Dump("out", ntohs(GuestPort(k.port)), data, len);
+    // mechassault-recomp patch: Online Play: to the other players of the title's game, never the LAN
+    if (online::Enabled() && k.udp) {
+        const sockaddr_in& d = to ? *to : k.peer;
+        online::Send(ntohs(GuestPort(k.port)), d.sin_addr.s_addr, ntohs(d.sin_port), data, len);
+        if (NetLog()) LOGR("xnet: %X sent %d to %s (Online Play)", sock, len, Addr(d).c_str());
+        return len;
+    }
     int n = SendOnce(s, data, len, to);
     if (NetLog()) LOGR("xnet: %X sent %d of %d to %s", sock, n, len, to ? Addr(*to).c_str() : "its peer");
     SendStack(len);
@@ -707,27 +726,11 @@ void XnAddrOf(uint32_t ina, uint8_t* x) {
     const uint8_t mac[6] = {0x00, 0x50, 0xF2, uint8_t(ina >> 8), uint8_t(ina >> 16), uint8_t(ina >> 24)};
     std::memcpy(x + kXnAddrEnet, mac, 6);
 }
-// mechassault-recomp patch: with online games on, the public address too (inaOnline), so a peer on the internet
-// reaches this PC by it (XNetXnAddrToInAddr) while one on its LAN keeps using the LAN address
-void OwnXnAddr(uint8_t* x) {
-    XnAddrOf(g_local, x);
-    if (!g_instance && online::Enabled()) {
-        uint32_t pub = online::PublicAddress();
-        std::memcpy(x + kXnAddrOnline, &pub, 4);
-    }
-}
+// mechassault-recomp patch: in Online Play the stand-in address (online.h), so no player's game sees a real one
+void OwnXnAddr(uint8_t* x) { XnAddrOf(Self(), x); }
 
-// mechassault-recomp patch: the session this PC hosts began or ended, or its game bound another port meanwhile:
-// listed online with every UDP port its game has bound (each opened on the router); with g_lock held
-void HostingChanged() {
-    std::vector<uint16_t> ports;
-    for (auto& [id, k] : g_sockets)
-        if (k.udp && k.port) ports.push_back(k.port);
-    std::sort(ports.begin(), ports.end(), [](uint16_t x, uint16_t y) { return ntohs(x) < ntohs(y); });
-    ports.erase(std::unique(ports.begin(), ports.end()), ports.end());
-    online::Ports(g_local, ports);
-    online::Hosting(g_hosting, ports.empty() ? 0 : ports.front());
-}
+// mechassault-recomp patch: the session this PC hosts began or ended (Online Play lists it); with g_lock held
+void HostingChanged() { online::Hosting(g_hosting); }
 
 void Random(uint32_t va, uint32_t n) {
     static std::mutex m;
@@ -740,6 +743,56 @@ void Random(uint32_t va, uint32_t n) {
 }  // namespace
 
 namespace xnet {
+
+// mechassault-recomp patch: Online Play (online.h): to the newest of the title's sockets on the port (as the LAN's
+// unicast reaches it: bind), from this process's own loopback socket
+void Inject(uint16_t port, uint32_t address, uint16_t from_port, const uint8_t* data, int size) {
+    if (size <= 0 || size > 1472) return;
+    static std::once_flag made;
+    std::call_once(made, [] {
+        Init();
+        SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+        sockaddr_in at{};
+        at.sin_family = AF_INET;
+        at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+        int len = sizeof(at);
+        if (s == INVALID_SOCKET || ::bind(s, reinterpret_cast<sockaddr*>(&at), sizeof(at)) != 0 ||
+            ::getsockname(s, reinterpret_cast<sockaddr*>(&at), &len) != 0) {
+            LOGW("xnet: Online Play's loopback socket could not be made (%d)", WSAGetLastError());
+            if (s != INVALID_SOCKET) ::closesocket(s);
+            return;
+        }
+        std::random_device rd;
+        std::lock_guard<std::mutex> lock(g_lock);
+        for (auto& b : g_secret) b = uint8_t(rd());
+        g_injector_at = at;
+        g_injector = s;
+    });
+    sockaddr_in to{};
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        if (g_injector == INVALID_SOCKET) return;
+        const uint16_t host = HostPort(htons(port));
+        bool found = false;
+        for (auto& [id, k] : g_sockets)
+            if (k.udp && k.port == host) {
+                to = k.bound;
+                found = true;
+            }
+        if (!found) return;
+        to.sin_family = AF_INET;
+        to.sin_port = host;
+        if (to.sin_addr.s_addr == INADDR_ANY) to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    }
+    std::vector<uint8_t> d(size_t(kInjectHeader + size));
+    std::memcpy(d.data(), g_secret.data(), g_secret.size());
+    std::memcpy(d.data() + 16, &address, 4);
+    const uint16_t from = htons(from_port);
+    std::memcpy(d.data() + 20, &from, 2);
+    std::memcpy(d.data() + kInjectHeader, data, size_t(size));
+    ::sendto(g_injector, reinterpret_cast<const char*>(d.data()), int(d.size()), 0, reinterpret_cast<const sockaddr*>(&to),
+             sizeof(to));
+}
 
 void CloseSockets() {
     std::lock_guard<std::mutex> lock(g_lock);
@@ -794,6 +847,8 @@ HLE_STDCALL(XNetUnregisterKey, 1) {
         g_hosting = false;
         LOGI("xnet: the hosted session ended");
         HostingChanged();
+    } else if (std::memcmp(HostPtr(a[0]), g_kid.data(), 8) == 0) {
+        online::Left();  // mechassault-recomp patch: the joined session's key (Online Play leaves its game)
     }
     return 0;
 }
@@ -809,12 +864,8 @@ HLE_STDCALL(XNetGetTitleXnAddr, 1) {
 HLE_STDCALL(XNetXnAddrToInAddr, 3) {
     uint32_t ina = R32(a[0]);
     if (!ina) return WSAEINVAL;
-    // mechassault-recomp patch: a peer on the internet (online games) by its public address, unless it is behind this
-    // PC's own router (the same public address), where its LAN one reaches it
-    uint32_t online_ina = R32(a[0] + kXnAddrOnline);
-    if (ina != g_local && Private(ina) && !g_instance && online_ina && !Private(online_ina) &&
-        online_ina != online::PublicAddress()) {
-        ina = online_ina;
+    // mechassault-recomp patch: in Online Play every address is a stand-in one, kept as it is (online.h)
+    if (online::Enabled()) {
     } else if (ina != g_local && Private(ina) && !g_instance) {
         uint32_t join = JoinAddress(), remote = g_remote;
         if (join && !Private(join)) ina = join;
@@ -832,7 +883,7 @@ HLE_STDCALL(XNetInAddrToXnAddr, 3) {
     uint8_t x[kXnAddrSize];
     std::lock_guard<std::mutex> lock(g_lock);
     auto it = g_peers.find(ina);
-    if (!ina || ina == g_local) {
+    if (!ina || ina == g_local || ina == Self()) {
         OwnXnAddr(x);
     } else if (it != g_peers.end()) {
         std::memcpy(x, it->second.data(), kXnAddrSize);
@@ -1009,13 +1060,18 @@ HLE_STDCALL(bind, 3) {
     for (auto& [id, other] : g_sockets)
         if (id != a[0] && other.udp && other.port == me.sin_port && other.bound.sin_addr.s_addr == at.sin_addr.s_addr)
             Rebind(id, other);
-    HostingChanged();
     return 0;
 }
 HLE_STDCALL(connect, 3) {
     Socket k = Find(a[0]);
     if (k.s == INVALID_SOCKET) return Fail(WSAENOTSOCK);
     sockaddr_in to = GuestAddr(a[1]);
+    // mechassault-recomp patch: Online Play sends a UDP socket's datagrams itself, so the host socket is not connected
+    if (k.udp) {
+        std::lock_guard<std::mutex> lock(g_lock);
+        if (auto it = g_sockets.find(a[0]); it != g_sockets.end()) it->second.peer = to;
+    }
+    if (k.udp && online::Enabled()) return 0;
     // mechassault-recomp patch: kPortShift, and the old port when nothing listens on the new one
     sockaddr_in old = to;
     to.sin_port = HostPort(to.sin_port);
@@ -1125,7 +1181,10 @@ HLE_STDCALL(recv, 4) {
         // host never learned a joiner searching from the internet through its join address (F1 > Network), its
         // announcements (broadcasts) never reached that joiner and the games list stayed empty. A datagram goes
         // through Recv, as with recvfrom: its sender is remembered and the next announcement goes to it too.
-        if (k.udp && !a[3]) {
+        // mechassault-recomp patch: with flags too (MSG_PEEK and the like, never seen from MechAssault): every UDP
+        // datagram is checked before it reaches guest memory, so it is read as without them
+        if (k.udp) {
+            if (a[3]) LOG_FIRST(5, "xnet: recv %X with flags %X: read without them", a[0], a[3]);
             int err = 0, n;
             {
                 std::lock_guard<std::mutex> lock(g_lock);
@@ -1147,6 +1206,8 @@ HLE_STDCALL(send, 4) {
     for (;;) {
         Socket k = Find(a[0]);
         if (k.s == INVALID_SOCKET) return Fail(WSAENOTSOCK);
+        // mechassault-recomp patch: a connected UDP socket's datagram goes through Send (Online Play)
+        if (k.udp && online::Enabled()) return uint32_t(Send(a[0], k.s, static_cast<const uint8_t*>(HostPtr(a[1])), int(a[2]), nullptr));
         int n = ::send(k.s, static_cast<const char*>(HostPtr(a[1])), int(a[2]), int(a[3]));
         if (n >= 0) return uint32_t(n);
         int e = WSAGetLastError();

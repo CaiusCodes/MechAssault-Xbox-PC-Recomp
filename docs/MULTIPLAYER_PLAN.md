@@ -58,8 +58,8 @@ was wrong; the `LockStepMessageQueue` in the library is not what carries play.
 
 Multiplayer > System Link is the game's own screens: the Games List (`MAMenuNetLanList`), New Game
 (`MAMenuNetNewGame`) and Staging (`MAMenuNetLanLobby`). The port already adds the virtual LAN adapter choice and a
-join address (F1 > Network) and a game list service for internet games (`tools/lobby`, not deployed yet:
-`kDefaultLobby` is empty, so nobody sees online games).
+join address (F1 > Network), and Online Play over the internet (part 2; its server is not deployed yet:
+`kDefaultServer` is empty, so nobody sees Online Play).
 
 ## Xbox Live
 
@@ -92,14 +92,17 @@ In the order I would do them. Each part is useful alone.
    `src/common/net_rate.cpp`). Each frame the port sets the holders' intervals from the game's 0.2 to 1/20; no game
    code rebuild. Each PC sends its own 'Mech at its own rate, so an older copy at 5 plays with one at 20. Results at
    the end.
-2. **Online Play without a virtual LAN (done, same branch; needs the list service deployed).** The Multiplayer menu's
-   hidden Xbox Live button is ONLINE PLAY (`src/game/multiplayer_menu.cpp`): it leads into the game's own System Link
-   screens, and only games hosted from it are listed online; System Link stays this network only, so nothing about a
-   LAN player goes out. The list service (`tools/lobby`, Cloudflare free plan) only points PCs at each other: no
-   accounts, nothing stored, every match direct between the players' PCs. It passes on each PC's router mapping
-   (STUN from the game's own ports) so both PCs send to each other first (UDP hole punching), which gets through most
-   home routers without UPnP or forwarded ports. No join codes (j). A relay for the few networks hole punching cannot
-   get through would need a paid server, so it is left out.
+2. **Online Play without a virtual LAN (built on local branch `online/game`; needs the signalling server deployed).**
+   The Multiplayer menu's hidden Xbox Live button is ONLINE PLAY (`src/game/multiplayer_menu.cpp`): it leads into the
+   game's own System Link screens, and only games hosted from it are listed online; System Link stays this network
+   only, so nothing about a LAN player goes out. The signalling server (`online/signal`, a Cloudflare Worker with
+   Durable Objects on the free plan, adapted from DW Engine's) lists games and passes connection offers; players
+   connect over WebRTC data channels (`online/net`, libdatachannel). Every player is a random stand-in address
+   (`10.x.y.z`) to the game, so no game sees a real IP address in its data. The game's own games list is filled from
+   the server's (`src/common/online_games.cpp`, `sdk/runtime/xdk/online.cpp`). No accounts (a random guest key per
+   install), no join codes (j). Direct Connection only for now, after a one-time warning; the Private Connection
+   (Cloudflare TURN relay, relay-only, already built and tested) stays off on the server until j approves it, because
+   Cloudflare needs a payment method for TURN (j, 2026-12-09). See `online/README.md`.
 3. **The game's own Xbox Live menus, answered by the port (medium to large; replaces a menu of our own).** Identify
    the 44 Live functions the game calls, then answer them: sign-in with the player's profile name, QuickMatch,
    OptiMatch, create match and join through the list service (part 2), the ping of each game, Staging as the game

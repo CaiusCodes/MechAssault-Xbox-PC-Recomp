@@ -80,7 +80,8 @@ std::string UrlEncode(const std::string &text) {
 	return out;
 }
 
-SignalClient::SignalClient(const std::string &url, const ClientIdentity &identity) {
+SignalClient::SignalClient(const std::string &url, const ClientIdentity &identity, std::function<void()> wake)
+    : mWake(std::move(wake)) {
 	rtc::WebSocketConfiguration config;
 	config.maxMessageSize = kMaxServerMessage;
 	config.pingInterval = std::chrono::seconds(20);
@@ -93,19 +94,31 @@ SignalClient::SignalClient(const std::string &url, const ClientIdentity &identit
 		return;
 	}
 	mSocket->onOpen([this] {
-		std::lock_guard lock(mMutex);
-		mOpen = true;
-		mChanged.notify_all();
+		{
+			std::lock_guard lock(mMutex);
+			mOpen = true;
+			mChanged.notify_all();
+		}
+		if (mWake)
+			mWake();
 	});
 	mSocket->onClosed([this] {
-		std::lock_guard lock(mMutex);
-		mClosed = true;
-		mChanged.notify_all();
+		{
+			std::lock_guard lock(mMutex);
+			mClosed = true;
+			mChanged.notify_all();
+		}
+		if (mWake)
+			mWake();
 	});
 	mSocket->onError([this](std::string) {
-		std::lock_guard lock(mMutex);
-		mClosed = true;
-		mChanged.notify_all();
+		{
+			std::lock_guard lock(mMutex);
+			mClosed = true;
+			mChanged.notify_all();
+		}
+		if (mWake)
+			mWake();
 	});
 	mSocket->onMessage([this](rtc::message_variant data) {
 		if (!std::holds_alternative<std::string>(data))
@@ -113,9 +126,13 @@ SignalClient::SignalClient(const std::string &url, const ClientIdentity &identit
 		auto message = Json::parse(std::get<std::string>(data), nullptr, false);
 		if (message.is_discarded() || !message.is_object() || !message.contains("type") || !message["type"].is_string())
 			return;
-		std::lock_guard lock(mMutex);
-		mQueue.push_back(std::move(message));
-		mChanged.notify_all();
+		{
+			std::lock_guard lock(mMutex);
+			mQueue.push_back(std::move(message));
+			mChanged.notify_all();
+		}
+		if (mWake)
+			mWake();
 	});
 	rtc::WebSocket::Headers headers;
 	headers["User-Agent"] = identity.product + " (recomp-online/1)";
