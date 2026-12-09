@@ -166,9 +166,12 @@ uint32_t Parse(const std::string& text) {
 }
 
 // the player's guest key, kept beside the settings (the server derives a guest id from it, so a dropped player gets
-// their seat back; it is never shown to the other players)
+// their seat back; it is never shown to the other players). A second copy on the same PC (--instance 2, as its hdd2)
+// has its own, or the server would take it for the first one coming back
 std::string GuestKey() {
-    const std::filesystem::path file = app::Paths().settings / "online_guest.key";
+    const std::string name = app::Instance() > 1 ? "online_guest-" + std::to_string(app::Instance()) + ".key"
+                                                  : "online_guest.key";
+    const std::filesystem::path file = app::Paths().settings / name;
     std::string key;
     if (std::ifstream in(file); in) std::getline(in, key);
     while (!key.empty() && (key.back() == '\r' || key.back() == ' ')) key.pop_back();
