@@ -1,0 +1,260 @@
+// Online Play's signalling server: a Cloudflare Worker with a Durable Object per game, one for the
+// public list and one for the relay credentials (README.md). Adapted from DW Engine's
+// apps/versus-signal/src/worker.ts (MIT, LICENSE-DW-ENGINE): the same routes shape, WebSocket
+// snapshots for a client that speaks WebSocket only, and no dependencies.
+import { DirectoryObject } from "./directory.ts";
+import { newRoomId, PROTOCOL, validRoomId } from "./ids.ts";
+import {
+  addressKey, allowed, privacyOf, type RateLimit, seatsOf, validCompat, validMode, validName,
+} from "./limits.ts";
+import { type IssueResult, RelayLedger, type RelayEnv, relayEnabled } from "./relay.ts";
+import { type ErrorReason, reject, Room, type RoomState, type Socket } from "./room.ts";
+
+// The few Workers runtime types used here (no @cloudflare/workers-types dependency).
+interface WebSocketLike extends Socket {
+  accept(): void;
+}
+interface DurableObjectStateLike {
+  acceptWebSocket(socket: WebSocketLike, tags: string[]): void;
+  getWebSockets(tag?: string): WebSocketLike[];
+  getTags(socket: WebSocketLike): string[];
+  setWebSocketAutoResponse?(pair: unknown): void;
+  storage: {
+    get(key: string): Promise<unknown>;
+    put(key: string, value: unknown): Promise<void>;
+    delete(key: string): Promise<boolean | void>;
+    deleteAll(): Promise<void>;
+    deleteAlarm(): Promise<void>;
+    getAlarm?(): Promise<number | null>;
+    setAlarm(at: number): Promise<void>;
+  };
+}
+interface Stub {
+  fetch(request: Request): Promise<Response>;
+}
+interface Namespace {
+  idFromName(name: string): unknown;
+  get(id: unknown): Stub;
+}
+export interface Env extends RelayEnv {
+  ROOMS: Namespace;
+  DIRECTORY: Namespace;
+  RELAY?: Namespace;
+  HOST_LIMIT?: RateLimit;
+  JOIN_LIMIT?: RateLimit;
+  LIST_LIMIT?: RateLimit;
+  /** The secret that addresses are hashed with (a wrangler secret); "local" in development. */
+  ADDRESS_SECRET?: string;
+}
+declare const WebSocketPair: { new (): { 0: WebSocketLike; 1: WebSocketLike } };
+declare const WebSocketRequestResponsePair: { new (request: string, response: string): unknown } | undefined;
+
+const HOST_ATTEMPTS = 4;
+const NO_STORE = { "Cache-Control": "no-store" };
+
+function upgraded(client: WebSocketLike): Response {
+  return new Response(null, { status: 101, webSocket: client } as ResponseInit);
+}
+
+function wantsSocket(request: Request): boolean {
+  return request.headers.get("Upgrade") === "websocket";
+}
+
+/** One message on a socket that closes right after: the game's client speaks WebSocket only. */
+function snapshot(text: string, reason: string): Response {
+  const pair = new WebSocketPair();
+  pair[1].accept();
+  pair[1].send(text);
+  pair[1].close(1000, reason);
+  return upgraded(pair[0]);
+}
+
+function refused(reason: ErrorReason): Response {
+  return snapshot(JSON.stringify({ type: "error", reason }), reason);
+}
+
+/** The caller's address as Cloudflare saw it, hashed (limits.ts addressKey). Never stored or sent
+ * as it is. */
+async function callerKey(request: Request, env: Env): Promise<string> {
+  return addressKey(request.headers.get("CF-Connecting-IP") ?? "local", env.ADDRESS_SECRET ?? "local");
+}
+
+function directoryOf(env: Env): Stub {
+  return env.DIRECTORY.get(env.DIRECTORY.idFromName("public"));
+}
+
+function ledgerOf(env: Env): Stub | null {
+  return env.RELAY && relayEnabled(env) ? env.RELAY.get(env.RELAY.idFromName("relay")) : null;
+}
+
+/** What this server can do, so a game offers only that (GET /v1/info). */
+export function info(env: Env): { protocol: string; features: string[] } {
+  const features = ["public-games", "mesh"];
+  if (ledgerOf(env)) features.push("relay");
+  return { protocol: PROTOCOL, features };
+}
+
+async function listGames(request: Request, url: URL, env: Env): Promise<Response> {
+  const compat = url.searchParams.get("compat") ?? "";
+  const refuse = (reason: ErrorReason, status: number) =>
+    wantsSocket(request) ? refused(reason) : Response.json({ error: reason }, { status, headers: NO_STORE });
+  if (!validCompat(compat)) return refuse("bad-request", 400);
+  if (!(await allowed(env.LIST_LIMIT, await callerKey(request, env)))) return refuse("limit", 429);
+  const result = await directoryOf(env).fetch(new Request(`https://directory/games?compat=${encodeURIComponent(compat)}`));
+  if (!wantsSocket(request)) return result;
+  return snapshot(await result.text(), "snapshot");
+}
+
+async function host(request: Request, url: URL, env: Env): Promise<Response> {
+  const address = await callerKey(request, env);
+  if (!(await allowed(env.HOST_LIMIT, address))) return refused("limit");
+  const name = url.searchParams.get("name") ?? "";
+  const compat = url.searchParams.get("compat") ?? "";
+  const mode = url.searchParams.get("mode") ?? "";
+  const seats = seatsOf(url.searchParams.get("seats"));
+  const privacy = privacyOf(url.searchParams.get("privacy"));
+  if (!validName(name)) return refused("bad-name");
+  if (!validCompat(compat) || !validMode(mode) || seats === null || privacy === null) return refused("bad-request");
+  for (let attempt = 0; attempt < HOST_ATTEMPTS; attempt++) {
+    const id = newRoomId();
+    const query = new URLSearchParams({ id, name, compat, mode, seats: String(seats), privacy, address });
+    const response = await env.ROOMS.get(env.ROOMS.idFromName(id)).fetch(new Request(`https://room/host?${query}`, request));
+    if (response.status !== 409) return response;
+  }
+  return new Response("No free room id.\n", { status: 503 });
+}
+
+async function join(request: Request, url: URL, id: string, env: Env): Promise<Response> {
+  const address = await callerKey(request, env);
+  if (!(await allowed(env.JOIN_LIMIT, address))) return refused("limit");
+  if (!validRoomId(id)) return refused("no-room");
+  const name = url.searchParams.get("name") ?? "";
+  const compat = url.searchParams.get("compat") ?? "";
+  const privacy = privacyOf(url.searchParams.get("privacy"));
+  if (!validName(name)) return refused("bad-name");
+  if (!validCompat(compat) || privacy === null) return refused("bad-request");
+  const query = new URLSearchParams({ name, compat, privacy, address });
+  return env.ROOMS.get(env.ROOMS.idFromName(id)).fetch(new Request(`https://room/join?${query}`, request));
+}
+
+export default {
+  async fetch(request: Request, env: Env): Promise<Response> {
+    const url = new URL(request.url);
+    if (url.pathname === `/${PROTOCOL}/info`) {
+      const text = JSON.stringify(info(env));
+      if (wantsSocket(request)) return snapshot(text, "info");
+      return new Response(text, { headers: { "Content-Type": "application/json", ...NO_STORE } });
+    }
+    if (request.method === "GET" && url.pathname === `/${PROTOCOL}/games`) return listGames(request, url, env);
+    if (!wantsSocket(request)) return new Response("Online Play's signalling server speaks WebSocket.\n", { status: 426 });
+    if (url.pathname === `/${PROTOCOL}/host`) return host(request, url, env);
+    const joining = new RegExp(`^/${PROTOCOL}/join/([^/]+)$`).exec(url.pathname);
+    if (joining) return join(request, url, decodeURIComponent(joining[1]), env);
+    return new Response("Not found.\n", { status: 404 });
+  },
+};
+
+/** One game's room (room.ts) on a Durable Object, its sockets kept across hibernation. */
+export class RoomObject {
+  #ctx: DurableObjectStateLike;
+  #room: Room;
+
+  constructor(ctx: DurableObjectStateLike, env: Env) {
+    this.#ctx = ctx;
+    // A game's keep-alive ("ping") is answered without waking the object.
+    if (ctx.setWebSocketAutoResponse && typeof WebSocketRequestResponsePair !== "undefined") {
+      ctx.setWebSocketAutoResponse(new WebSocketRequestResponsePair("ping", "pong"));
+    }
+    const ledger = ledgerOf(env);
+    const state: RoomState = {
+      accept: (socket, tag) => ctx.acceptWebSocket(socket as WebSocketLike, [tag]),
+      socket: (tag) => ctx.getWebSockets(tag)[0],
+      sockets: () => ctx.getWebSockets(),
+      tagOf: (socket) => ctx.getTags(socket as WebSocketLike)[0] ?? null,
+      get: (key) => ctx.storage.get(key),
+      put: (key, value) => ctx.storage.put(key, value),
+      clear: async () => {
+        await ctx.storage.deleteAlarm();
+        await ctx.storage.deleteAll();
+      },
+      setAlarm: (at) => ctx.storage.setAlarm(at),
+      publish: async (id, entry) => {
+        const response = await directoryOf(env).fetch(new Request(`https://directory/register?id=${id}`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(entry),
+        }));
+        return response.ok ? "listed" : "refused";
+      },
+    };
+    if (ledger) {
+      state.issue = async (room, member, address) => {
+        const response = await ledger.fetch(new Request("https://relay/issue", {
+          method: "POST",
+          body: JSON.stringify({ room, member, address }),
+        }));
+        return response.ok ? (await response.json()) as IssueResult : { error: "failed" };
+      };
+      state.revoke = async (room, member) => {
+        await ledger.fetch(new Request("https://relay/revoke", { method: "POST", body: JSON.stringify({ room, member }) }));
+      };
+    }
+    this.#room = new Room(state, env.NOW ?? Date.now);
+  }
+
+  async fetch(request: Request): Promise<Response> {
+    const url = new URL(request.url);
+    const asked = url.searchParams;
+    const pair = new WebSocketPair();
+    if (url.pathname === "/host") {
+      const opened = await this.#room.host(pair[1], {
+        id: asked.get("id") ?? "",
+        name: asked.get("name") ?? "",
+        compat: asked.get("compat") ?? "",
+        mode: asked.get("mode") ?? "",
+        seats: Number(asked.get("seats")),
+        privacy: asked.get("privacy") === "direct" ? "direct" : "private",
+        address: asked.get("address") ?? "",
+      });
+      if (opened === false) return new Response(null, { status: 409 });
+      if (opened === "limit") return refused("limit");
+    } else {
+      const compat = asked.get("compat") ?? "";
+      // A refused member is never accepted by the object: its socket only hears why.
+      const refusal = await this.#room.admits(compat);
+      if (refusal) {
+        pair[1].accept();
+        reject(pair[1], refusal);
+        return upgraded(pair[0]);
+      }
+      await this.#room.join(pair[1], {
+        compat,
+        name: asked.get("name") ?? "",
+        privacy: asked.get("privacy") === "direct" ? "direct" : "private",
+        address: asked.get("address") ?? "",
+      });
+    }
+    return upgraded(pair[0]);
+  }
+
+  async webSocketMessage(socket: WebSocketLike, message: string | ArrayBuffer): Promise<void> {
+    await this.#room.message(socket, message);
+  }
+
+  async webSocketClose(socket: WebSocketLike): Promise<void> {
+    await this.#room.closed(socket);
+  }
+
+  async webSocketError(socket: WebSocketLike): Promise<void> {
+    await this.#room.closed(socket);
+  }
+
+  async alarm(): Promise<void> {
+    await this.#room.alarm();
+  }
+}
+
+/** The relay ledger (relay.ts) on its Durable Object. */
+export class RelayObject extends RelayLedger {}
+
+export { DirectoryObject };

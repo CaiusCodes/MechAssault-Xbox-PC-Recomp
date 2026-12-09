@@ -1,0 +1,17 @@
+{
+  "name": "recomp-online-signal",
+  "private": true,
+  "type": "module",
+  "description": "Online Play's signalling server (Cloudflare Worker), adapted from DW Engine's versus-signal; no runtime dependencies",
+  "scripts": {
+    "test": "node --experimental-strip-types --no-warnings --test \"test/*.test.ts\"",
+    "dev": "wrangler dev --local --port 8787",
+    "dev:local-relay": "wrangler dev --local --port 8787 --var TURN_API:http://127.0.0.1:8788/v1/turn/keys ANALYTICS_API:http://127.0.0.1:8788/graphql TURN_KEY_ID:local TURN_KEY_API_TOKEN:local TURN_ANALYTICS_TOKEN:local CLOUDFLARE_ACCOUNT_ID:local RELAY_PER_ADDRESS:16"
+  },
+  "devDependencies": {
+    "wrangler": "4.158.0"
+  },
+  "engines": {
+    "node": ">=22.11"
+  }
+}

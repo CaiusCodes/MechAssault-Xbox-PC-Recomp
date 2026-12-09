@@ -1,0 +1,355 @@
+// One game's room: its host and up to seven others, all connected to each other (a full mesh, as
+// MechAssault's System Link sends every PC's state to every other PC). Adapted from DW Engine's
+// apps/versus-signal/src/room.ts and seats.ts (MIT, LICENSE-DW-ENGINE): the Durable Object holds the
+// sockets across hibernation, the room relays WebRTC messages and keeps its listing. Changed:
+//
+// - Every member pairs with every other: a newcomer offers to each member already in.
+// - The sockets stay open for the whole game (hibernated, so they cost nothing while quiet): the room
+//   knows who is in, hands relay credentials only to them, revokes them when they leave, and passes
+//   the re-dial that renews them.
+// - A Private member's messages lose every address but the relay's (sdp.ts).
+// - Public games only for now (j, 2026-12-09): every room is listed.
+import { type DirectoryEntry, ROOM_REFRESH_MS } from "./directory.ts";
+import { validMemberTag } from "./ids.ts";
+import { MAX_MESSAGE, type Privacy, SIGNAL_BUDGET, SIGNAL_WINDOW_MS } from "./limits.ts";
+import type { IceServer, IssueResult } from "./relay.ts";
+import { forPrivate, parseSignal } from "./sdp.ts";
+
+/** A room in the lobby closes after this; a game under way after PLAYING_LIFETIME_MS. */
+export const LOBBY_LIFETIME_MS = 3 * 60 * 60 * 1000;
+export const PLAYING_LIFETIME_MS = 8 * 60 * 60 * 1000;
+/** A member may ask for fresh relay credentials once its own expire within this... */
+export const RENEW_WINDOW_MS = 10 * 60 * 1000;
+/** ...and at most once in this long. */
+export const RENEW_SPACING_MS = 30 * 1000;
+
+export interface Socket {
+  send(text: string): void;
+  close(code?: number, reason?: string): void;
+}
+
+export type ErrorReason = "no-room" | "full" | "version" | "limit" | "bad-name" | "bad-request" | "closed" | "expired" | "kicked";
+
+/** What the room needs of its Durable Object (worker.ts) or of the tests' fakes. */
+export interface RoomState {
+  accept(socket: Socket, tag: string): void;
+  socket(tag: string): Socket | undefined;
+  sockets(): Socket[];
+  tagOf(socket: Socket): string | null;
+  get(key: string): Promise<unknown>;
+  put(key: string, value: unknown): Promise<void>;
+  clear(): Promise<void>;
+  setAlarm(at: number): Promise<void>;
+  /** Lists, updates or (null) removes the game in the public list. */
+  publish(id: string, entry: DirectoryEntry | null): Promise<"listed" | "refused">;
+  /** The relay ledger (relay.ts); absent: no relay. */
+  issue?(room: string, member: string, address: string): Promise<IssueResult>;
+  revoke?(room: string, member?: string): Promise<void>;
+}
+
+interface Member {
+  name: string;
+  privacy: Privacy;
+  /** The address's key (limits.ts addressKey), for the relay's limits. */
+  address: string;
+  joinedAt: number;
+  relayUntil?: number;
+  relayAskedAt?: number;
+}
+
+interface RoomRecord {
+  id: string;
+  compat: string;
+  mode: string;
+  hostName: string;
+  seats: number;
+  createdAt: number;
+  phase: "lobby" | "playing";
+  open: boolean;
+  next: number;
+  members: Record<string, Member>;
+}
+
+export interface HostOptions {
+  id: string;
+  compat: string;
+  mode: string;
+  name: string;
+  seats: number;
+  privacy: Privacy;
+  address: string;
+}
+
+export interface JoinOptions {
+  compat: string;
+  name: string;
+  privacy: Privacy;
+  address: string;
+}
+
+function text(value: object): string {
+  return JSON.stringify(value);
+}
+
+function trySend(socket: Socket | undefined, value: object): void {
+  try {
+    socket?.send(text(value));
+  } catch {
+    // Gone: nothing to tell it.
+  }
+}
+
+function tryClose(socket: Socket | undefined, reason: string): void {
+  try {
+    socket?.close(1000, reason);
+  } catch {
+    // Already closed.
+  }
+}
+
+export function reject(socket: Socket, reason: ErrorReason): void {
+  trySend(socket, { type: "error", reason });
+  tryClose(socket, reason);
+}
+
+export class Room {
+  #state: RoomState;
+  #now: () => number;
+  /** Signals each member sent in its current window: in memory only, so counting costs no storage
+   * write (a hibernation forgets it, which only restarts a window). */
+  #budget = new Map<string, { count: number; since: number }>();
+
+  constructor(state: RoomState, now: () => number = Date.now) {
+    this.#state = state;
+    this.#now = now;
+  }
+
+  async #load(): Promise<RoomRecord | null> {
+    return ((await this.#state.get("room")) as RoomRecord | undefined) ?? null;
+  }
+
+  async #save(room: RoomRecord): Promise<void> {
+    await this.#state.put("room", room);
+  }
+
+  #entry(room: RoomRecord): DirectoryEntry {
+    return {
+      id: room.id,
+      compat: room.compat,
+      mode: room.mode,
+      hostName: room.hostName,
+      players: Object.keys(room.members).length,
+      capacity: room.seats,
+      phase: room.phase,
+      open: room.open,
+      createdAt: room.createdAt,
+      updatedAt: this.#now(),
+      addressKey: room.members.m1?.address ?? "",
+    };
+  }
+
+  /** A host opens the room: true, false when the id is taken (the worker picks another), or "limit"
+   * when the list refused it (the room is forgotten, the socket untouched). */
+  async host(socket: Socket, options: HostOptions): Promise<boolean | "limit"> {
+    if (await this.#load()) return false;
+    const now = this.#now();
+    const room: RoomRecord = {
+      id: options.id,
+      compat: options.compat,
+      mode: options.mode,
+      hostName: options.name,
+      seats: options.seats,
+      createdAt: now,
+      phase: "lobby",
+      open: true,
+      next: 2,
+      members: { m1: { name: options.name, privacy: options.privacy, address: options.address, joinedAt: now } },
+    };
+    if ((await this.#state.publish(room.id, this.#entry(room))) === "refused") return "limit";
+    await this.#save(room);
+    await this.#state.setAlarm(now + ROOM_REFRESH_MS);
+    this.#state.accept(socket, "m1");
+    trySend(socket, { type: "hosted", room: room.id, you: "m1", seats: room.seats });
+    return true;
+  }
+
+  /** Whether a member would get in now; a socket that would not is accepted only to hear why. */
+  async admits(compat: string): Promise<ErrorReason | null> {
+    const room = await this.#load();
+    if (!room) return "no-room";
+    if (room.compat !== compat) return "version";
+    if (Object.keys(room.members).length >= room.seats) return "full";
+    if (room.phase === "playing" && !room.open) return "full";
+    return null;
+  }
+
+  async join(socket: Socket, options: JoinOptions): Promise<void> {
+    const refusal = await this.admits(options.compat);
+    const room = await this.#load();
+    if (refusal || !room) {
+      reject(socket, refusal ?? "no-room");
+      return;
+    }
+    const tag = `m${room.next++}`;
+    const others = Object.entries(room.members);
+    room.members[tag] = { name: options.name, privacy: options.privacy, address: options.address, joinedAt: this.#now() };
+    await this.#save(room);
+    this.#state.accept(socket, tag);
+    trySend(socket, {
+      type: "welcome",
+      room: room.id,
+      you: tag,
+      host: "m1",
+      seats: room.seats,
+      members: others.map(([id, member]) => ({ id, name: member.name })),
+    });
+    for (const [id] of others) trySend(this.#state.socket(id), { type: "member", id: tag, name: options.name });
+    await this.#state.publish(room.id, this.#entry(room));
+    // Relay credentials for every Private member who now has someone to connect to and none yet.
+    const now = this.#now();
+    for (const [id, member] of Object.entries(room.members)) {
+      if (member.privacy === "private" && (member.relayUntil ?? 0) - now < RENEW_WINDOW_MS) await this.#issue(id);
+    }
+  }
+
+  /** Fresh relay credentials for one member, sent to it alone; a member who left meanwhile gets
+   * them revoked at once. */
+  async #issue(tag: string): Promise<void> {
+    if (!this.#state.issue) {
+      trySend(this.#state.socket(tag), { type: "relay", error: "off" });
+      return;
+    }
+    let room = await this.#load();
+    const member = room?.members[tag];
+    if (!room || !member) return;
+    member.relayAskedAt = this.#now();
+    await this.#save(room);
+    const id = room.id;
+    // Other messages may come in while the ledger answers: the member may be gone after.
+    const result = await this.#state.issue(id, tag, member.address);
+    room = await this.#load();
+    const still = room?.members[tag];
+    if (!room || !still) {
+      if ("iceServers" in result) await this.#state.revoke?.(id, tag);
+      return;
+    }
+    if ("error" in result) {
+      trySend(this.#state.socket(tag), { type: "relay", error: result.error });
+      return;
+    }
+    still.relayUntil = result.expiresAt;
+    await this.#save(room);
+    const relay: { type: string; iceServers: IceServer[]; expiresAt: number } = {
+      type: "relay",
+      iceServers: result.iceServers,
+      expiresAt: result.expiresAt,
+    };
+    trySend(this.#state.socket(tag), relay);
+  }
+
+  #spend(tag: string): boolean {
+    const now = this.#now();
+    const budget = this.#budget.get(tag);
+    if (!budget || now - budget.since >= SIGNAL_WINDOW_MS) {
+      this.#budget.set(tag, { count: 1, since: now });
+      return true;
+    }
+    budget.count++;
+    return budget.count <= SIGNAL_BUDGET;
+  }
+
+  async message(socket: Socket, message: string | ArrayBuffer): Promise<void> {
+    if (typeof message !== "string" || message.length > MAX_MESSAGE) return;
+    const tag = this.#state.tagOf(socket);
+    if (!tag) return;
+    let parsed: Record<string, unknown>;
+    try {
+      const value = JSON.parse(message);
+      if (typeof value !== "object" || value === null) return;
+      parsed = value as Record<string, unknown>;
+    } catch {
+      return;
+    }
+    const room = await this.#load();
+    const member = room?.members[tag];
+    if (!room || !member) return;
+
+    if (parsed.type === "signal") {
+      const to = parsed.to;
+      if (!validMemberTag(to) || to === tag || !room.members[to]) return;
+      if (!this.#spend(tag)) return;
+      const signal = parseSignal(parsed.data);
+      if (!signal) return;
+      const data = member.privacy === "private" ? forPrivate(signal) : signal;
+      if (data) trySend(this.#state.socket(to), { type: "signal", from: tag, data });
+    } else if (parsed.type === "relay") {
+      const now = this.#now();
+      const alone = Object.keys(room.members).length < 2;
+      if (member.privacy !== "private" || alone || (member.relayUntil ?? 0) - now >= RENEW_WINDOW_MS ||
+        now - (member.relayAskedAt ?? 0) < RENEW_SPACING_MS) {
+        trySend(socket, { type: "relay", error: "not-now" });
+        return;
+      }
+      await this.#issue(tag);
+    } else if (parsed.type === "state" && tag === "m1") {
+      const { phase, open } = parsed;
+      if ((phase !== "lobby" && phase !== "playing") || (open !== undefined && typeof open !== "boolean")) return;
+      room.phase = phase;
+      room.open = open ?? true;
+      await this.#save(room);
+      await this.#state.publish(room.id, this.#entry(room));
+    } else if (parsed.type === "kick" && tag === "m1") {
+      const target = parsed.id;
+      if (!validMemberTag(target) || target === "m1" || !room.members[target]) return;
+      const kicked = this.#state.socket(target);
+      await this.#leave(room, target);
+      if (kicked) reject(kicked, "kicked");
+    }
+  }
+
+  /** A member is out: the others hear it, its relay credentials are revoked. */
+  async #leave(room: RoomRecord, tag: string): Promise<void> {
+    delete room.members[tag];
+    this.#budget.delete(tag);
+    await this.#save(room);
+    for (const id of Object.keys(room.members)) trySend(this.#state.socket(id), { type: "left", id: tag });
+    await this.#state.revoke?.(room.id, tag);
+    await this.#state.publish(room.id, this.#entry(room));
+  }
+
+  async closed(socket: Socket): Promise<void> {
+    const tag = this.#state.tagOf(socket);
+    const room = await this.#load();
+    if (!tag || !room || !room.members[tag]) return;
+    // The host leaving ends the game (MechAssault has no host migration).
+    if (tag === "m1") {
+      await this.close("closed", socket);
+      return;
+    }
+    await this.#leave(room, tag);
+  }
+
+  /** Closes the room: everyone hears why, every credential is revoked, the listing goes. */
+  async close(reason: ErrorReason, except?: Socket): Promise<void> {
+    const room = await this.#load();
+    for (const socket of this.#state.sockets()) if (socket !== except) reject(socket, reason);
+    if (!room) return;
+    await this.#state.revoke?.(room.id);
+    await this.#state.publish(room.id, null);
+    await this.#state.clear();
+  }
+
+  /** The room's beat: closes when its time is up or nobody is left, else refreshes its listing. */
+  async alarm(): Promise<void> {
+    const room = await this.#load();
+    if (!room) return;
+    const now = this.#now();
+    const lifetime = room.phase === "playing" ? PLAYING_LIFETIME_MS : LOBBY_LIFETIME_MS;
+    if (this.#state.sockets().length === 0 || now - room.createdAt >= lifetime) {
+      await this.close("expired");
+      return;
+    }
+    await this.#state.publish(room.id, this.#entry(room));
+    await this.#state.setAlarm(now + ROOM_REFRESH_MS);
+  }
+}

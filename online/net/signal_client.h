@@ -1,0 +1,57 @@
+// The game's side of the signalling server (online/signal): one WebSocket, JSON messages in a queue.
+#pragma once
+
+#include <chrono>
+#include <condition_variable>
+#include <deque>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <string>
+
+#include <nlohmann/json.hpp>
+
+namespace rtc {
+class WebSocket;
+}
+
+namespace online {
+
+using Json = nlohmann::json;
+using Millis = std::chrono::milliseconds;
+
+// The server's protocol and limits the client keeps to (signal/src/limits.ts).
+inline constexpr const char *kProtocol = "v1";
+inline constexpr size_t kMaxServerMessage = 64 * 1024;
+
+std::string UrlEncode(const std::string &text);
+
+class SignalClient {
+public:
+	// Opens a WebSocket to url (ws:// for the local server, wss:// for a deployed one).
+	explicit SignalClient(const std::string &url);
+	~SignalClient();
+	SignalClient(const SignalClient &) = delete;
+	SignalClient &operator=(const SignalClient &) = delete;
+
+	// The next message from the server, or nothing when none came in time or the socket closed with
+	// none left.
+	std::optional<Json> Next(Millis timeout);
+	bool Send(const Json &message);
+	bool Open() const;
+	bool Closed() const;
+	void Close();
+
+private:
+	std::shared_ptr<rtc::WebSocket> mSocket;
+	mutable std::mutex mMutex;
+	std::condition_variable mChanged;
+	std::deque<Json> mQueue;
+	bool mOpen = false;
+	bool mClosed = false;
+};
+
+// The server's one answer to url (info, games): it sends one message and closes.
+std::optional<Json> Snapshot(const std::string &url, Millis timeout);
+
+} // namespace online

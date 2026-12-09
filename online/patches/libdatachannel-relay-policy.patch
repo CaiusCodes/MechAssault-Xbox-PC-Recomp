@@ -1,0 +1,20 @@
+libdatachannel: pass the relay transport policy to libjuice (needs libjuice-relay-policy.patch).
+
+diff --git a/src/impl/icetransport.cpp b/src/impl/icetransport.cpp
+index 57bc3e4..333c83a 100644
+--- a/src/impl/icetransport.cpp
++++ b/src/impl/icetransport.cpp
+@@ -135,6 +135,13 @@ IceTransport::IceTransport(const Configuration &config, candidate_callback candi
+ 	juice_set_ice_tcp_mode(mAgent.get(), config.enableIceTcp ? JUICE_ICE_TCP_MODE_ACTIVE
+ 	                                                         : JUICE_ICE_TCP_MODE_NONE);
+ 
++	// Relay only: no host or server-reflexive candidates are gathered and only relayed ones are
++	// paired, so no packet leaves from the host's own address (libjuice pull request 363)
++	if (juice_set_ice_transport_policy(mAgent.get(), config.iceTransportPolicy == TransportPolicy::Relay
++	                                                     ? JUICE_ICE_TRANSPORT_POLICY_RELAY
++	                                                     : JUICE_ICE_TRANSPORT_POLICY_ALL) < 0)
++		throw std::runtime_error("Failed to set the ICE transport policy");
++
+ 	// Add TURN servers
+ 	for (const auto &server : servers)
+ 		if (!server.hostname.empty() && server.type != IceServer::Type::Stun)
