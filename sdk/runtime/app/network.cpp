@@ -46,6 +46,7 @@ std::vector<NetAdapter> NetworkAdapters() {
         n.address = reinterpret_cast<sockaddr_in*>(a->ifa_addr)->sin_addr.s_addr;
         uint32_t mask = a->ifa_netmask ? reinterpret_cast<sockaddr_in*>(a->ifa_netmask)->sin_addr.s_addr : 0;
         n.broadcast = n.address | ~mask;
+        n.mask = mask;
         out.push_back(n);
     }
     freeifaddrs(list);
@@ -74,7 +75,7 @@ std::vector<NetAdapter> NetworkAdapters() {
             uint32_t mask = len ? htonl(len >= 32 ? 0xFFFFFFFFu : ~(0xFFFFFFFFu >> len)) : 0;
             char text[INET_ADDRSTRLEN] = {};
             inet_ntop(AF_INET, &ip, text, sizeof(text));
-            out.push_back({name, text, ip, ip | ~mask});
+            out.push_back({name, text, ip, ip | ~mask, mask});
         }
     }
     return out;

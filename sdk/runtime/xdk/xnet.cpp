@@ -8,6 +8,9 @@
 // that have reached it. With one peer (co-op) a LAN address in an XNADDR, which only means something on its
 // owner's LAN, stands for the peer's public one: the join address on the client, the address its packets come
 // from on the host. Ports a NAT rewrote are answered on the port the peer's packets came from.
+// mechassault-recomp patch (j, 2026-12-09): a datagram reaches the title only from a PC it may expect one from, and
+// only in a shape the title's own copies send (Refused); anything else is dropped unread, and its sender is neither
+// remembered nor answered.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -19,6 +22,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstdlib>
 #include <random>
 #include <string>
@@ -95,6 +99,18 @@ std::mutex g_nat_lock;
 std::unordered_map<uint64_t, uint16_t> g_nat;  // (peer address, our port) -> the port its packets come from
 std::vector<uint32_t> g_public;                // public addresses packets came from, the latest last
 constexpr size_t kMaxPublic = 8;
+
+// mechassault-recomp patch (j, 2026-12-09): this PC's own networks, under g_lock (Allowed)
+struct OwnNet {
+    uint32_t address, mask;  // network order
+};
+std::vector<OwnNet> g_nets;
+std::chrono::steady_clock::time_point g_nets_at{};
+// PCs let in because the game list service listed them: they stay let in once they leave the list (a joiner stops
+// searching when it joins), at most kMaxAdmitted, the oldest forgotten first
+std::vector<uint32_t> g_admitted;
+constexpr size_t kMaxAdmitted = 16;
+constexpr int kMaxDrops = 64;  // datagrams one receive may drop before it reports none waiting
 
 std::string Ip(uint32_t a) {
     char s[32];
@@ -195,6 +211,15 @@ uint32_t PrimaryAddress() {
 
 void Pump();
 
+// mechassault-recomp patch (j, 2026-12-09): the networks this PC's adapters are on, again
+void RefreshNets() {
+    std::vector<OwnNet> nets;
+    for (const app::NetAdapter& n : app::NetworkAdapters()) nets.push_back({n.address, n.mask});
+    std::lock_guard<std::mutex> lock(g_lock);
+    g_nets = std::move(nets);
+    g_nets_at = std::chrono::steady_clock::now();
+}
+
 // refresh: pick the address again (startup); otherwise only the first call does
 void Init(bool refresh = false) {
     static std::atomic<bool> picked{false};
@@ -230,6 +255,7 @@ void Init(bool refresh = false) {
              bcast ? (", broadcasts to " + Ip(bcast)).c_str() : "");
     g_local = local;
     g_bcast = bcast;
+    RefreshNets();
 }
 
 uint32_t Fail(int err) {
@@ -296,16 +322,116 @@ void LearnXnAddr(uint32_t from, const uint8_t* p, int n) {
     }
 }
 
+// mechassault-recomp patch (j, 2026-12-09): the private range an address is in (10/8, 172.16/12, 192.168/16,
+// 169.254/16, and 100.64/10, which Tailscale's virtual LAN uses), 0 for none. Routers on the internet carry none of
+// these, so one this PC has an address in is its own networks', even where an adapter reports a single address (a
+// VPN's /32)
+int Range(uint32_t a) {
+    uint8_t b0 = a & 0xFF, b1 = (a >> 8) & 0xFF;
+    if (b0 == 10) return 1;
+    if (b0 == 172 && (b1 & 0xF0) == 16) return 2;
+    if (b0 == 192 && b1 == 168) return 3;
+    if (b0 == 169 && b1 == 254) return 4;
+    if (b0 == 100 && (b1 & 0xC0) == 64) return 5;
+    return 0;
+}
+
+// with g_lock held: the address is this PC itself or on a network one of its adapters is on (the LAN, or a virtual
+// LAN such as Tailscale, ZeroTier, Radmin VPN or Hamachi). XBE_NO_LAN (tests): the other loopback copies are not, as
+// if they were on the internet
+bool OwnNetwork(uint32_t peer) {
+    if (peer == g_local) return true;
+    if ((peer & 0xFF) == 127) return !NoLan();
+    for (const OwnNet& n : g_nets) {
+        if (n.mask && ((peer ^ n.address) & n.mask) == 0) return true;
+        if (Range(peer) && Range(peer) == Range(n.address)) return true;
+    }
+    return false;
+}
+
+// with g_lock held: a datagram from this address may reach the title. The Xbox trusted its LAN, and so does this: this
+// PC's own networks; past them only the join address (F1 > Network), the games and searching PCs the game list
+// service listed (xdk/online.h), or anyone once the player turns on Players from the internet (F1 > Network)
+bool Allowed(uint32_t peer) {
+    if (OwnNetwork(peer)) return true;
+    // an adapter that came up since (a VPN connecting): look again, at most once every few seconds
+    auto now = std::chrono::steady_clock::now();
+    if (now - g_nets_at > std::chrono::seconds(5)) {
+        g_nets.clear();
+        for (const app::NetAdapter& n : app::NetworkAdapters()) g_nets.push_back({n.address, n.mask});
+        g_nets_at = now;
+        if (OwnNetwork(peer)) return true;
+    }
+    if (peer == JoinAddress()) return true;
+    {
+        std::lock_guard<std::recursive_mutex> ui(app::UiLock());
+        if (app::Get().internet_peers) return true;
+    }
+    if (std::find(g_admitted.begin(), g_admitted.end(), peer) != g_admitted.end()) return true;
+    if (online::Enabled() && online::Listed(peer)) {
+        g_admitted.push_back(peer);
+        if (g_admitted.size() > kMaxAdmitted) g_admitted.erase(g_admitted.begin());
+        return true;
+    }
+    return false;
+}
+
+// XBE_NETLOG=2: each datagram's port, size and bytes too (the first 512)
+bool NetDump() {
+    static const bool on = [] {
+        const char* e = std::getenv("XBE_NETLOG");
+        return e && std::atoi(e) >= 2;
+    }();
+    return on;
+}
+void Dump(const char* what, uint16_t port, const uint8_t* p, int n) {
+    if (!NetDump() || n < 0) return;
+    std::string hex;
+    char b[4];
+    for (int i = 0; i < n && i < 512; i++) {
+        std::snprintf(b, sizeof(b), "%02X", p[i]);
+        hex += b;
+        if (i % 4 == 3) hex += ' ';
+    }
+    LOGR("xnet: %s %u %d %s", what, port, n, hex.c_str());
+}
+
+// with g_lock held: why a datagram from src to the title's port (its own number) is dropped, or null to let it in
+const char* Refused(const sockaddr_in& src, uint16_t port, const uint8_t* data, int n) {
+    if (!Allowed(src.sin_addr.s_addr)) return "not from your networks, your join address or a listed game";
+    if (app::kGame.datagram_ok && !app::kGame.datagram_ok(port, data, n)) return "not in the game's own shape";
+    return nullptr;
+}
+
 // one datagram into guest buffers: bytes, or -1 with err
 int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from, uint32_t fromlen, int& err) {
     thread_local std::vector<uint8_t> buf(65536);
     sockaddr_in src{};
-    int sl = sizeof(src);
-    int n = ::recvfrom(s, reinterpret_cast<char*>(buf.data()), int(buf.size()), 0, reinterpret_cast<sockaddr*>(&src), &sl);
-    if (n < 0) {
-        err = HostError();
-        if (err != WSAEWOULDBLOCK) LOG_FIRST(20, "xnet: recv %X failed (%d)", sock, err);
-        return -1;
+    int n = 0;
+    // mechassault-recomp patch (j, 2026-12-09): the title's own number for the port, and each datagram checked before
+    // any of it reaches guest memory; one dropped is as if it never came, and the next is read
+    uint16_t port = 0;
+    if (auto it = g_sockets.find(sock); it != g_sockets.end()) port = ntohs(GuestPort(it->second.port));
+    for (int dropped = 0;; dropped++) {
+        if (dropped == kMaxDrops) {
+            err = WSAEWOULDBLOCK;
+            return -1;
+        }
+        int sl = sizeof(src);
+        n = ::recvfrom(s, reinterpret_cast<char*>(buf.data()), int(buf.size()), 0, reinterpret_cast<sockaddr*>(&src), &sl);
+        if (n < 0) {
+            err = HostError();
+            if (err != WSAEWOULDBLOCK) LOG_FIRST(20, "xnet: recv %X failed (%d)", sock, err);
+            return -1;
+        }
+        Dump("in ", port, buf.data(), n);
+        const char* why = Refused(src, port, buf.data(), n);
+        if (!why) break;
+        static std::atomic<uint32_t> drops{0};
+        uint32_t count = ++drops;
+        if (count <= 20 || (count & (count - 1)) == 0)  // the first 20, then the 32nd, 64th, ...
+            LOGW("xnet: dropped a %d byte datagram from %s to port %u: %s (%u so far)", n, Addr(src).c_str(), port, why,
+                 count);
     }
     int done = 0;
     for (const Span& sp : spans) {
@@ -393,6 +519,7 @@ int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
 }
 
 int Send(uint32_t sock, SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
+    if (NetDump()) Dump("out", ntohs(GuestPort(Find(sock).port)), data, len);
     int n = SendOnce(s, data, len, to);
     if (NetLog()) LOGR("xnet: %X sent %d of %d to %s", sock, n, len, to ? Addr(*to).c_str() : "its peer");
     if (n < 0) LOG_FIRST(20, "xnet: send %X failed (%d)", sock, WSAGetLastError());

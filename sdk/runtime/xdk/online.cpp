@@ -1,8 +1,8 @@
 // mechassault-recomp patch: the game list client (online.h). One background thread talks to the list service over
-// HTTPS (WinHTTP) and opens the host's ports on the router (the Windows UPnP NAT API), so the game's threads never
-// wait on the network: a host checks in every kBeatMs while it hosts and is taken off when it stops; a search fetches
-// the list at most every kListMs while the game keeps searching; a host's check-in answers with the PCs
-// searching, which its game's announcements also go to.
+// HTTPS (WinHTTP), so the game's threads never wait on the network: a host checks in every kBeatMs while it hosts and
+// is taken off when it stops; a search fetches the list at most every kListMs while the game keeps searching; a
+// host's check-in answers with the PCs searching, which its game's announcements also go to. Nothing is opened on the
+// router (UPnP is gone, j 2026-12-09): a host its players cannot reach forwards its ports by hand.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -14,11 +14,8 @@
 #include <windows.h>
 #ifdef _WIN32
 #include <winhttp.h>
-#include <natupnp.h>
-#include <oleauto.h>
 #else
-// mechassault-recomp patch (native Linux build): the list service through curl (SteamOS and desktops have it), no
-// router ports (no UPnP client here: a host outside the LAN forwards its ports by hand)
+// mechassault-recomp patch (native Linux build): the list service through curl (SteamOS and desktops have it)
 #include <stdio.h>
 #endif
 
@@ -40,7 +37,6 @@
 #include "xdk/online.h"
 
 #pragma comment(lib, "winhttp.lib")
-#pragma comment(lib, "oleaut32.lib")
 
 namespace online {
 namespace {
@@ -51,8 +47,7 @@ constexpr const char* kGame = "ma1pc";
 constexpr const char* kVersion = "1";  // games of other versions are not listed to each other
 constexpr int kBeatMs = 5000;
 constexpr int kListMs = 4000;
-constexpr int kSearchMs = 6000;   // a search counts as going on this long after its last broadcast
-constexpr int kRouterMs = 60000;  // the router's ports close this long after the last hosting or searching
+constexpr int kSearchMs = 6000;  // a search counts as going on this long after its last broadcast
 
 using Clock = std::chrono::steady_clock;
 
@@ -204,53 +199,8 @@ uint32_t Stun() {
     return found;
 }
 
-// the router's ports for the host's game, opened or closed (UPnP); the router keeps them until they are closed
-void RouterPorts(const std::vector<uint16_t>& ports, uint32_t local, bool open) {
-    if (ports.empty()) return;
-#ifndef _WIN32
-    (void)local;
-    if (open) LOGW("online: no UPnP on Linux; players outside your network reach your games only if UDP %u and up "
-                   "are forwarded to this PC", ntohs(ports.front()));
-    return;
-#else
-    IUPnPNAT* nat = nullptr;
-    IStaticPortMappingCollection* maps = nullptr;
-    if (FAILED(CoCreateInstance(__uuidof(UPnPNAT), nullptr, CLSCTX_ALL, __uuidof(IUPnPNAT), reinterpret_cast<void**>(&nat))) ||
-        FAILED(nat->get_StaticPortMappingCollection(&maps)) || !maps) {
-        if (open) LOGW("online: no UPnP router found; players outside your network reach your games only if UDP %u "
-                       "and up are forwarded to this PC", ntohs(ports.front()));
-        if (nat) nat->Release();
-        return;
-    }
-    std::string ip = Ip(local);
-    std::wstring me(ip.begin(), ip.end());
-    BSTR proto = SysAllocString(L"UDP"), client = SysAllocString(me.c_str()), name = SysAllocString(L"MechAssault PC");
-    for (uint16_t p : ports) {
-        long port = ntohs(p);
-        if (open) {
-            IStaticPortMapping* m = nullptr;
-            HRESULT hr = maps->Add(port, proto, port, client, VARIANT_TRUE, name, &m);
-            if (m) m->Release();
-            LOGI("online: router port UDP %ld to %s: %s", port, Ip(local).c_str(), SUCCEEDED(hr) ? "open" : "refused");
-        } else {
-            maps->Remove(port, proto);
-        }
-    }
-    SysFreeString(proto);
-    SysFreeString(client);
-    SysFreeString(name);
-    maps->Release();
-    nat->Release();
-#endif
-}
-
 void Thread() {
-#ifdef _WIN32
-    CoInitializeEx(nullptr, COINIT_MULTITHREADED);
-#endif
-    Clock::time_point beat{}, listed{}, asked{}, active_at{};
-    std::vector<uint16_t> opened;
-    uint32_t opened_for = 0;
+    Clock::time_point beat{}, listed{}, asked{};
     std::unique_lock<std::mutex> lock(g_lock);
     for (;;) {
         g_wake.wait_for(lock, std::chrono::milliseconds(500));
@@ -259,24 +209,9 @@ void Thread() {
         bool searching = now - g_searched < std::chrono::milliseconds(kSearchMs) && Enabled();
         uint32_t local = g_local;
         uint16_t port = g_port, search_port = g_search_port;
-        std::vector<uint16_t> ports = g_ports;
         std::string url = Url();
         lock.unlock();
         bool local_lobby = LocalLobby(url);
-        if (hosting || searching) active_at = now;
-        // the router first, so this PC answers by the time anyone finds it: a host's announcements and a searcher's
-        // replies both come back to the game's own ports
-        if ((hosting || searching) && !local_lobby) {
-            std::vector<uint16_t> more;
-            for (uint16_t p : ports)
-                if (std::find(opened.begin(), opened.end(), p) == opened.end()) more.push_back(p);
-            RouterPorts(more, local, true);
-            opened.insert(opened.end(), more.begin(), more.end());
-            opened_for = local;
-        } else if (!opened.empty() && now - active_at > std::chrono::milliseconds(kRouterMs)) {
-            RouterPorts(opened, opened_for, false);
-            opened.clear();
-        }
         std::string listed_as;
         {
             std::lock_guard<std::mutex> l(g_lock);
@@ -396,6 +331,14 @@ std::vector<Peer> Searchers() {
 }
 
 uint32_t PublicAddress() { return g_public.load(); }
+
+bool Listed(uint32_t address) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    auto has = [&](const std::vector<Peer>& v) {
+        return std::any_of(v.begin(), v.end(), [&](const Peer& p) { return p.address == address; });
+    };
+    return has(g_hosts) || has(g_searchers);
+}
 
 void Prepare() {
     if (!Enabled()) return;

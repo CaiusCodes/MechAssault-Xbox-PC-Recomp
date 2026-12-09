@@ -34,9 +34,10 @@ F8 marks a bug. Settings are in resources/settings/settings.toml, saves in resou
 (mechassault.log), the compiler and the game code built on your PC in resources/runtime.
 Run in a terminal, ./MechAssault prints a crash's call stack; the log has it too.
 
-Not in this version yet: the keyboard and mouse button pictures in the game's menus (the controller's are shown),
-opening router ports for online games (forward UDP 21000-21002 by hand to host for players outside your network)
+Not in this version yet: the keyboard and mouse button pictures in the game's menus (the controller's are shown)
 and the problem report zip (send the logs folder).
+To host for players outside your network by address, forward UDP 21000-21002 to this PC and turn on F1 > Network >
+Players from the internet (as on Windows, the game opens no router ports itself).
 
 Updates: F1 > Check for updates downloads the new version and installs it over this folder (curl and tar, which
 SteamOS and most desktops have); your game, saves, settings and logs stay. The first start after it builds the

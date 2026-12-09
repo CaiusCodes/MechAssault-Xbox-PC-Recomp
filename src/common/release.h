@@ -26,5 +26,7 @@ struct GameRelease {
 
 // the release in memory, from the image's own header (0x10000); Rev 1 until the image is loaded
 const GameRelease& Current();
+// the release in memory is Rev 1
+bool Rev1();
 
 }  // namespace mechassault

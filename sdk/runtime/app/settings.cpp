@@ -69,6 +69,7 @@ void Load() {
     s.monitor = t["monitor"].value_or(s.monitor);
     s.hud_edges = t["hud_edges"].value_or(s.hud_edges);
     s.lan_adapter = t["lan_adapter"].value_or(s.lan_adapter);
+    s.internet_peers = t["internet_peers"].value_or(s.internet_peers);
     s.language = std::clamp(t["language"].value_or(s.language), 1u, 9u);
     s.sharpen = std::min(t["sharpening"].value_or(s.sharpen), 20u);
     s.texture_detail = std::min(t["texture_detail"].value_or(s.texture_detail), 15u);
@@ -113,6 +114,7 @@ toml::table Table() {
                   {"monitor", s.monitor},
                   {"hud_edges", s.hud_edges},
                   {"lan_adapter", s.lan_adapter},
+                  {"internet_peers", s.internet_peers},
                   {"language", int64_t(s.language)},
                   {"sharpening", int64_t(s.sharpen)},
                   {"texture_detail", int64_t(s.texture_detail)},
