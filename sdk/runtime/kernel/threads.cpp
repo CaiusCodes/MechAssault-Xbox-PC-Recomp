@@ -56,6 +56,11 @@ void SetupGuestBlocks(Thread& t, uint32_t stack_size, uint32_t tls_size) {
 
 void InitContext(Thread& t, X86Context& ctx) {
     std::memset(&ctx, 0, sizeof(ctx));
+    // mechassault-recomp patch: the return address check's stack (cpu/x86_ops.h), one per host thread: a context
+    // lives on its thread's stack, and a guest call nests at most a few hundred deep
+    thread_local uint32_t ret_stack[4096];
+    ctx.ret_stack = ret_stack;
+    ctx.ret_cap = 4096;
     ctx.esp = (t.tls & ~15u) - 16;
     ctx.fs_base = t.kpcr;
     ctx.fcw = 0x27F;  // x87 53 bit precision, exceptions masked

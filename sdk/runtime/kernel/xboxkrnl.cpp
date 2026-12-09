@@ -1112,7 +1112,15 @@ static std::string FormatGuest(X86Context& ctx, uint32_t fmt_va, uint32_t args_v
             ap += 4;
             continue;
         }
-        if (c == 'f' || c == 'g' || c == 'e') {
+        // mechassault-recomp patch: only the conversions handled here reach the host's printf. Any other (%n, which
+        // writes, %S and %Z, which read a wide or counted string through a host pointer) took a guest value as a
+        // host pointer; it is copied out as text instead, as MW2 Recompiled's format string fixes do. So is a width
+        // or precision too long for any real format
+        if (!std::strchr("diouxXcpfgeEGaA", c) || spec.size() > 8) {
+            out += spec + c;
+            continue;
+        }
+        if (c == 'f' || c == 'g' || c == 'e' || c == 'E' || c == 'G' || c == 'a' || c == 'A') {
             double d;
             std::memcpy(&d, HostPtr(ap), 8);
             ap += 8;

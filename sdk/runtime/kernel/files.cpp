@@ -390,6 +390,12 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     bool is_dir = exists && fs::is_directory(host, ec);
     bool want_dir = options & 1;
     uint32_t info = 1;  // FILE_OPENED
+    // mechassault-recomp patch: the game's folder is its disc and read only, as the console's DVD is: nothing there
+    // is created, replaced or deleted, so a game misled by another player's data can never change its own files
+    if (t.media && disposition != 1 && !(disposition == 3 && exists)) {
+        IoStatus(iosb, kAccessDenied, 0);
+        return kAccessDenied;
+    }
     if (want_dir || is_dir) {
         if (!exists) {
             if (disposition == 1 || disposition == 4) {
@@ -457,6 +463,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
         IoStatus(iosb, kObjectPathNotFound, 0);
         return kObjectPathNotFound;
     }
+    if (t.media) mode = "rb";
     FILE* fp = std::fopen(host.c_str(), mode);
     if (!fp && std::string(mode) == "r+b") fp = std::fopen(host.c_str(), "rb");  // read only media
     if (!fp) {
@@ -469,7 +476,7 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     f->xbox = Normalize(name);
     f->fp = fp;
     f->media = t.media;
-    f->delete_on_close = options & 0x1000;  // FILE_DELETE_ON_CLOSE
+    f->delete_on_close = !t.media && (options & 0x1000);  // FILE_DELETE_ON_CLOSE
     f->async = !(options & 0x30);
     W32(handle_out, NewHandle(f));
     IoStatus(iosb, kSuccess, info);
@@ -499,7 +506,7 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     f->media = t.media;
     f->async = !(options & 0x30);
     if (!f->dir) {
-        f->fp = std::fopen(host.c_str(), "r+b");
+        f->fp = t.media ? nullptr : std::fopen(host.c_str(), "r+b");
         if (!f->fp) f->fp = std::fopen(host.c_str(), "rb");
         if (!f->fp) return kAccessDenied;
     }
@@ -643,7 +650,7 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
     uint32_t h = a[0], iosb = a[1], in = a[2], cls = a[4];
     auto f = FileFromHandle(h);
     if (!f) return kInvalidHandle;
-    if (f->entry && cls != 14 && cls != 4) return kAccessDenied;
+    if ((f->entry || f->media) && cls != 14 && cls != 4) return kAccessDenied;
     std::error_code ec;
     switch (cls) {
         case 14:  // position
@@ -664,7 +671,9 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
         case 10: {  // rename: ReplaceIfExists, RootDirectory, FileName (ANSI_STRING inline)
             uint32_t root = R32(in + 4);
             std::string target = ReadAnsiString(in + 8);
-            std::string host = ResolvePath(target, root);
+            Target to = Resolve(target, root);
+            if (to.media) return kAccessDenied;  // mechassault-recomp patch: nothing moves onto the disc
+            std::string host = to.host;
             if (host.empty()) return kObjectPathNotFound;
             // mechassault-recomp patch: Windows refuses to rename a file this very handle holds open (the CRT opens
             // without delete sharing), so MoveFile always failed there; close it around the rename and reopen it
@@ -796,7 +805,9 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
 }
 
 KERNEL_EXPORT(195, NtDeleteFile, 1) {
-    std::string host = ResolvePath(ReadAnsiString(R32(a[0] + 4)), R32(a[0]));
+    Target t = Resolve(ReadAnsiString(R32(a[0] + 4)), R32(a[0]));
+    if (t.media) return kAccessDenied;  // mechassault-recomp patch: the disc is read only
+    const std::string& host = t.host;
     std::error_code ec;
     if (host.empty() || !fs::remove(host, ec)) return kObjectNameNotFound;
     return kSuccess;

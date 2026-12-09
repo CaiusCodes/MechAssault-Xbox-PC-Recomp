@@ -68,6 +68,21 @@ extern "C" __attribute__((used)) inline int _fltused = 0;
         X86_MEM32(ctx.esp) = _v; \
     } while (0)
 
+// mechassault-recomp patch: the return address check (X86Context::ret_stack). A direct call keeps the address it
+// pushed for the callee's ret to check, x86_icall does the same for every other call into recompiled code, and a frame
+// that catches an X86Resume puts the depth back to its own (the frames unwound never took theirs off)
+#define X86_CALL_IN(r)                                 \
+    do {                                               \
+        uint32_t _d = ctx.ret_depth++;                 \
+        if (_d < ctx.ret_cap) ctx.ret_stack[_d] = (r); \
+    } while (0)
+#define X86_CALL_OUT() (ctx.ret_depth--)
+#define X86_RET_CHECK(va)                                                                         \
+    do {                                                                                          \
+        uint32_t _d = ctx.ret_depth - 1;                                                          \
+        if (_d < ctx.ret_cap && ctx.ret_stack[_d] != X86_MEM32(ctx.esp)) x86_bad_return(ctx, va); \
+    } while (0)
+
 #define X86_SAVE_FLAGS() (ctx.cf = cf, ctx.zf = zf, ctx.sf = sf, ctx.of = of, ctx.pf = pf)
 #define X86_LOAD_FLAGS() uint32_t cf = ctx.cf, zf = ctx.zf, sf = ctx.sf, of = ctx.of, pf = ctx.pf
 #define X86_BARRIER() __asm__ volatile("" ::: "memory")
@@ -84,6 +99,8 @@ struct X86Resume {
 X86_HOST_API void x86_resume(X86Context& ctx, uint8_t* base, const X86Resume& r);
 X86_HOST_API void x86_kernel(X86Context& ctx, uint8_t* base, uint32_t ordinal);
 [[noreturn]] X86_HOST_API void x86_trap(X86Context& ctx, uint32_t va, const char* what);
+// mechassault-recomp patch: the ret at va takes a return address its call did not push (X86_RET_CHECK)
+X86_HOST_API void x86_bad_return(X86Context& ctx, uint32_t va);
 X86_HOST_API void x86_priv(X86Context& ctx, uint32_t va, const char* what);
 // ret 0 on entry, returns the return address
 X86_HOST_API uint32_t x86_trace(X86Context& ctx, uint32_t va, uint32_t ret);

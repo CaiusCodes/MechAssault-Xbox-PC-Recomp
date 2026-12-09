@@ -106,14 +106,17 @@ std::string CodeGen::EmitFunction(uint32_t entry) {
     }
     std::string out;
     out += F("X86_FUNC(__imp__%s) {\n", FuncName(entry).c_str());
-    if (seh) out += "\tconst uint32_t x86_frame = ctx.esp;\n\ttry {\n";
+    // mechassault-recomp patch: and the return address check's depth, put back when a catch resumes here
+    if (seh) out += "\tconst uint32_t x86_frame = ctx.esp, x86_depth = ctx.ret_depth;\n\ttry {\n";
     out += "\tX86_LOAD_FLAGS();\n\tuint32_t ca = 0, cb = 0;\n\t(void)ca; (void)cb;\n";
     // code below the entry (a shared tail reached by a jump) is emitted first, so enter by label
     bool entry_first = !body.empty() && body.front() == entry;
     if (!entry_first) out += F("\tgoto loc_%08X;\n", entry);
     if (labels_.count(entry) && entry_first) out += F("loc_%08X:;\n", entry);
     out += body_;
-    if (seh) out += "\t} catch (const X86Resume& r) {\n\t\tif (r.esp >= x86_frame) throw;\n\t\tx86_resume(ctx, base, r);\n\t}\n";
+    if (seh)
+        out += "\t} catch (const X86Resume& r) {\n\t\tif (r.esp >= x86_frame) throw;\n\t\tctx.ret_depth = x86_depth;\n"
+               "\t\tx86_resume(ctx, base, r);\n\t}\n";
     out += "}\n";
     if (an_.cfg.trace.count(entry))
         out += F("X86_TRACED_FUNC(%s, __imp__%s, 0x%XU)\n\n", FuncName(entry).c_str(), FuncName(entry).c_str(), entry);

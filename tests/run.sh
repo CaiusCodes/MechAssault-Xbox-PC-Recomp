@@ -17,6 +17,9 @@ mkdir -p "$T/src/E/TDATA/4D530017/\$U/0001"
 c++ -std=c++20 -O1 -Isdk/runtime tests/dlc_import_test.cpp sdk/runtime/core/dlc_import.cpp sdk/runtime/kernel/crypto.cpp -o "$T/dlc_import_test"
 "$T/dlc_import_test" "$T/src" "$T/hdd"
 rm -rf "$T"
+# the return address check in the recompiled code (cpu/x86_ops.h)
+c++ -std=c++20 -O1 -Isdk/runtime tests/ret_check_test.cpp -o /tmp/ret_check_test
+/tmp/ret_check_test
 # game import: needs a folder with the game's default.xbe (GAME_DIR, default /home/claude/game); builds small
 # images from a subset with make_xiso.py
 GAME_DIR=${GAME_DIR:-/home/claude/game}
