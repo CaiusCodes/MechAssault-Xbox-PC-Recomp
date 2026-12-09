@@ -14,5 +14,6 @@ bool SearchOk(const uint8_t* data, int size);
 // a game's announcement, field by field: header, then the twelve fields every one has (numbers and short printable
 // texts, the mission's file a plain path), each tag once and in order
 bool AnnouncementOk(const uint8_t* data, int size);
+bool GameMessageOk(const uint8_t* data, int size);
 
 }  // namespace mechassault

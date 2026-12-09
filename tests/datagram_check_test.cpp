@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <initializer_list>
 #include <memory>
 #include <random>
 #include <string>
@@ -200,6 +201,40 @@ int main() {
         accepted += Ok(m);
     }
     std::printf("random damage: %d of 200000 still well formed\n", accepted);
+
+    // the game's own traffic (port 1000): its length, then a packet header whose kind 7 count must fit the game's
+    // 5-byte field (made-up bytes after the header)
+    auto Game = [](std::initializer_list<uint8_t> rest) {
+        Bytes d = {0, 0};
+        d.insert(d.end(), rest);
+        d[0] = uint8_t(d.size() - 2), d[1] = uint8_t((d.size() - 2) >> 8);
+        return d;
+    };
+    auto GameOk = [](const Bytes& d) { return DatagramOk(1000, d.data(), int(d.size())); };
+    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x02, 0x00, 0x01, 0x40, 0x05, 9, 9, 9, 9, 9})));  // kind 7, n = 1
+    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x34, 0x00, 0x02, 0x50, 0x05, 0x06, 9, 9})));     // kind 7, n = 2
+    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x02, 0x00, 0x04, 0, 1, 2, 3, 4, 9})));          // n = 4 fills the field
+    CHECK(!GameOk(Game({0x10, 0x20, 0x30, 0x02, 0x00, 0x05, 0, 1, 2, 3, 4, 5, 9})));      // n = 5 does not
+    for (int n = 5; n < 256; n++) {
+        Bytes d = Game({0x10, 0x20, 0x30, 0x02, 0x00, uint8_t(n)});
+        d.resize(300, 0x41);
+        d[0] = uint8_t(d.size() - 2), d[1] = uint8_t((d.size() - 2) >> 8);
+        CHECK(!GameOk(d));
+    }
+    for (uint8_t k : {0x02, 0x04, 0x08, 0x0E, 0x72, 0x7F, 0xF2}) {  // bytes that make kind 7
+        CHECK(!GameOk(Game({0x10, 0x20, 0x30, k, 0x00, 0x31, 0, 0, 0, 0, 0, 0, 0, 0})));
+        CHECK(GameOk(Game({0x10, 0x20, 0x30, k, 0x00, 0x01, 0x40, 0x05, 9})));
+    }
+    CHECK(!GameOk(Game({0x10, 0x20, 0x30, 0x02, 0x00})));      // kind 7 cut before its count
+    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x10, 0x05, 0x00})));  // kind 1: a 16-bit number
+    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x40})));              // kind 4: the 4 bytes only
+    CHECK(GameOk(Game({0x10, 0x20, 0x30, 0x70, 0x00, 0x01, 0x40, 0x05, 9})));  // kind 7 from its top 4 bits
+    CHECK(!GameOk(Game({0x10, 0x20, 0x30, 0x70, 0x00, 0xFF, 1, 2, 3, 4, 5, 6})));
+    CHECK(!GameOk(Game({0x10, 0x20, 0x30})));  // shorter than any header
+    CHECK(!GameOk(Bytes{}));
+    Bytes lie = Game({0x10, 0x20, 0x30, 0x40});
+    lie[0]++;
+    CHECK(!GameOk(lie));  // its length is not the rest's size
 
     std::printf(g_failures ? "%d FAILED\n" : "ok (%d failures)\n", g_failures);
     return g_failures ? 1 : 0;
