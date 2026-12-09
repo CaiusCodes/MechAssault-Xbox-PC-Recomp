@@ -46,6 +46,23 @@ std::string Normalize(std::string p) {
     return out;
 }
 
+// mechassault-recomp patch (j, 2026-12-09): a name Windows opens as a device instead of a file (CON, NUL, COM1, ...,
+// with or without an extension)
+bool DeviceName(const std::string& part) {
+#ifdef _WIN32
+    std::string base = Upper(part.substr(0, part.find('.')));
+    while (!base.empty() && base.back() == ' ') base.pop_back();
+    static const char* const kNames[] = {"CON", "PRN", "AUX", "NUL", "CONIN$", "CONOUT$", "CLOCK$"};
+    for (const char* n : kNames)
+        if (base == n) return true;
+    return base.size() == 4 && (base.compare(0, 3, "COM") == 0 || base.compare(0, 3, "LPT") == 0) &&
+           (std::isdigit(uint8_t(base[3])) || uint8_t(base[3]) >= 0x80);
+#else
+    (void)part;
+    return false;
+#endif
+}
+
 // host lookup that ignores case on file systems that do not
 fs::path MatchCase(const fs::path& dir, const std::vector<std::string>& parts) {
     fs::path cur = dir;
@@ -285,6 +302,23 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
     // no Xbox name holds ':', and fs::path would take "D:" as a host drive
     for (auto& part : parts)
         if (part.find(':') != std::string::npos) return {};
+    // mechassault-recomp patch (j, 2026-12-09): a path stays inside its device's folder. ".." stops at the device's
+    // top, as the Xbox's own file system does; a name of only dots and spaces (Windows reads ".. " and "..." as "..")
+    // and a Windows device name are refused
+    std::vector<std::string> kept;
+    for (auto& part : parts) {
+        if (part == ".") continue;
+        if (part == "..") {
+            if (!kept.empty()) kept.pop_back();
+            continue;
+        }
+        if (part.find_first_not_of(". ") == std::string::npos || DeviceName(part)) {
+            LOG_FIRST(20, "files: refused %s", xbox_path.c_str());
+            return {};
+        }
+        kept.push_back(part);
+    }
+    parts = std::move(kept);
     if (best->first == kCdRom)
         if (const Disc* disc = MountedDisc()) return {{}, true, disc->Find(parts), true};
     return {MatchCase(best->second, parts).string(), false, nullptr, best->first == kCdRom};

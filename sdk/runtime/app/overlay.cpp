@@ -786,8 +786,14 @@ void NetworkPage(Settings& s) {
         s.join_ip = join;
         Changed();
     }
-    Hint("To join a host over the internet without a virtual LAN. The host forwards UDP ports 21000 to 21002. Host and "
-         "join from the game's own Multiplayer > System Link.");
+    Hint("To join a host over the internet without a virtual LAN. The host forwards UDP ports 21000 to 21002 and turns "
+         "on Players from the internet. Host and join from the game's own Multiplayer > System Link.");
+    // mechassault-recomp patch (j, 2026-12-09): xdk/xnet.cpp Allowed
+    if (RowCheck("Players from the internet", s.internet_peers,
+                 "Off: System Link only hears this PC's own networks (LAN or virtual LAN) and the join address. On: "
+                 "anyone who can reach your forwarded ports can send the game data. Only for a host whose friends "
+                 "join by its address; turn it off afterwards."))
+        Changed();
     if (kGame.menu) kGame.menu();  // the game's rows on this page (online games)
 }
 

@@ -31,4 +31,6 @@ const GameRelease& Current() {
     return *known;
 }
 
+bool Rev1() { return &Current() == &kRev1; }
+
 }  // namespace mechassault

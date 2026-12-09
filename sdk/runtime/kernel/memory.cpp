@@ -28,19 +28,24 @@ static bool InPhysical(uint32_t va) {
            (va >= kWriteCombineBase && va < kWriteCombineBase + kPhysicalSize);
 }
 
+// mechassault-recomp patch (hardening): another 4 GB stays reserved and inaccessible after the guest space, so
+// a guest address plus a guest length (each under 4 GB) that runs past the end faults there instead of reaching
+// host memory
 bool Init() {
-    const uint64_t size = 1ull << 32;
+    const uint64_t size = 1ull << 32, guard = 1ull << 32;
 #ifdef _WIN32
     HANDLE ram = CreateFileMappingW(INVALID_HANDLE_VALUE, nullptr, PAGE_READWRITE, 0, kPhysicalSize, nullptr);
     // a fixed base keeps crash dumps comparable between runs
-    for (uint64_t hint : {0x100000000ull, 0x200000000ull, 0x300000000ull, 0ull}) {
-        uint8_t* b = static_cast<uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(hint), size, MEM_RESERVE, PAGE_NOACCESS));
+    for (uint64_t hint : {0x100000000ull, 0x300000000ull, 0x500000000ull, 0ull}) {
+        uint8_t* b =
+            static_cast<uint8_t*>(VirtualAlloc(reinterpret_cast<void*>(hint), size + guard, MEM_RESERVE, PAGE_NOACCESS));
         if (!b) continue;
         VirtualFree(b, 0, MEM_RELEASE);
         // reserve around the two physical windows, then map the same memory into both
         const uint64_t cuts[][2] = {{0, kContiguousBase},
                                     {kContiguousBase + kPhysicalSize, kWriteCombineBase},
-                                    {kWriteCombineBase + kPhysicalSize, size}};
+                                    {kWriteCombineBase + kPhysicalSize, size},
+                                    {size, size + guard}};
         bool ok = ram != nullptr;
         for (auto& c : cuts)
             ok = ok && VirtualAlloc(b + c[0], size_t(c[1] - c[0]), MEM_RESERVE, PAGE_NOACCESS) == b + c[0];
@@ -55,7 +60,8 @@ bool Init() {
         UnmapViewOfFile(b + kWriteCombineBase);
     }
 #else
-    void* p = mmap(reinterpret_cast<void*>(0x100000000ull), size, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+    void* p = mmap(reinterpret_cast<void*>(0x100000000ull), size + guard, PROT_NONE,
+                   MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
     g_base = p == MAP_FAILED ? nullptr : static_cast<uint8_t*>(p);
     int fd = g_base ? memfd_create("ram", 0) : -1;
     if (fd < 0 || ftruncate(fd, kPhysicalSize) ||

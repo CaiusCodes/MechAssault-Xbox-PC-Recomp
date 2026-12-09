@@ -61,6 +61,10 @@ struct Settings {
     // searched; lobby_url replaces the built-in list service (tools/lobby)
     bool online_games = true;
     std::string lobby_url;
+    // mechassault-recomp patch (j, 2026-12-09): System Link datagrams from the internet reach the game (xdk/xnet.cpp
+    // Allowed): off, only this PC's own networks, the join address and listed games do. Last, so a game DLL built
+    // before it reads the fields above where they were
+    bool internet_peers = false;
 };
 // mechassault-recomp patch: the displays to choose from (Settings::monitor), and the chosen one (an HMONITOR: the
 // setting's display if it is connected, else the window's)
@@ -74,6 +78,7 @@ std::vector<Monitor> Monitors();
 struct NetAdapter {
     std::string name, ip;
     uint32_t address, broadcast;  // network order; broadcast: the adapter's subnet broadcast address
+    uint32_t mask = 0;            // mechassault-recomp patch: the subnet mask, network order
 };
 std::vector<NetAdapter> NetworkAdapters();
 void* ChosenMonitor();
@@ -271,6 +276,9 @@ struct GameInfo {
     // mechassault-recomp patch: each file the title opens (its Xbox path, any thread), e.g. to name the part now loading
     // for pipeline recipes (gpu::SetPipelineStage)
     void (*file_opened)(const std::string& path) = nullptr;
+    // mechassault-recomp patch (j, 2026-12-09): a datagram that came to one of the title's UDP ports (its own number,
+    // host order), before the title sees it: false drops it (xdk/xnet.cpp). Null: the runtime's own checks only
+    bool (*datagram_ok)(uint16_t port, const uint8_t* data, int size) = nullptr;
 };
 extern const GameInfo kGame;
 

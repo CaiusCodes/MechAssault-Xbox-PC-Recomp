@@ -8,10 +8,9 @@
 // that have reached it. With one peer (co-op) a LAN address in an XNADDR, which only means something on its
 // owner's LAN, stands for the peer's public one: the join address on the client, the address its packets come
 // from on the host. Ports a NAT rewrote are answered on the port the peer's packets came from.
-// mechassault-recomp patch: hole punching (online.h). While this PC hosts or searches online, each port the game bound
-// asks two public STUN servers how the router maps it, and the list service passes that mapping on; both PCs then
-// send small punch datagrams from every game port to the other's mapped ports, so each router has seen this PC's
-// packets go out to the other and lets the other's in. The game never sees STUN answers or punches (Control).
+// mechassault-recomp patch (j, 2026-12-09): a datagram reaches the title only from a PC it may expect one from, and
+// only in a shape the title's own copies send (Refused); anything else is dropped unread, and its sender is neither
+// remembered nor answered.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -27,7 +26,6 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
-#include <map>
 #include <mutex>
 #include <random>
 #include <string>
@@ -105,6 +103,18 @@ std::mutex g_nat_lock;
 std::unordered_map<uint64_t, uint16_t> g_nat;  // (peer address, our port) -> the port its packets come from
 std::vector<uint32_t> g_public;                // public addresses packets came from, the latest last
 constexpr size_t kMaxPublic = 8;
+
+// mechassault-recomp patch (j, 2026-12-09): this PC's own networks, under g_lock (Allowed)
+struct OwnNet {
+    uint32_t address, mask;  // network order
+};
+std::vector<OwnNet> g_nets;
+std::chrono::steady_clock::time_point g_nets_at{};
+// PCs let in because the game list service listed them: they stay let in once they leave the list (a joiner stops
+// searching when it joins), at most kMaxAdmitted, the oldest forgotten first
+std::vector<uint32_t> g_admitted;
+constexpr size_t kMaxAdmitted = 16;
+constexpr int kMaxDrops = 64;  // datagrams one receive may drop before it reports none waiting
 
 std::string Ip(uint32_t a) {
     char s[32];
@@ -233,58 +243,6 @@ bool NetLog() {
     return on;
 }
 
-// mechassault-recomp patch: XBE_NETLOG=2 also logs each datagram's bytes, and the host call stack of the first send of
-// each size (module+offset): the game DLL exports its functions by guest address (__imp__sub_XXXXXXXX), so the offsets
-// there name the game's functions that sent it (netcode research)
-bool NetDump() {
-    static const bool on = [] {
-        const char* e = std::getenv("XBE_NETLOG");
-        return e && std::atoi(e) >= 2;
-    }();
-    return on;
-}
-void Dump(const char* what, const uint8_t* p, int n) {
-    if (!NetDump() || n <= 0) return;
-    std::string hex;
-    char b[4];
-    for (int i = 0; i < n && i < 512; i++) {
-        std::snprintf(b, sizeof(b), "%02X", p[i]);
-        hex += b;
-        if (i % 4 == 3) hex += ' ';
-    }
-    LOGR("xnet: %s %s", what, hex.c_str());
-}
-void SendStack(int len) {
-#ifdef _WIN32
-    if (!NetDump()) return;
-    static std::mutex m;
-    static std::vector<int> seen;
-    {
-        std::lock_guard<std::mutex> l(m);
-        if (std::find(seen.begin(), seen.end(), len) != seen.end()) return;
-        seen.push_back(len);
-    }
-    void* frames[32];
-    USHORT k = RtlCaptureStackBackTrace(1, 32, frames, nullptr);
-    std::string s;
-    for (USHORT i = 0; i < k; i++) {
-        HMODULE mod = nullptr;
-        char name[MAX_PATH] = "?";
-        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                               static_cast<LPCSTR>(frames[i]), &mod))
-            GetModuleFileNameA(mod, name, MAX_PATH);
-        const char* base = std::strrchr(name, 0x5C);  // the last backslash
-        char e[128];
-        std::snprintf(e, sizeof(e), " %s+%llX", base ? base + 1 : name,
-                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(frames[i]) - reinterpret_cast<uintptr_t>(mod)));
-        s += e;
-    }
-    LOGR("xnet: send of %d from%s", len, s.c_str());
-#else
-    (void)len;
-#endif
-}
-
 // the F10 join address, resolved when it changes; 0 for none
 uint32_t JoinAddress() {
     static std::mutex m;
@@ -330,6 +288,15 @@ uint32_t PrimaryAddress() {
 
 void Pump();
 
+// mechassault-recomp patch (j, 2026-12-09): the networks this PC's adapters are on, again
+void RefreshNets() {
+    std::vector<OwnNet> nets;
+    for (const app::NetAdapter& n : app::NetworkAdapters()) nets.push_back({n.address, n.mask});
+    std::lock_guard<std::mutex> lock(g_lock);
+    g_nets = std::move(nets);
+    g_nets_at = std::chrono::steady_clock::now();
+}
+
 // refresh: pick the address again (startup); otherwise only the first call does
 void Init(bool refresh = false) {
     static std::atomic<bool> picked{false};
@@ -365,6 +332,7 @@ void Init(bool refresh = false) {
              bcast ? (", broadcasts to " + Ip(bcast)).c_str() : "");
     g_local = local;
     g_bcast = bcast;
+    RefreshNets();
 }
 
 uint32_t Fail(int err) {
@@ -431,89 +399,135 @@ void LearnXnAddr(uint32_t from, const uint8_t* p, int n) {
     }
 }
 
-// a datagram from a peer past the LAN (or any other PC with XBE_NO_LAN): the address and the port its packets come
-// from, remembered for the replies (g_nat, keyed by its game's port, which is ours: the game talks port to port) and
-// the host's announcements (g_public); true when it was one
-bool NotePeer(const sockaddr_in& src, uint16_t their_port) {
-    const uint32_t peer = src.sin_addr.s_addr;
-    if (peer == g_local || (Private(peer) && !NoLan())) return false;
-    if (g_remote.exchange(peer) != peer) LOGI("xnet: peer %s", Addr(src).c_str());
-    std::lock_guard<std::mutex> lock(g_nat_lock);
-    if (their_port) g_nat[NatKey(peer, their_port)] = src.sin_port;
-    std::erase(g_public, peer);
-    g_public.push_back(peer);
-    if (g_public.size() > kMaxPublic) g_public.erase(g_public.begin());
-    return true;
+// mechassault-recomp patch (j, 2026-12-09): the private range an address is in (10/8, 172.16/12, 192.168/16,
+// 169.254/16, and 100.64/10, which Tailscale's virtual LAN uses), 0 for none. Routers on the internet carry none of
+// these, so one this PC has an address in is its own networks', even where an adapter reports a single address (a
+// VPN's /32)
+int Range(uint32_t a) {
+    uint8_t b0 = a & 0xFF, b1 = (a >> 8) & 0xFF;
+    if (b0 == 10) return 1;
+    if (b0 == 172 && (b1 & 0xF0) == 16) return 2;
+    if (b0 == 192 && b1 == 168) return 3;
+    if (b0 == 169 && b1 == 254) return 4;
+    if (b0 == 100 && (b1 & 0xC0) == 64) return 5;
+    return 0;
 }
 
-// mechassault-recomp patch: hole punching's own datagrams (online.h), never the game's. A punch: "MAPCPNCH" and the
-// game port it was sent from (network order), 12 bytes. A STUN answer to this PC's request: its transaction id starts
-// "MAPC" and the server's number (StunAsk).
-constexpr uint8_t kPunch[8] = {'M', 'A', 'P', 'C', 'P', 'N', 'C', 'H'};
-constexpr int kPunchSize = 12;
-constexpr uint32_t kStunCookie = 0x2112A442;
-
-struct StunAsk {
-    std::chrono::steady_clock::time_point sent{}, answered{};
-    int tries = 0;
-};
-std::map<std::pair<uint16_t, int>, StunAsk> g_stun_asks;  // (game port, server); with g_lock held
-
-enum class ControlKind { None, Punch, Stun };
-ControlKind Kind(const uint8_t* p, int n) {
-    if (n == kPunchSize && std::memcmp(p, kPunch, sizeof(kPunch)) == 0) return ControlKind::Punch;
-    if (n >= 20 && p[0] == 0x01 && p[1] == 0x01 &&
-        (uint32_t(p[4]) << 24 | uint32_t(p[5]) << 16 | uint32_t(p[6]) << 8 | p[7]) == kStunCookie &&
-        std::memcmp(p + 8, kPunch, 4) == 0 && p[12] < 2)
-        return ControlKind::Stun;
-    return ControlKind::None;
+// with g_lock held: the address is this PC itself or on a network one of its adapters is on (the LAN, or a virtual
+// LAN such as Tailscale, ZeroTier, Radmin VPN or Hamachi). XBE_NO_LAN (tests): the other loopback copies are not, as
+// if they were on the internet
+bool OwnNetwork(uint32_t peer) {
+    if (peer == g_local) return true;
+    if ((peer & 0xFF) == 127) return !NoLan();
+    for (const OwnNet& n : g_nets) {
+        if (n.mask && ((peer ^ n.address) & n.mask) == 0) return true;
+        if (Range(peer) && Range(peer) == Range(n.address)) return true;
+    }
+    return false;
 }
 
-// with g_lock held: what a control datagram that reached the game's port `port` (network order) tells
-void Control(ControlKind kind, uint16_t port, const sockaddr_in& src, const uint8_t* p, int n) {
-    if (kind == ControlKind::Punch) {
-        uint16_t their_port;
-        std::memcpy(&their_port, p + sizeof(kPunch), 2);
-        NotePeer(src, their_port);
-        static std::vector<uint32_t> heard;
-        if (std::find(heard.begin(), heard.end(), src.sin_addr.s_addr) == heard.end()) {
-            heard.push_back(src.sin_addr.s_addr);
-            LOGI("xnet: %s reached this PC through its router (hole punching, its port %u as %u)",
-                 Ip(src.sin_addr.s_addr).c_str(), ntohs(their_port), ntohs(src.sin_port));
-        }
-        return;
+// with g_lock held: a datagram from this address may reach the title. The Xbox trusted its LAN, and so does this: this
+// PC's own networks; past them only the join address (F1 > Network), the games and searching PCs the game list
+// service listed (xdk/online.h), or anyone once the player turns on Players from the internet (F1 > Network)
+bool Allowed(uint32_t peer) {
+    if (OwnNetwork(peer)) return true;
+    // an adapter that came up since (a VPN connecting): look again, at most once every few seconds
+    auto now = std::chrono::steady_clock::now();
+    if (now - g_nets_at > std::chrono::seconds(5)) {
+        g_nets.clear();
+        for (const app::NetAdapter& n : app::NetworkAdapters()) g_nets.push_back({n.address, n.mask});
+        g_nets_at = now;
+        if (OwnNetwork(peer)) return true;
     }
-    const int server = p[12];
-    const int len = std::min(n, 20 + (p[2] << 8 | p[3]));
-    for (int at = 20; at + 4 <= len;) {
-        const int type = p[at] << 8 | p[at + 1], alen = p[at + 2] << 8 | p[at + 3];
-        if (at + 4 + alen > len) break;
-        const uint8_t* v = p + at + 4;
-        if ((type == 0x0020 || type == 0x0001) && alen >= 8 && v[1] == 0x01) {  // (XOR-)MAPPED-ADDRESS, IPv4
-            uint8_t b[6] = {v[2], v[3], v[4], v[5], v[6], v[7]};
-            if (type == 0x0020)  // XOR'd: the port with the cookie's first two bytes, the address with all four
-                for (int i = 0; i < 6; i++) b[i] ^= p[4 + (i < 2 ? i : i - 2)];
-            uint16_t mapped_port;
-            uint32_t mapped;
-            std::memcpy(&mapped_port, b, 2);  // network order as it stands
-            std::memcpy(&mapped, b + 2, 4);
-            g_stun_asks[{port, server}].answered = std::chrono::steady_clock::now();
-            g_stun_asks[{port, server}].tries = 0;
-            online::NoteMapping(port, mapped, mapped_port, server);
-            return;
-        }
-        at += 4 + ((alen + 3) & ~3);
+    if (peer == JoinAddress()) return true;
+    {
+        std::lock_guard<std::recursive_mutex> ui(app::UiLock());
+        if (app::Get().internet_peers) return true;
     }
+    if (std::find(g_admitted.begin(), g_admitted.end(), peer) != g_admitted.end()) return true;
+    if (online::Enabled() && online::Listed(peer)) {
+        g_admitted.push_back(peer);
+        if (g_admitted.size() > kMaxAdmitted) g_admitted.erase(g_admitted.begin());
+        return true;
+    }
+    return false;
+}
+
+// XBE_NETLOG=2: each datagram's port, size and bytes too (the first 512)
+bool NetDump() {
+    static const bool on = [] {
+        const char* e = std::getenv("XBE_NETLOG");
+        return e && std::atoi(e) >= 2;
+    }();
+    return on;
+}
+void Dump(const char* what, uint16_t port, const uint8_t* p, int n) {
+    if (!NetDump() || n < 0) return;
+    std::string hex;
+    char b[4];
+    for (int i = 0; i < n && i < 512; i++) {
+        std::snprintf(b, sizeof(b), "%02X", p[i]);
+        hex += b;
+        if (i % 4 == 3) hex += ' ';
+    }
+    LOGR("xnet: %s %u %d %s", what, port, n, hex.c_str());
+}
+
+// mechassault-recomp patch: XBE_NETLOG=2 also logs the host call stack of the first send of each size (module+offset):
+// the game DLL exports its functions by guest address (__imp__sub_XXXXXXXX), so the offsets there name the game's
+// functions that sent it (netcode research)
+void SendStack(int len) {
+#ifdef _WIN32
+    if (!NetDump()) return;
+    static std::mutex m;
+    static std::vector<int> seen;
+    {
+        std::lock_guard<std::mutex> l(m);
+        if (std::find(seen.begin(), seen.end(), len) != seen.end()) return;
+        seen.push_back(len);
+    }
+    void* frames[32];
+    USHORT k = RtlCaptureStackBackTrace(1, 32, frames, nullptr);
+    std::string s;
+    for (USHORT i = 0; i < k; i++) {
+        HMODULE mod = nullptr;
+        char name[MAX_PATH] = "?";
+        if (GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                               static_cast<LPCSTR>(frames[i]), &mod))
+            GetModuleFileNameA(mod, name, MAX_PATH);
+        const char* base = std::strrchr(name, 0x5C);  // the last backslash
+        char e[128];
+        std::snprintf(e, sizeof(e), " %s+%llX", base ? base + 1 : name,
+                      static_cast<unsigned long long>(reinterpret_cast<uintptr_t>(frames[i]) - reinterpret_cast<uintptr_t>(mod)));
+        s += e;
+    }
+    LOGR("xnet: send of %d from%s", len, s.c_str());
+#else
+    (void)len;
+#endif
+}
+
+// with g_lock held: why a datagram from src to the title's port (its own number) is dropped, or null to let it in
+const char* Refused(const sockaddr_in& src, uint16_t port, const uint8_t* data, int n) {
+    if (!Allowed(src.sin_addr.s_addr)) return "not from your networks, your join address or a listed game";
+    if (app::kGame.datagram_ok && !app::kGame.datagram_ok(port, data, n)) return "not in the game's own shape";
+    return nullptr;
 }
 
 // one datagram into guest buffers: bytes, or -1 with err
 int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from, uint32_t fromlen, int& err) {
     thread_local std::vector<uint8_t> buf(65536);
     sockaddr_in src{};
-    auto own = g_sockets.find(sock);
-    const uint16_t port = own != g_sockets.end() ? own->second.port : 0;
-    int n;
-    for (;;) {
+    int n = 0;
+    // mechassault-recomp patch (j, 2026-12-09): the title's own number for the port, and each datagram checked before
+    // any of it reaches guest memory; one dropped is as if it never came, and the next is read
+    uint16_t port = 0;
+    if (auto it = g_sockets.find(sock); it != g_sockets.end()) port = ntohs(GuestPort(it->second.port));
+    for (int dropped = 0;; dropped++) {
+        if (dropped == kMaxDrops) {
+            err = WSAEWOULDBLOCK;
+            return -1;
+        }
         int sl = sizeof(src);
         n = ::recvfrom(s, reinterpret_cast<char*>(buf.data()), int(buf.size()), 0, reinterpret_cast<sockaddr*>(&src), &sl);
         if (n < 0) {
@@ -521,9 +535,14 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
             if (err != WSAEWOULDBLOCK) LOG_FIRST(20, "xnet: recv %X failed (%d)", sock, err);
             return -1;
         }
-        ControlKind kind = Kind(buf.data(), n);
-        if (kind == ControlKind::None) break;
-        Control(kind, port, src, buf.data(), n);  // hole punching's, not the game's: the next one
+        Dump("in ", port, buf.data(), n);
+        const char* why = Refused(src, port, buf.data(), n);
+        if (!why) break;
+        static std::atomic<uint32_t> drops{0};
+        uint32_t count = ++drops;
+        if (count <= 20 || (count & (count - 1)) == 0)  // the first 20, then the 32nd, 64th, ...
+            LOGW("xnet: dropped a %d byte datagram from %s to port %u: %s (%u so far)", n, Addr(src).c_str(), port, why,
+                 count);
     }
     int done = 0;
     for (const Span& sp : spans) {
@@ -534,17 +553,20 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
     }
     if (done < n) LOG_FIRST(10, "xnet: %d byte datagram cut to %d", n, done);
     if (NetLog()) LOGR("xnet: %X got %d from %s", sock, n, Addr(src).c_str());
-    Dump("in ", buf.data(), n);
     uint32_t peer = src.sin_addr.s_addr;
     LearnXnAddr(peer, buf.data(), n);
-    const bool remote = NotePeer(src, port);
+    if (peer != g_local && (!Private(peer) || NoLan())) {
+        if (g_remote.exchange(peer) != peer) LOGI("xnet: peer %s", Addr(src).c_str());
+        auto it = g_sockets.find(sock);
+        std::lock_guard<std::mutex> lock(g_nat_lock);
+        if (it != g_sockets.end() && it->second.port) g_nat[NatKey(peer, it->second.port)] = src.sin_port;
+        std::erase(g_public, peer);
+        g_public.push_back(peer);
+        if (g_public.size() > kMaxPublic) g_public.erase(g_public.begin());
+    }
     if (from) {
         sockaddr_in shown = src;
         shown.sin_port = GuestPort(src.sin_port);  // mechassault-recomp patch: kPortShift
-        // mechassault-recomp patch: a port the peer's router rewrote is shown as the game's own, as on a LAN (the game
-        // talks port to port); its replies go to the router's port (g_nat)
-        if (remote && port && src.sin_port != port && ntohs(src.sin_port) >= 1024 && GuestPort(src.sin_port) == src.sin_port)
-            shown.sin_port = GuestPort(port);
         std::memcpy(HostPtr(from), &shown, sizeof(shown));
     }
     if (fromlen) W32(fromlen, sizeof(src));
@@ -568,33 +590,23 @@ int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
             also.back().sin_addr.s_addr = join;
         }
         // mechassault-recomp patch: a System Link search also reaches the games listed online, and a host's
-        // announcements the PCs searching online (xdk/online.h), each at the port its router maps the game's to
+        // announcements the PCs searching online (xdk/online.h)
         for (const online::Peer& h : online::Hosts(d.sin_port)) {
             also.push_back(d);
             also.back().sin_addr.s_addr = h.address;
-            also.back().sin_port = h.To(d.sin_port);
         }
         for (const online::Peer& p : online::Searchers()) {
             also.push_back(d);
             also.back().sin_addr.s_addr = p.address;
-            also.back().sin_port = p.maps.empty() ? p.port : p.To(d.sin_port);
+            also.back().sin_port = p.port;
         }
         {
             std::lock_guard<std::mutex> lock(g_nat_lock);
             for (uint32_t peer : g_public) {
                 also.push_back(d);
                 also.back().sin_addr.s_addr = peer;
+                if (auto it = g_nat.find(NatKey(peer, d.sin_port)); it != g_nat.end()) also.back().sin_port = it->second;
             }
-            // the port a peer's packets came from (or its punches named) over the one listed
-            for (sockaddr_in& a : also)
-                if (auto it = g_nat.find(NatKey(a.sin_addr.s_addr, d.sin_port)); it != g_nat.end()) a.sin_port = it->second;
-        }
-        for (size_t i = 0; i < also.size();) {  // one copy to each
-            bool seen = false;
-            for (size_t j = 0; j < i && !seen; j++)
-                seen = also[j].sin_addr.s_addr == also[i].sin_addr.s_addr && also[j].sin_port == also[i].sin_port;
-            if (seen) also.erase(also.begin() + ptrdiff_t(i));
-            else i++;
         }
         for (const sockaddr_in& a : also) {
             int n = SendBoth(s, data, len, a);
@@ -618,9 +630,9 @@ int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
 }
 
 int Send(uint32_t sock, SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
+    if (NetDump()) Dump("out", ntohs(GuestPort(Find(sock).port)), data, len);
     int n = SendOnce(s, data, len, to);
     if (NetLog()) LOGR("xnet: %X sent %d of %d to %s", sock, n, len, to ? Addr(*to).c_str() : "its peer");
-    Dump("out", data, len);
     SendStack(len);
     if (n < 0) LOG_FIRST(20, "xnet: send %X failed (%d)", sock, WSAGetLastError());
     return n;
@@ -655,112 +667,8 @@ bool TryComplete(PendingRecv& p) {
     return true;
 }
 
-// mechassault-recomp patch (hole punching): with g_lock held, the punches and STUN answers waiting first in a socket
-// the game is not reading now (its next datagram is the game's: left for it, Recv passes over any after it)
-void DrainControl() {
-    uint8_t buf[600];
-    for (auto& [id, k] : g_sockets) {
-        if (!k.udp || !k.port) continue;
-        for (int i = 0; i < 16; i++) {
-            sockaddr_in src{};
-            int sl = sizeof(src);
-            int n = ::recvfrom(k.s, reinterpret_cast<char*>(buf), int(sizeof(buf)), MSG_PEEK,
-                               reinterpret_cast<sockaddr*>(&src), &sl);
-            ControlKind kind = n > 0 ? Kind(buf, n) : ControlKind::None;
-            if (kind == ControlKind::None) break;
-            sl = sizeof(src);
-            n = ::recvfrom(k.s, reinterpret_cast<char*>(buf), int(sizeof(buf)), 0, reinterpret_cast<sockaddr*>(&src), &sl);
-            if (n > 0) Control(kind, k.port, src, buf, n);
-        }
-    }
-}
-
-// mechassault-recomp patch: hole punching (online.h), from the network thread every quarter second while this PC
-// hosts or searches online. Each game port asks both STUN servers how the router maps it (again and again until one
-// answers, then every 25 s, which also keeps the mapping open); every second each PC to punch to gets a punch from
-// every game port at each of its mapped ports, and its mapping becomes where the game's datagrams to it go until its
-// own packets say otherwise (g_nat).
-void HolePunch() {
-    using namespace std::chrono;
-    static steady_clock::time_point next{}, punched{};
-    const auto now = steady_clock::now();
-    if (now < next) return;
-    next = now + milliseconds(250);
-    {
-        std::lock_guard<std::mutex> lock(g_lock);
-        DrainControl();
-    }
-    if (!online::Active()) return;
-    online::Peer servers[2];
-    const bool have[2] = {online::StunServer(0, servers[0]), online::StunServer(1, servers[1])};
-    std::vector<online::Peer> targets;
-    if (now - punched >= seconds(1)) {
-        punched = now;
-        targets = online::PunchTargets();
-    }
-    std::lock_guard<std::mutex> lock(g_lock);
-    // a socket for each port the game bound (sockets sharing a port share its mapping); none bound to loopback
-    // (--instance copies: the list service on this PC passes their ports on as they are)
-    std::vector<std::pair<uint16_t, SOCKET>> ports;
-    for (auto& [id, k] : g_sockets) {
-        if (!k.udp || !k.port || (k.bound.sin_addr.s_addr & 0xFF) == 127) continue;
-        if (std::none_of(ports.begin(), ports.end(), [&](const auto& p) { return p.first == k.port; }))
-            ports.push_back({k.port, k.s});
-    }
-    static std::mt19937 rng{std::random_device{}()};
-    for (const auto& [port, s] : ports) {
-        for (int i = 0; i < 2; i++) {
-            if (!have[i]) continue;
-            StunAsk& ask = g_stun_asks[{port, i}];
-            if (ask.answered != steady_clock::time_point{} && now - ask.answered < seconds(25)) continue;
-            if (now - ask.sent < (ask.tries < 8 ? milliseconds(400) : milliseconds(5000))) continue;
-            ask.sent = now;
-            ask.tries++;
-            uint8_t req[20] = {0x00, 0x01, 0x00, 0x00, 0x21, 0x12, 0xA4, 0x42, 'M', 'A', 'P', 'C', uint8_t(i)};
-            for (int b = 13; b < 20; b++) req[b] = uint8_t(rng());
-            sockaddr_in to{};
-            to.sin_family = AF_INET;
-            to.sin_addr.s_addr = servers[i].address;
-            to.sin_port = servers[i].port;
-            ::sendto(s, reinterpret_cast<const char*>(req), sizeof(req), 0, reinterpret_cast<const sockaddr*>(&to), sizeof(to));
-        }
-    }
-    // each target from all the game's ports, even loopback ones (--instance tests), to each of its mapped ports
-    std::vector<std::pair<uint16_t, SOCKET>> all = ports;
-    for (auto& [id, k] : g_sockets)
-        if (k.udp && k.port && std::none_of(all.begin(), all.end(), [&](const auto& p) { return p.first == k.port; }))
-            all.push_back({k.port, k.s});
-    for (const online::Peer& t : targets) {
-        if (!t.address || t.address == g_local) continue;
-        std::vector<uint16_t> theirs;
-        for (const auto& [port, s] : all) theirs.push_back(t.To(port));
-        for (const auto& [l, pub] : t.maps)
-            if (std::find(theirs.begin(), theirs.end(), pub) == theirs.end()) theirs.push_back(pub);
-        {
-            std::lock_guard<std::mutex> nat(g_nat_lock);
-            for (const auto& [port, s] : all)
-                if (t.To(port) != port) g_nat.try_emplace(NatKey(t.address, port), t.To(port));
-        }
-        for (const auto& [port, s] : all) {
-            uint8_t punch[kPunchSize];
-            std::memcpy(punch, kPunch, sizeof(kPunch));
-            std::memcpy(punch + sizeof(kPunch), &port, 2);
-            std::memset(punch + sizeof(kPunch) + 2, 0, 2);
-            for (uint16_t to_port : theirs) {
-                sockaddr_in to{};
-                to.sin_family = AF_INET;
-                to.sin_addr.s_addr = t.address;
-                to.sin_port = to_port;
-                SendTo(s, punch, kPunchSize, to);
-            }
-        }
-        if (NetLog()) LOGR("xnet: punched %s at %zu ports from %zu", Ip(t.address).c_str(), theirs.size(), all.size());
-    }
-}
-
 void Pump() {
     for (;;) {
-        HolePunch();
         fd_set set;
         FD_ZERO(&set);
         {

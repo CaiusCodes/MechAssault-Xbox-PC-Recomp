@@ -25,7 +25,7 @@ A new display mode or resolution asks to be kept, and goes back by itself after 
 - Everyone needs the same version of this port and a Rev 1 copy of the game.
 - On a virtual LAN, pick its adapter under **F1 → Network** on every PC.
 - Allow MechAssault through Windows Firewall when it asks.
-- To join over the internet without a virtual LAN, the host forwards UDP ports 21000 to 21002 and the others enter the host's address under **F1 → Network → Join address**.
+- To join over the internet without a virtual LAN, the host forwards UDP ports 21000 to 21002 and turns on **F1 → Network → Players from the internet**, and the others enter the host's address under **F1 → Network → Join address**. With that switch off, the host does not hear players from outside its own networks.
 
 ## Reopening setup
 

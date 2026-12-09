@@ -43,14 +43,17 @@ Multiplayer
 System Link works on a LAN, and over the internet three ways:
   - a virtual LAN (Radmin VPN, ZeroTier, Hamachi, Tailscale): pick its adapter in F1 > Network, then Multiplayer >
     System Link;
-  - a direct address: the host's public address in F1 > Network > Join address (the host forwards UDP 21000-21002),
-    then Multiplayer > System Link;
+  - a direct address: the host's public address in F1 > Network > Join address (the host forwards UDP 21000-21002
+    and turns on F1 > Network > Players from the internet; turn it off again after), then Multiplayer > System Link;
   - Online Play (the setup's "Online games"; shown once its game list service is online): Multiplayer > Online Play
     lists the games hosted from it for everyone else in Online Play. Games hosted from System Link stay on your own
-    network. The game opens UDP 21000-21002 on routers with UPnP and gets through most others on its own.
+    network. Hosting needs UDP 21000-21002 forwarded to your PC; the game never opens ports on your router itself.
+The game only hears System Link data from your own networks (LAN, virtual LAN), your join address and listed games,
+or anyone while Players from the internet is on; anything else, or anything not shaped like the game's own data, is
+dropped. Play online only with people you trust.
 Each 'Mech's movement goes to the other players 20 times a second instead of the Xbox's 5, so other 'Mechs and their
 shots show up about 150 ms sooner.
-Xbox Live itself is gone and stays greyed out.
+Xbox Live itself is gone: its button is Online Play when online games are on, else greyed out.
 
 Downloaded content
 ------------------

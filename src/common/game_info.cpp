@@ -28,6 +28,7 @@ const gameimport::Profile& Profile();  // src/common/profile.cpp
 extern bool g_mouse_invert_y;
 extern bool g_stick_up_looks_up;  // src/common/mouse_aim.cpp
 extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
+bool DatagramOk(uint16_t port, const uint8_t* data, int size);  // src/common/datagram_check.cpp
 extern uint32_t g_draw_distance;
 extern bool g_unlock_campaign;  // src/game/campaign.cpp
 void UpdatePrompts();          // src/game/prompts.cpp
@@ -168,4 +169,5 @@ const app::GameInfo app::kGame = {
     .update_repo = "CaiusCodes/MechAssault-Xbox-PC-Recomp",  // its releases carry MechAssault.zip (app/update.h)
     .bug_state = mechassault::BugState,  // F8 (src/common/bug_state.cpp)
     .file_opened = FileOpened,  // pipeline recipes per mission or map
+    .datagram_ok = mechassault::DatagramOk,  // System Link datagrams in the game's own shape only
 };

@@ -34,9 +34,10 @@ F8 marks a bug. Settings are in resources/settings/settings.toml, saves in resou
 (mechassault.log), the compiler and the game code built on your PC in resources/runtime.
 Run in a terminal, ./MechAssault prints a crash's call stack; the log has it too.
 
-Not in this version yet: the keyboard and mouse button pictures in the game's menus (the controller's are shown),
-opening router ports for online games (forward UDP 21000-21002 by hand to host for players outside your network)
+Not in this version yet: the keyboard and mouse button pictures in the game's menus (the controller's are shown)
 and the problem report zip (send the logs folder).
+To host for players outside your network by address, forward UDP 21000-21002 to this PC and turn on F1 > Network >
+Players from the internet (as on Windows, the game opens no router ports itself).
 
 System Link sends each 'Mech's movement 20 times a second instead of the Xbox's 5, so other 'Mechs and their
 shots show up about 150 ms sooner.

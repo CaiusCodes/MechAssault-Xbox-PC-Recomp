@@ -1,10 +1,9 @@
 # MechAssault PC online game list
 
-The game's Multiplayer > Online Play finds games hosted over the internet through this small list service. It only
-points PCs at each other: each Online Play host checks in every 5 seconds while it hosts and hears who is searching,
-and an Online Play search fetches the list. The game's own System Link screens do the rest, as on a LAN. Matches run
-between the players' PCs; nothing of the game goes through the service, and it keeps no accounts and stores nothing.
-Games hosted from System Link are never listed.
+The game's System Link menu finds games hosted over the internet through this small list service. It only lists
+games: each host checks in every 5 seconds while it hosts and hears who is searching, and a player's System Link
+search fetches the list. The game's own screens do the rest, as on a LAN. Matches run between the players' PCs; nothing
+of the game goes through the service.
 
 It runs on Cloudflare Workers' free plan (100,000 requests a day: enough for a few hosts all day, or many evening
 sessions), with no server to rent or maintain.
@@ -34,15 +33,17 @@ Plain text, described at the top of `worker.js`: `POST /v1/host`, `POST /v1/unho
 
 ## What players need
 
-- **Usually nothing.** Each PC asks two public STUN servers (stun.l.google.com, stun.cloudflare.com) from the game's
-  own ports how its router maps them, and the list passes that on, so host and joiner send to each other first (UDP
-  hole punching); most home routers then let the other's packets in. The game also opens UDP 21000 to 21002 on routers
-  with UPnP while it hosts or searches, and closes them a minute after. Windows Firewall asks once to let MechAssault
-  through.
-- A router that gives every destination its own port (some mobile and carrier connections) can't be punched through:
-  the log says so, and that player needs UPnP, forwarded ports or a virtual LAN (Radmin VPN, ZeroTier, Tailscale).
-- The switch is "Online games" on the setup screen (`online_games` in settings.toml), on by default: it shows Online
-  Play in the Multiplayer menu, once `kDefaultLobby` (or `lobby_url`) names a list service.
+- **UDP 21000 to 21002 forwarded to the host's PC** by hand: the game opens no ports on the router (UPnP was taken
+  out on 2026-12-09, j). MechAssault's host announces its game by broadcast rather than answering searches, so the
+  host is told who is searching and sends its announcements to them too; a joiner's router has to let those in. The
+  game hears only the games and searching PCs the list gives it (and PCs it let in that way, once they join), besides
+  its own networks and join address (`sdk/runtime/xdk/xnet.cpp` Allowed). Windows Firewall asks once to let
+  MechAssault through.
+- A player on a strict network (some mobile and carrier connections) cannot host for internet players; virtual LAN
+  (Radmin VPN, ZeroTier, Tailscale) still works for them.
+- The switch is "Online games" on the setup screen (`online_games` in settings.toml), on by default. With it on, the
+  game also asks a public STUN server (stun.l.google.com) for the PC's public address when the list service saw it
+  over IPv6.
 
 ## Testing on one PC
 

@@ -11,8 +11,23 @@ MechAssault's System Link works on a home network as it did on the Xbox. Over th
 ## With a direct address
 
 1. The host forwards UDP ports 21000 to 21002 on their router to their PC.
-2. The other players enter the host's public address under **F1 → Network → Join address**.
-3. The host hosts from **Multiplayer → System Link**, and the others join from the games list.
+2. The host turns on **F1 → Network → Players from the internet**.
+3. The other players enter the host's public address under **F1 → Network → Join address**.
+4. The host hosts from **Multiplayer → System Link**, and the others join from the games list.
+
+With **Players from the internet** on, anyone who can reach your forwarded ports can send your game data. Turn it off, and remove the port forward, when you are done. A virtual LAN is the safer choice, because only the people in your network can reach you.
+
+## What the game accepts
+
+The game only listens to System Link data from:
+
+- your own networks: your home network and any virtual LAN you are on;
+- the address in **Join address**;
+- anyone, while **Players from the internet** is on.
+
+Data from anywhere else is dropped before the game sees it. Data that is not in the shape the game itself sends is dropped too. The game never opens ports on your router by itself.
+
+Even so, someone you let in can still send data that makes the game stop with an error. Play online only with people you trust.
 
 Windows Firewall may ask to allow MechAssault the first time you host or join. Xbox Live no longer exists, so it stays greyed out.
 

@@ -32,7 +32,7 @@ screenshots; "reasoned" means written and checked by reading only.
 
 - `src/common/app_build.h` MECHASSAULT_APP; keyboard_pad.cpp takes it; mouse_aim.cpp uses SDL's relative mouse.
 - Windows only for now: the PC button prompts (GDI+; the game's controller icons stay), `--check-copy`, the problem
-  report zip, updates in place (the release page opens), UPnP (the lobby goes through curl).
+  report zip, updates in place (the release page opens). The lobby goes through curl.
 - Monitors through SDL, network adapters through getifaddrs, F8 pictures through SDL.
 - `--import` imports, builds the game code and exits. Rev 1 only, as the Windows release.
 
