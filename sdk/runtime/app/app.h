@@ -287,11 +287,13 @@ struct GameInfo {
     // port (the title's own number) its System Link search and its games' announcements go to; make_search: a search
     // as the title's own copies send one, which a host's PC hands its own game for the announcement it lists;
     // answer_search: a listed announcement fitted to answer one search (the searcher's own id copied in), false when
-    // either is not the title's
+    // either is not the title's; online_build: raised by each release that fixes a hole in the title's network
+    // handling, so the server can turn older builds away (its MIN_BUILD)
     const char* (*online_compat)() = nullptr;
     uint16_t games_port = 0;
     std::vector<uint8_t> (*make_search)() = nullptr;
     bool (*answer_search)(const uint8_t* search, int size, std::vector<uint8_t>& announcement) = nullptr;
+    int online_build = 0;
 };
 extern const GameInfo kGame;
 

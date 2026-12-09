@@ -567,8 +567,9 @@ void Session::Connected(const std::string &id, int gen) {
 	link->remoteType = TypeName(remote.type());
 	link->localAddress = local.address().value_or("?") + ":" + std::to_string(local.port().value_or(0));
 	link->remoteAddress = remote.address().value_or("?") + ":" + std::to_string(remote.port().value_or(0));
-	Log("connected to " + id + " (gen " + std::to_string(gen) + "): " + link->localType + " " + link->localAddress +
-	    " -> " + link->remoteType + " " + link->remoteAddress);
+	// the types only: a log goes into bug reports, and a Direct member's address is theirs to keep
+	// (Report() still has both addresses, for the tests)
+	Log("connected to " + id + " (gen " + std::to_string(gen) + "): " + link->localType + " -> " + link->remoteType);
 	if (mConfig.privacy == Privacy::Private && local.type() != rtc::Candidate::Type::Relayed)
 		Violation("the connection to " + id + " does not go through the relay");
 }

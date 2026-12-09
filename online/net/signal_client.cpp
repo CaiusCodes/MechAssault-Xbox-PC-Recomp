@@ -138,6 +138,8 @@ SignalClient::SignalClient(const std::string &url, const ClientIdentity &identit
 	headers["User-Agent"] = identity.product + " (recomp-online/1)";
 	if (ValidGuestKey(identity.guestKey))
 		headers["X-Online-Guest"] = identity.guestKey;
+	if (identity.build > 0)
+		headers["X-Online-Build"] = std::to_string(identity.build);
 	try {
 		mSocket->open(url, headers);
 	} catch (const std::exception &) {

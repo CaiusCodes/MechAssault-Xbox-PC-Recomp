@@ -178,4 +178,5 @@ const app::GameInfo app::kGame = {
     .games_port = 1001,
     .make_search = mechassault::MakeSearch,
     .answer_search = mechassault::AnswerSearch,
+    .online_build = 1,  // raise with each release that fixes a network hole (online/signal MIN_BUILD)
 };

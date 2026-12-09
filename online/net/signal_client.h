@@ -36,6 +36,9 @@ struct ClientIdentity {
 	// stable guest id from it, so a player who drops can take their seat back; it never sees a name,
 	// an account or a password. Empty: none.
 	std::string guestKey;
+	// The game's online build: raised by each update that fixes a hole in its network code. The server
+	// turns away builds below its MIN_BUILD, so copies that still have the hole meet nobody. 0: none sent.
+	int build = 0;
 };
 
 // A new guest key: 32 random bytes, base64url without padding (43 characters).

@@ -779,7 +779,10 @@ void Inject(uint16_t port, uint32_t address, uint16_t from_port, const uint8_t* 
                 to = k.bound;
                 found = true;
             }
-        if (!found) return;
+        if (!found) {
+            LOG_FIRST(5, "xnet: Online Play: nothing is bound to port %u for a datagram", port);
+            return;
+        }
         to.sin_family = AF_INET;
         to.sin_port = host;
         if (to.sin_addr.s_addr == INADDR_ANY) to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);

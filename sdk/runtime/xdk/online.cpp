@@ -54,6 +54,18 @@ std::string Server() {
     std::lock_guard<std::recursive_mutex> ui(app::UiLock());
     std::string u = app::Get().lobby_url.empty() ? kDefaultServer : app::Get().lobby_url;
     while (!u.empty() && u.back() == '/') u.pop_back();
+    // the server carries each connection's keys (its descriptions' fingerprints): only over TLS (wss://), which the
+    // transport verifies, but for a test server on this PC
+    bool local = false;
+    for (const char* host : {"ws://127.0.0.1", "ws://localhost", "ws://[::1]"}) {
+        const size_t n = std::strlen(host);
+        if (u.compare(0, n, host) == 0 && (u.size() == n || u[n] == ':' || u[n] == '/')) local = true;
+    }
+    if (!u.empty() && u.rfind("wss://", 0) != 0 && !local) {
+        static std::atomic<bool> warned{false};
+        if (!warned.exchange(true)) LOGW("online: %s is not a wss:// address: Online Play is off", u.c_str());
+        return {};
+    }
     return u;
 }
 
@@ -78,6 +90,10 @@ constexpr auto kWaitFor = std::chrono::seconds(5);         // a datagram held fo
 constexpr auto kRefusedFor = std::chrono::seconds(10);     // a game that refused or dropped this PC: asked again after
 constexpr auto kHostAgain = std::chrono::seconds(15);      // a host whose listing failed lists again after
 constexpr size_t kMaxWaiting = 32;
+// what one player may send this PC, about ten times a 20-updates-a-second match's busiest peer: beyond it their
+// datagrams are dropped before the title sees them, so one player cannot bury the title in work
+constexpr double kMemberDatagramsPerSecond = 200, kMemberBytesPerSecond = 64 * 1024, kBurstSeconds = 2;
+constexpr auto kInfoEvery = std::chrono::minutes(5);  // the server's switch (AskInfo), read again this often
 // each datagram between players: its source and destination ports (the title's own numbers, big endian), then the
 // title's bytes
 constexpr int kHeader = 4;
@@ -116,6 +132,7 @@ std::vector<uint8_t> g_announcement;                  // the host's game's lates
 uint16_t g_announcement_port = 0;
 bool g_announcement_new = false;
 std::string g_status = "Not used yet this run";
+std::atomic<bool> g_info_stale{false};  // the server turned a room away for its switch: read /v1/info again
 
 void Wake() { g_wake.notify_all(); }
 
@@ -191,6 +208,7 @@ ClientIdentity Identity() {
             if ((*p >= 'A' && *p <= 'Z') || (*p >= 'a' && *p <= 'z') || (*p >= '0' && *p <= '9')) id.product += char(*p);
         id.product += "-Recomp";
         id.guestKey = GuestKey();
+        id.build = app::kGame.online_build;
         return id;
     }();
     return identity;
@@ -208,14 +226,39 @@ std::vector<std::byte> Frame(uint16_t src_port, uint16_t port, const uint8_t* da
 }
 
 // a datagram from a player of the title's game (the worker's thread, from Session::Tick)
+// a player's allowance: datagrams and bytes, refilled each second up to kBurstSeconds' worth
+struct Budget {
+    double datagrams = kMemberDatagramsPerSecond * kBurstSeconds, bytes = kMemberBytesPerSecond * kBurstSeconds;
+    Clock::time_point at = Clock::now(), warned{};
+    uint64_t dropped = 0;
+};
+std::unordered_map<std::string, Budget> g_budgets;  // a member's tag -> its allowance (g_lock)
+
 void OnData(const std::string& from, const std::byte* data, size_t size) {
     if (size <= size_t(kHeader)) return;
     uint32_t addr = 0;
     {
         std::lock_guard<std::mutex> lock(g_lock);
         if (auto it = g_tags.find(from); it != g_tags.end()) addr = it->second;
+        if (!addr) return;
+        Budget& b = g_budgets[from];
+        const auto now = Clock::now();
+        const double s = std::chrono::duration<double>(now - b.at).count();
+        b.at = now;
+        b.datagrams = std::min(kMemberDatagramsPerSecond * kBurstSeconds, b.datagrams + s * kMemberDatagramsPerSecond);
+        b.bytes = std::min(kMemberBytesPerSecond * kBurstSeconds, b.bytes + s * kMemberBytesPerSecond);
+        if (b.datagrams < 1 || b.bytes < double(size)) {
+            b.dropped++;
+            if (now - b.warned > std::chrono::minutes(1)) {
+                b.warned = now;
+                LOGW("online: %s sends more than a game does: %llu datagrams dropped so far", from.c_str(),
+                     (unsigned long long)b.dropped);
+            }
+            return;
+        }
+        b.datagrams -= 1;
+        b.bytes -= double(size);
     }
-    if (!addr) return;
     const auto* p = reinterpret_cast<const uint8_t*>(data);
     const uint16_t src_port = uint16_t(p[0] << 8 | p[1]), port = uint16_t(p[2] << 8 | p[3]);
     xnet::Inject(port, addr, src_port, p + kHeader, int(size) - kHeader);
@@ -237,23 +280,53 @@ struct Info {
     Clock::time_point asked{};
 };
 
-// what the server offers (GET /v1/info): ready once it is set up; Direct Connection's STUN servers
-void AskInfo(Info& info) {
-    if (info.known || Clock::now() - info.asked < std::chrono::seconds(20)) return;
-    info.asked = Clock::now();
+// the server's line for players: printable ASCII, 160 characters at most (it is shown as plain text)
+std::string NoticeOf(const Json& answer) {
+    std::string notice, out;
+    if (answer.contains("notice") && answer["notice"].is_string()) notice = answer["notice"].get<std::string>();
+    for (char c : notice)
+        if (c >= 0x20 && c <= 0x7E && out.size() < 160) out += c;
+    return out;
+}
+
+// what the server offers (GET /v1/info): ready once it is set up, on (its emergency switch) and this build is not
+// older than it lets play; Direct Connection's STUN servers. Read again every few minutes outside a game and after
+// each game ends, so a pause reaches every copy
+void AskInfo(Info& info, bool in_room) {
+    const auto now = Clock::now();
+    if (info.known && (in_room || now - info.asked < kInfoEvery)) return;
+    if (!info.known && now - info.asked < std::chrono::seconds(20)) return;
+    info.asked = now;
     auto answer = Snapshot(Server() + "/v1/info", std::chrono::seconds(5), Identity());
     if (!answer) {
-        Status("Can't reach the Online Play server");
+        if (!info.known) Status("Can't reach the Online Play server");
         return;
     }
-    info.known = true;
+    Info fresh;
+    fresh.asked = now;
+    fresh.known = true;
     if ((*answer)["features"].is_array())
         for (const auto& f : (*answer)["features"])
-            if (f.is_string() && f.get<std::string>() == "public-games") info.ready = true;
+            if (f.is_string() && f.get<std::string>() == "public-games") fresh.ready = true;
     if ((*answer)["stun"].is_array())
         for (const auto& s : (*answer)["stun"])
-            if (s.is_string()) info.stun.push_back(s.get<std::string>());
-    if (!info.ready) Status("The Online Play server is not set up yet");
+            if (s.is_string()) fresh.stun.push_back(s.get<std::string>());
+    const std::string notice = NoticeOf(*answer);
+    const bool paused = answer->value("status", "on") == "paused";
+    const int min_build = (*answer)["min_build"].is_number_integer() ? (*answer)["min_build"].get<int>() : 0;
+    if (paused) {
+        fresh.ready = false;
+        Status("Online Play is paused" + (notice.empty() ? std::string() : ": " + notice));
+    } else if (app::kGame.online_build < min_build) {
+        fresh.ready = false;
+        Status("This version can't play online any more: update the game" +
+               (notice.empty() ? std::string() : ". " + notice));
+    } else if (!fresh.ready) {
+        Status("The Online Play server is not set up yet");
+    }
+    if (info.ready != fresh.ready || !info.known)
+        LOGI("online: the server %s", fresh.ready ? "is on" : paused ? "is paused" : "is not open to this build");
+    info = std::move(fresh);
 }
 
 // the games list for the title's search
@@ -283,6 +356,8 @@ void List() {
     }
     g_games = std::move(games);
     std::erase_if(g_games, [](const Game& g) { return g.addr == g_standin; });
+    static size_t shown = SIZE_MAX;
+    if (g_games.size() != shown) LOGI("online: %zu games listed", shown = g_games.size());
     g_status = g_games.empty() ? "Looking for games: none listed right now"
                                : "Looking for games: " + std::to_string(g_games.size()) + " listed";
 }
@@ -296,6 +371,7 @@ void Close(Room& room, const char* why) {
         old = std::exchange(g_session, nullptr);
         g_routes.clear();
         g_tags.clear();
+        g_budgets.clear();
         g_waiting.clear();
         if (!room.host) {
             // the title's next datagram to it joins again, after a pause (the server limits joins)
@@ -348,6 +424,7 @@ bool Service(Room& room, const Info& info) {
                 }
                 Status(reason == "full" ? "That game is full" : reason == "limit" ? "Too many tries: wait a minute"
                                                                                   : "The server refused: " + reason);
+                if (reason == "paused" || reason == "update") g_info_stale = true;  // read the switch again
                 return false;
             }
             if (type != "hosted" && type != "welcome") continue;
@@ -461,7 +538,8 @@ void Worker() {
             list_due = now - g_listed_at >= kListEvery;
         }
         const bool on = Enabled() && g_direct.load();
-        if (on) AskInfo(info);
+        if (g_info_stale.exchange(false)) info.known = false, info.asked = {};
+        if (on) AskInfo(info, room.signal != nullptr);
         const bool ready = on && info.ready;
         const bool want_host = ready && hosting;
         const bool want_join = ready && !hosting && !join.empty() && !left;
@@ -473,6 +551,8 @@ void Worker() {
             if (!Service(room, info)) {
                 if (room.host) host_again = Clock::now() + kHostAgain;
                 Close(room, "its connection ended");
+                info.known = false;  // the switch may have closed it: asked again before anything opens
+                info.asked = {};
             }
         } else if (ready && searching && list_due) {
             List();
@@ -610,9 +690,13 @@ void Send(uint16_t src_port, uint32_t address, uint16_t port, const uint8_t* dat
         xnet::Inject(port, self, src_port, data, size);
         return;
     }
-    for (Game& g : answers)
+    for (Game& g : answers) {
         if (app::kGame.answer_search && app::kGame.answer_search(data, size, g.announcement))
             xnet::Inject(port, g.addr, g.port, g.announcement.data(), int(g.announcement.size()));
+        else
+            LOG_FIRST(5, "online: a listed announcement (%zu bytes) does not answer the title's search (%d bytes)",
+                      g.announcement.size(), size);
+    }
     if (!session) return;
     const std::vector<std::byte> frame = Frame(src_port, port, data, size);
     if (broadcast) session->Broadcast(frame.data(), frame.size());
