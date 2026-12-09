@@ -2,7 +2,7 @@
 // reads one (app::GameInfo::datagram_ok, sdk/runtime/xdk/xnet.cpp); anything else did not come from a copy of the game
 // and is dropped. From captures of Rev 1 copies (XBE_NETLOG=2), from the games list through a match:
 // - port 1000, the game's own traffic: each datagram begins with its length less those two bytes (16 bits, little
-//   endian)
+//   endian), then a packet header (GameMessageOk below)
 // - port 1001, the games list: a search and a game's announcement (AnnouncementOk below)
 // - nothing is bigger than one Ethernet frame holds (1472 bytes of UDP data)
 // The original 2002 release's traffic has not been captured: it gets the size limit only.
@@ -11,6 +11,9 @@
 // it is checked field by field (MW2 Recompiled's lesson: a sender-chosen length is where such code goes wrong). Its
 // size follows the host's name, the mission's names and its numbers (each 1 to 5 bytes), so it is not fixed: a check
 // for the 273 bytes of the first captures hid most games.
+//
+// The game's traffic is checked as far as its packet header, which the game unpacks onto its stack (see below). Its
+// messages after that are not checked yet.
 #include "common/datagram_check.h"
 
 #include <cstring>
@@ -103,13 +106,30 @@ bool AnnouncementOk(const uint8_t* d, int size) {
     return last_tag >= kCoreTags;
 }
 
+// A datagram to the game's port: its 16-bit length, then the packet header the game unpacks (sub_001D8470) into 24
+// bytes on its receiving function's stack (sub_001D5FC0, right below its return address): 4 bytes, the last giving the
+// packet's kind (7 when any of its bits 1-3 is set, else its top 4 bits). Kind 7 goes on with a byte, a count n, and n
+// + 1 bytes copied into a 5-byte field: one byte with two high bits for each of n message lengths, then their low
+// bytes. n came from the packet unchecked, so it could copy up to 256 bytes over the stack above, return addresses
+// included: a local fuzz run found it (a datagram's bytes came back as an object pointer, then as return addresses).
+// The game's own copies send n of 1 or 2; 4 is the most its field holds. Each copy of the game writes at least the
+// length and the 4 bytes (sub_001D83E0).
+bool GameMessageOk(const uint8_t* d, int size) {
+    constexpr int kHeader = 6;    // the length and the 4 bytes
+    constexpr int kMaxLengths = 4;
+    if (size < kHeader || (d[0] | d[1] << 8) != size - 2) return false;
+    const int kind = (d[5] & 0x0E) ? 7 : d[5] >> 4;
+    if (kind != 7) return true;
+    return size >= kHeader + 2 && d[7] <= kMaxLengths;
+}
+
 bool DatagramOk(uint16_t port, const uint8_t* data, int size) {
     constexpr int kMaxSize = 1472;
     if (size > kMaxSize) return false;
     if (!Rev1()) return true;
     switch (port) {
         case 1000:
-            return size >= 2 && (data[0] | data[1] << 8) == size - 2;
+            return GameMessageOk(data, size);
         case 1001:
             return size == kSearchSize ? SearchOk(data, size) : AnnouncementOk(data, size);
         default:
