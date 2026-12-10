@@ -11,6 +11,12 @@
 // mechassault-recomp patch (j, 2026-12-09): a datagram reaches the title only from a PC it may expect one from, and
 // only in a shape the title's own copies send (Refused); anything else is dropped unread, and its sender is neither
 // remembered nor answered.
+// mechassault-recomp patch (j, 2026-12-11): virtual LANs without settings. Windows sends 255.255.255.255 out of one
+// adapter only, the one with the lowest metric, so a search on a PC with a home LAN and Radmin VPN, Hamachi or
+// ZeroTier reached only one of them. With no adapter chosen in F1 > Network, each broadcast also goes to every adapter's
+// own subnet broadcast address, and the title's own XNADDR in each datagram is made the one of the adapter the datagram
+// goes through (xnaddr_swap.h); the copies of this PC's other addresses that come back are made the title's own again.
+// Tailscale carries no broadcasts at all: its players use the join address. Every datagram still passes Refused.
 // mechassault-recomp patch: Online Play (online.h). While it is chosen the title's datagrams go to online::Send
 // instead of the LAN, and its own address is its stand-in one; the other players' datagrams come back to its sockets
 // through an in-memory queue per socket (Inject, DatagramQueue), and nothing else reaches them.
@@ -38,6 +44,7 @@
 #include "xdk/datagram_queue.h"  // mechassault-recomp patch
 #include "xdk/hle.h"
 #include "xdk/online.h"  // mechassault-recomp patch
+#include "xdk/xnaddr_swap.h"  // mechassault-recomp patch
 
 using kernel::HostPtr;
 using kernel::R32;
@@ -115,6 +122,8 @@ struct OwnNet {
 };
 std::vector<OwnNet> g_nets;
 std::chrono::steady_clock::time_point g_nets_at{};
+constexpr auto kNetsFresh = std::chrono::seconds(5);
+constexpr size_t kMaxBroadcastCopies = 16;
 constexpr int kMaxDrops = 64;  // datagrams one receive may drop before it reports none waiting
 
 // mechassault-recomp patch: Online Play's datagrams for each of the title's UDP sockets (socket id -> its queue), under
@@ -338,6 +347,98 @@ void Init(bool refresh = false) {
     g_local = local;
     g_bcast = bcast;
     RefreshNets();
+    // mechassault-recomp patch (j, 2026-12-11): the networks a search reaches, for players' logs (names and sizes, no
+    // addresses: logs get shared)
+    if (!g_instance) {
+        static std::string last;
+        std::string list;
+        for (const app::NetAdapter& n : app::NetworkAdapters()) {
+            int prefix = 0;
+            for (uint32_t m = ntohl(n.mask); m & 0x80000000u; m <<= 1) prefix++;
+            list += (list.empty() ? "" : ", ") + n.name + " /" + std::to_string(prefix);
+        }
+        if (list != last) LOGI("xnet: networks: %s", list.empty() ? "none" : list.c_str());
+        last = list;
+    }
+}
+
+// mechassault-recomp patch (j, 2026-12-11): whether the title's own XNADDR is made each adapter's (xnaddr_swap.h): on
+// the LAN, not for loopback copies (--instance) or in Online Play (its stand-in address, never a real one)
+bool Swapping() { return !g_instance && !online::Enabled(); }
+
+// the address of this PC's adapter a datagram to `dest` leaves from (the route Windows picks for it), 0 if none;
+// remembered a few seconds
+uint32_t LocalFor(uint32_t dest) {
+    using Clock = std::chrono::steady_clock;
+    static std::mutex m;
+    static std::unordered_map<uint32_t, std::pair<uint32_t, Clock::time_point>> known;
+    const auto now = Clock::now();
+    {
+        std::lock_guard<std::mutex> lock(m);
+        if (auto it = known.find(dest); it != known.end() && now - it->second.second < kNetsFresh)
+            return it->second.first;
+    }
+    uint32_t local = 0;
+    SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
+    if (s != INVALID_SOCKET) {
+        if (dest == INADDR_BROADCAST) {
+            BOOL on = TRUE;
+            ::setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&on), sizeof(on));
+        }
+        sockaddr_in to{};
+        to.sin_family = AF_INET;
+        to.sin_port = htons(9);  // no packet is sent: connect only picks the route
+        to.sin_addr.s_addr = dest;
+        sockaddr_in me{};
+        int len = sizeof(me);
+        if (::connect(s, reinterpret_cast<sockaddr*>(&to), sizeof(to)) == 0 &&
+            ::getsockname(s, reinterpret_cast<sockaddr*>(&me), &len) == 0)
+            local = me.sin_addr.s_addr;
+        ::closesocket(s);
+    }
+    std::lock_guard<std::mutex> lock(m);
+    if (known.size() > 256) known.clear();
+    known[dest] = {local, now};
+    return local;
+}
+
+// the datagram as it leaves for `dest` through the adapter at `local` (0: the route's): the title's own XNADDR made
+// that adapter's. Most datagrams carry none and go as they are
+struct Bytes {
+    const uint8_t* p;
+    int n;
+};
+Bytes Through(const uint8_t* data, int len, uint32_t dest, uint32_t local = 0) {
+    thread_local std::vector<uint8_t> out;
+    const uint32_t self = g_local;
+    if (!Swapping() || !self || !xnet::HasXnAddr(data, len, self)) return {data, len};
+    if (!local) local = LocalFor(dest);
+    if (!local || local == self || (local & 0xFF) == 127) return {data, len};
+    out.assign(data, data + len);
+    xnet::SwapXnAddr(out.data(), len, self, local);
+    return {out.data(), len};
+}
+
+// this PC's adapters' subnet broadcast addresses, each with the adapter's own address: where a broadcast also goes
+// with no adapter chosen. Loopback and single addresses (a /31 or /32, as Tailscale's) have none
+std::vector<std::pair<uint32_t, uint32_t>> SubnetBroadcasts() {
+    bool stale;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        stale = std::chrono::steady_clock::now() - g_nets_at > kNetsFresh;
+    }
+    if (stale) RefreshNets();
+    std::vector<std::pair<uint32_t, uint32_t>> out;
+    std::lock_guard<std::mutex> lock(g_lock);
+    for (const OwnNet& n : g_nets) {
+        const uint32_t host_mask = ntohl(n.mask);
+        if ((n.address & 0xFF) == 127 || host_mask == 0 || ~host_mask < 3) continue;
+        const uint32_t bcast = n.address | ~n.mask;
+        if (out.size() < kMaxBroadcastCopies &&
+            std::none_of(out.begin(), out.end(), [&](const auto& b) { return b.first == bcast; }))
+            out.push_back({bcast, n.address});
+    }
+    return out;
 }
 
 uint32_t Fail(int err) {
@@ -591,6 +692,11 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
         if (!why) break;
         LogDrop(src, port, n, why);
     }
+    // mechassault-recomp patch (j, 2026-12-11): this PC's other addresses, as players on those networks know it (a
+    // host's player list), made the title's own again, which is how the title finds itself in a list (xnaddr_swap.h)
+    if (!from_online && Swapping())
+        for (const OwnNet& own : g_nets)
+            if (own.address != g_local) xnet::SwapXnAddr(buf.data(), n, own.address, g_local);
     int done = 0;
     for (const Span& sp : spans) {
         int c = std::min<int>(n - done, int(sp.len));
@@ -620,32 +726,44 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
     return done;
 }
 
-int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
-    if (!to) return ::send(s, reinterpret_cast<const char*>(data), len, 0);
+// connected: a connected socket's peer (to is null), whose adapter the title's XNADDR is made
+int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to, uint32_t connected) {
+    if (!to) {
+        const Bytes b = Through(data, len, connected);
+        return ::send(s, reinterpret_cast<const char*>(b.p), b.n, 0);
+    }
     sockaddr_in d = *to;
     d.sin_port = HostPort(d.sin_port);  // mechassault-recomp patch: kPortShift
     if (d.sin_addr.s_addr == INADDR_BROADCAST) {
-        std::vector<sockaddr_in> also;
+        std::vector<std::pair<sockaddr_in, uint32_t>> also;  // where, and this PC's address on its network (0: the route's)
         // mechassault-recomp patch: Windows sends 255.255.255.255 out of one adapter only; the chosen one's own
-        // broadcast address reaches its network (a virtual LAN) whichever that is
+        // broadcast address reaches its network (a virtual LAN) whichever that is, and with none chosen every
+        // adapter's does (j, 2026-12-11)
         if (g_bcast) {
-            also.push_back(d);
-            also.back().sin_addr.s_addr = g_bcast;
+            also.push_back({d, g_local});
+            also.back().first.sin_addr.s_addr = g_bcast;
+        } else if (!g_instance && !NoLan()) {
+            for (const auto& [bcast, own] : SubnetBroadcasts()) {
+                also.push_back({d, own});
+                also.back().first.sin_addr.s_addr = bcast;
+            }
         }
         if (uint32_t join = JoinAddress()) {
-            also.push_back(d);
-            also.back().sin_addr.s_addr = join;
+            also.push_back({d, 0});
+            also.back().first.sin_addr.s_addr = join;
         }
         {
             std::lock_guard<std::mutex> lock(g_nat_lock);
             for (uint32_t peer : g_public) {
-                also.push_back(d);
-                also.back().sin_addr.s_addr = peer;
-                if (auto it = g_nat.find(NatKey(peer, d.sin_port)); it != g_nat.end()) also.back().sin_port = it->second;
+                also.push_back({d, 0});
+                also.back().first.sin_addr.s_addr = peer;
+                if (auto it = g_nat.find(NatKey(peer, d.sin_port)); it != g_nat.end())
+                    also.back().first.sin_port = it->second;
             }
         }
-        for (const sockaddr_in& a : also) {
-            int n = SendBoth(s, data, len, a);
+        for (const auto& [a, own] : also) {
+            const Bytes b = Through(data, len, a.sin_addr.s_addr, own);
+            int n = SendBoth(s, b.p, b.n, a);
             if (NetLog()) LOGR("xnet: broadcast copy %d of %d to %s", n, len, Addr(a).c_str());
         }
     } else {
@@ -662,7 +780,8 @@ int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
         }
         return len;
     }
-    return SendBoth(s, data, len, d);
+    const Bytes b = Through(data, len, d.sin_addr.s_addr);
+    return SendBoth(s, b.p, b.n, d);
 }
 
 int Send(uint32_t sock, SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {
@@ -675,7 +794,7 @@ int Send(uint32_t sock, SOCKET s, const uint8_t* data, int len, const sockaddr_i
         if (NetLog()) LOGR("xnet: %X sent %d to %s (Online Play)", sock, len, Addr(d).c_str());
         return len;
     }
-    int n = SendOnce(s, data, len, to);
+    int n = SendOnce(s, data, len, to, k.peer.sin_addr.s_addr);
     if (NetLog()) LOGR("xnet: %X sent %d of %d to %s", sock, n, len, to ? Addr(*to).c_str() : "its peer");
     SendStack(len);
     if (n < 0) LOG_FIRST(20, "xnet: send %X failed (%d)", sock, WSAGetLastError());
@@ -744,13 +863,7 @@ void Pump() {
 }
 
 // the XNADDR a machine at this address reports for itself
-void XnAddrOf(uint32_t ina, uint8_t* x) {
-    std::memset(x, 0, kXnAddrSize);
-    std::memcpy(x, &ina, 4);
-    // Microsoft's OUI, then the address's last three bytes
-    const uint8_t mac[6] = {0x00, 0x50, 0xF2, uint8_t(ina >> 8), uint8_t(ina >> 16), uint8_t(ina >> 24)};
-    std::memcpy(x + kXnAddrEnet, mac, 6);
-}
+void XnAddrOf(uint32_t ina, uint8_t* x) { xnet::MakeXnAddr(ina, x); }  // Microsoft's OUI, the address's last 3 bytes
 // mechassault-recomp patch: in Online Play the stand-in address (online.h), so no player's game sees a real one
 void OwnXnAddr(uint8_t* x) { XnAddrOf(Self(), x); }
 

@@ -23,6 +23,9 @@ c++ -std=c++20 -O1 -Isdk/runtime tests/ret_check_test.cpp -o /tmp/ret_check_test
 # the games list's datagrams in the game's own shape (src/common/datagram_check.cpp): made-up ones, no game data
 c++ -std=c++20 -O1 -Isrc tests/datagram_check_test.cpp src/common/datagram_check.cpp -o /tmp/datagram_check_test
 /tmp/datagram_check_test
+# System Link's own XNADDR made each adapter's (sdk/runtime/xdk/xnaddr_swap.h)
+c++ -std=c++20 -O1 -Isdk/runtime tests/xnaddr_swap_test.cpp -o /tmp/xnaddr_swap_test
+/tmp/xnaddr_swap_test
 # Online Play's per-socket datagram queue (sdk/runtime/xdk/datagram_queue.h): order, bounds, threads
 c++ -std=c++20 -O1 -Isdk/runtime tests/datagram_queue_test.cpp -o /tmp/datagram_queue_test -lpthread
 /tmp/datagram_queue_test
