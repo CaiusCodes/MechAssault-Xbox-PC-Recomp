@@ -67,12 +67,58 @@ export async function allowed(limiter: RateLimit | undefined, key: string): Prom
   return (await limiter.limit({ key })).success;
 }
 
+/** An IPv4 address's four bytes, or null when it is not one (dotted decimal, no leading zeros). */
+export function ipv4Bytes(text: string): number[] | null {
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(text);
+  if (!m) return null;
+  const bytes = m.slice(1).map(Number);
+  return bytes.every((b, i) => b <= 255 && String(b) === m[i + 1]) ? bytes : null;
+}
+
+/** An IPv6 address's sixteen bytes (an IPv4 address in its last 32 bits allowed), or null. */
+export function ipv6Bytes(address: string): number[] | null {
+  let text = address.toLowerCase();
+  const last = text.lastIndexOf(":");
+  if (last < 0) return null;
+  let v4: number[] | null = null;
+  if (text.indexOf(".", last) >= 0) {
+    v4 = ipv4Bytes(text.slice(last + 1));
+    if (!v4) return null;
+    text = `${text.slice(0, last + 1)}0:0`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const groups = (part: string) => (part === "" ? [] : part.split(":"));
+  const head = groups(halves[0]);
+  const tail = halves.length === 2 ? groups(halves[1]) : [];
+  if ([...head, ...tail].some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  if (halves.length === 1 ? head.length !== 8 : head.length + tail.length > 7) return null;
+  const all = [...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail].map((g) => parseInt(g, 16));
+  const bytes = all.flatMap((g) => [g >> 8, g & 255]);
+  if (v4) bytes.splice(12, 4, ...v4);
+  return bytes;
+}
+
+/**
+ * The part of a caller's address that limits count: an IPv4 address whole, an IPv6 address's /64
+ * (one home network; its devices and privacy addresses change only the rest, so counting whole
+ * IPv6 addresses would let one PC take a new one for each request).
+ */
+export function limitedAddress(address: string): string {
+  if (ipv4Bytes(address)) return address;
+  const b = ipv6Bytes(address);
+  if (!b) return address;
+  const groups: string[] = [];
+  for (let i = 0; i < 8; i += 2) groups.push(((b[i] << 8) | b[i + 1]).toString(16));
+  return `${groups.join(":")}::/64`;
+}
+
 /**
  * An address as the server keeps it: the first 16 bytes of SHA-256(secret, address), hex. Enough to
  * count and block one address, not to read it back; the secret (ADDRESS_SECRET) stays on the server.
  */
 export async function addressKey(address: string, secret: string): Promise<string> {
-  return keyed(secret, address);
+  return keyed(secret, limitedAddress(address));
 }
 
 /** A guest key as the game makes it (net/signal_client.cpp NewGuestKey): 256 random bits, base64url. */

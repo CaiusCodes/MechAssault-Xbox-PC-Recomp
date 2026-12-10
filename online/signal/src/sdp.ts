@@ -2,7 +2,7 @@
 // Connection, stripped of everything that could carry its address. The game's own transport already
 // sends only relay candidates in Private mode (online/net/privacy.cpp); this is the server's second
 // line, so a game with a bug or an old build still cannot hand its address to the others.
-import { MAX_CANDIDATE, MAX_SDP } from "./limits.ts";
+import { ipv6Bytes, MAX_CANDIDATE, MAX_SDP } from "./limits.ts";
 
 /** What one member sends another through the room. `gen` counts the connections between the two
  * (a re-dial with new relay credentials is the next one). */
@@ -46,29 +46,6 @@ function v4Bytes(text: string): number[] | null {
   return IPV4.test(text) ? text.split(".").map(Number) : null;
 }
 
-function v6Bytes(address: string): number[] | null {
-  let text = address.toLowerCase();
-  const last = text.lastIndexOf(":");
-  if (last < 0) return null;
-  let v4: number[] | null = null;
-  if (text.indexOf(".", last) >= 0) {
-    v4 = v4Bytes(text.slice(last + 1));
-    if (!v4) return null;
-    text = `${text.slice(0, last + 1)}0:0`;
-  }
-  const halves = text.split("::");
-  if (halves.length > 2) return null;
-  const groups = (part: string) => (part === "" ? [] : part.split(":"));
-  const head = groups(halves[0]);
-  const tail = halves.length === 2 ? groups(halves[1]) : [];
-  if ([...head, ...tail].some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
-  if (halves.length === 1 ? head.length !== 8 : head.length + tail.length > 7) return null;
-  const all = [...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail].map((g) => parseInt(g, 16));
-  const bytes = all.flatMap((g) => [g >> 8, g & 255]);
-  if (v4) bytes.splice(12, 4, ...v4);
-  return bytes;
-}
-
 function neverV4(a: number[]): boolean {
   return a[0] === 0 || a[0] === 127 || a[0] >= 224;
 }
@@ -83,7 +60,7 @@ function neverV4(a: number[]): boolean {
 export function neverAPeer(address: string): boolean {
   const v4 = v4Bytes(address);
   if (v4) return neverV4(v4);
-  const b = v6Bytes(address);
+  const b = ipv6Bytes(address);
   if (!b) return true;
   if (b.slice(0, 10).every((x) => x === 0) && ((b[10] === 255 && b[11] === 255) || (b[10] === 0 && b[11] === 0))) {
     if (b[10] === 0 && b.slice(12, 15).every((x) => x === 0) && b[15] <= 1) return true;
