@@ -6,6 +6,7 @@
 import {
   type Beacon, MAX_LIST_ANSWER, MAX_LISTED_GAMES, MAX_SEATS, OPEN_GAMES_PER_ADDRESS, validBeacon, validStandIn,
 } from "./limits.ts";
+import { RELAY_DAILY_FRAMES, relayDay } from "./wsrelay.ts";
 
 /** A room refreshes its entry every ROOM_REFRESH_MS; one not refreshed for ENTRY_MAX_AGE_MS goes. */
 export const ROOM_REFRESH_MS = 5 * 60 * 1000;
@@ -63,9 +64,14 @@ export class DirectoryObject {
   #ctx: DirectoryState;
   #now: () => number;
 
-  constructor(ctx: DirectoryState, env?: { NOW?: () => number }, now?: () => number) {
+  #relayDaily: number;
+
+  constructor(ctx: DirectoryState, env?: { NOW?: () => number; WS_RELAY_DAILY_FRAMES?: string }, now?: () => number) {
     this.#ctx = ctx;
     this.#now = now ?? env?.NOW ?? Date.now;
+    const daily = Number(env?.WS_RELAY_DAILY_FRAMES ?? RELAY_DAILY_FRAMES);
+    // A setting that is not a number spends nothing rather than guessing.
+    this.#relayDaily = Number.isFinite(daily) && daily >= 0 ? daily : 0;
   }
 
   async #entries(): Promise<DirectoryEntry[]> {
@@ -81,12 +87,25 @@ export class DirectoryObject {
   async fetch(request: Request): Promise<Response> {
     const url = new URL(request.url);
     if (request.method === "GET" && url.pathname === "/games") return this.#list(url);
+    if (request.method === "POST" && url.pathname === "/relayed") return this.#relayed(url);
     if (request.method !== "POST" || url.pathname !== "/register") return new Response("Not found.\n", { status: 404 });
     const id = url.searchParams.get("id");
     if (!id) return new Response("Missing room id.\n", { status: 400 });
     const body = await request.json().catch(() => undefined);
     if (body === undefined) return new Response("Invalid JSON.\n", { status: 400 });
     return this.#register(id, body);
+  }
+
+  /** The rooms' relay frames, counted per UTC day against WS_RELAY_DAILY_FRAMES (the directory is the
+   * one object every room already talks to). A room reports every RELAY_REPORT_EVERY frames, so the
+   * budget may be passed by less than that many per room. */
+  async #relayed(url: URL): Promise<Response> {
+    const frames = Number(url.searchParams.get("frames"));
+    if (!Number.isInteger(frames) || frames < 0 || frames > 1_000_000) return new Response("Bad count.\n", { status: 400 });
+    const key = `relayed:${relayDay(this.#now())}`;
+    const total = (((await this.#ctx.storage.get(key)) as number | undefined) ?? 0) + frames;
+    if (frames > 0) await this.#ctx.storage.put(key, total);
+    return Response.json({ total, left: total < this.#relayDaily });
   }
 
   /** The games of one compatibility key a game may join or watch fill: the lobby ones, and playing

@@ -6,12 +6,15 @@ import worker, { DirectoryObject, type Env, RelayObject, RoomObject } from "../.
 
 export class FakeWs {
   sent: string[] = [];
+  /** Binary messages (the room's relay frames), apart from the JSON ones. */
+  frames: Uint8Array[] = [];
   closed: string | null = null;
   peer: FakeWs | null = null;
   accept(): void {}
-  send(text: string): void {
+  send(data: string | Uint8Array): void {
     if (this.closed !== null) throw new Error("send after close");
-    this.sent.push(text);
+    if (typeof data === "string") this.sent.push(data);
+    else this.frames.push(new Uint8Array(data));
   }
   close(_code?: number, reason?: string): void {
     this.closed = reason ?? "";
@@ -131,13 +134,17 @@ export async function connect(env: Env, path: string, ip = "1.2.3.4", guest = gu
   return {
     heard: () => client.peer!.sent.map((text) => JSON.parse(text)),
     last: () => JSON.parse(client.peer!.sent[client.peer!.sent.length - 1]),
+    frames: () => client.peer!.frames,
     server: client.peer!,
   };
 }
 
 /** What a member sends its room (the room object's webSocketMessage). */
-export async function say(s: Server, room: string, socket: FakeWs, value: object | string) {
-  await s.room(room).webSocketMessage(socket as never, typeof value === "string" ? value : JSON.stringify(value));
+export async function say(s: Server, room: string, socket: FakeWs, value: object | string | Uint8Array) {
+  // a binary message comes to the object as an ArrayBuffer of its own
+  const message = typeof value === "string" ? value
+    : value instanceof Uint8Array ? value.slice().buffer : JSON.stringify(value);
+  await s.room(room).webSocketMessage(socket as never, message);
 }
 
 /** A member's socket closing (the room object's webSocketClose). */

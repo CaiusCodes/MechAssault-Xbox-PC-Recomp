@@ -9,6 +9,9 @@
 //   the re-dial that renews them.
 // - A Private member's messages lose every address but the relay's (sdp.ts).
 // - Public games only for now (j, 2026-12-09): every room is listed.
+// - With WS_RELAY on (wsrelay.ts, a local proof of concept), a pair with a Private member talks through
+//   the room's own sockets instead of WebRTC: the room refuses their signals and issues no TURN
+//   credentials, and passes their binary frames.
 import { type DirectoryEntry, ROOM_REFRESH_MS } from "./directory.ts";
 import { validMemberTag } from "./ids.ts";
 import {
@@ -16,6 +19,9 @@ import {
 } from "./limits.ts";
 import type { IceServer, IssueResult } from "./relay.ts";
 import { forPrivate, parseSignal, withoutNeverPeers } from "./sdp.ts";
+import {
+  buildFrame, memberNumber, parseFrame, RELAY_AFTER_FULL, RELAY_REPORT_EVERY, RelayAllowance, type RelayEntry,
+} from "./wsrelay.ts";
 
 /** A room in the lobby closes after this; a game under way after PLAYING_LIFETIME_MS. */
 export const LOBBY_LIFETIME_MS = 3 * 60 * 60 * 1000;
@@ -26,13 +32,13 @@ export const RENEW_WINDOW_MS = 10 * 60 * 1000;
 export const RENEW_SPACING_MS = 30 * 1000;
 
 export interface Socket {
-  send(text: string): void;
+  send(data: string | Uint8Array): void;
   close(code?: number, reason?: string): void;
 }
 
 export type ErrorReason =
   | "no-room" | "full" | "version" | "limit" | "bad-name" | "bad-request" | "closed" | "expired" | "kicked"
-  | "replaced" | "unavailable" | "taken" | "paused" | "update";
+  | "replaced" | "unavailable" | "taken" | "paused" | "update" | "flood" | "relay-full";
 
 /** What the room needs of its Durable Object (worker.ts) or of the tests' fakes. */
 export interface RoomState {
@@ -49,6 +55,9 @@ export interface RoomState {
   /** The relay ledger (relay.ts); absent: no relay. */
   issue?(room: string, member: string, address: string): Promise<IssueResult>;
   revoke?(room: string, member?: string): Promise<void>;
+  /** The room's own relay (wsrelay.ts): counts frames against the account's daily relay budget and
+   * says whether any is left. Absent: the room's relay is off. */
+  relayed?(frames: number): Promise<boolean>;
 }
 
 interface Member {
@@ -61,6 +70,9 @@ interface Member {
   guest: string;
   /** Its stand-in address (limits.ts validStandIn), which the others' games see for it. */
   addr: string;
+  /** Its public key for the room's relay (net/relay_seal.h), "" for none: the others seal what they
+   * send it through the room with it. */
+  key?: string;
   joinedAt: number;
   relayUntil?: number;
   relayAskedAt?: number;
@@ -92,6 +104,7 @@ export interface HostOptions {
   address: string;
   guest: string;
   addr: string;
+  key?: string;
 }
 
 export interface JoinOptions {
@@ -101,6 +114,7 @@ export interface JoinOptions {
   address: string;
   guest: string;
   addr: string;
+  key?: string;
 }
 
 function text(value: object): string {
@@ -134,18 +148,38 @@ export class Room {
   /** Signals each member sent in its current window: in memory only, so counting costs no storage
    * write (a hibernation forgets it, which only restarts a window). */
   #budget = new Map<string, { count: number; since: number }>();
+  /** The record as last loaded or saved, so the relay reads no storage per frame. */
+  #cache: RoomRecord | null = null;
+  /** The relay's use by each member this second, its frames since the last report, whether the
+   * account's relay budget is spent (null: not asked since the object woke), and the frames each
+   * member sent after it heard so. */
+  #allowances = new Map<string, RelayAllowance>();
+  #frames = 0;
+  #full: boolean | null = null;
+  #afterFull = new Map<string, number>();
 
   constructor(state: RoomState, now: () => number = Date.now) {
     this.#state = state;
     this.#now = now;
   }
 
+  get #wsRelay(): boolean {
+    return this.#state.relayed !== undefined;
+  }
+
+  /** Whether two members talk through the room's relay: with it on, when either is Private. */
+  #relayedPair(a: Member, b: Member): boolean {
+    return this.#wsRelay && (a.privacy === "private" || b.privacy === "private");
+  }
+
   async #load(): Promise<RoomRecord | null> {
-    return ((await this.#state.get("room")) as RoomRecord | undefined) ?? null;
+    this.#cache = ((await this.#state.get("room")) as RoomRecord | undefined) ?? null;
+    return this.#cache;
   }
 
   async #save(room: RoomRecord): Promise<void> {
     await this.#state.put("room", room);
+    this.#cache = room;
   }
 
   #entry(room: RoomRecord): DirectoryEntry {
@@ -184,7 +218,7 @@ export class Room {
       members: {
         m1: {
           name: options.name, privacy: options.privacy, address: options.address, guest: options.guest,
-          addr: options.addr, joinedAt: now,
+          addr: options.addr, key: options.key ?? "", joinedAt: now,
         },
       },
     };
@@ -237,23 +271,38 @@ export class Room {
     const others = Object.entries(room.members);
     room.members[tag] = {
       name: options.name, privacy: options.privacy, address: options.address, guest: options.guest, addr: options.addr,
-      joinedAt: this.#now(),
+      key: options.key ?? "", joinedAt: this.#now(),
     };
     await this.#save(room);
     this.#state.accept(socket, tag);
+    const me = room.members[tag];
+    // With the room's relay on, each member hears how it reaches each other: "relay" (through the
+    // room, no WebRTC) or "direct".
+    const via = (other: Member) => {
+      if (!this.#wsRelay) return {};
+      const relayed = this.#relayedPair(me, other);
+      return relayed ? { via: "relay", key: other.key ?? "" } : { via: "direct" };
+    };
+    const viaMe = (other: Member) => {
+      if (!this.#wsRelay) return {};
+      const relayed = this.#relayedPair(me, other);
+      return relayed ? { via: "relay", key: me.key ?? "" } : { via: "direct" };
+    };
     trySend(socket, {
       type: "welcome",
       room: room.id,
       you: tag,
       host: "m1",
       seats: room.seats,
-      members: others.map(([id, member]) => ({ id, name: member.name, addr: member.addr })),
+      members: others.map(([id, member]) => ({ id, name: member.name, addr: member.addr, ...via(member) })),
     });
-    for (const [id] of others) {
-      trySend(this.#state.socket(id), { type: "member", id: tag, name: options.name, addr: options.addr });
+    for (const [id, member] of others) {
+      trySend(this.#state.socket(id), { type: "member", id: tag, name: options.name, addr: options.addr, ...viaMe(member) });
     }
     await this.#state.publish(room.id, this.#entry(room));
-    // Relay credentials for every Private member who now has someone to connect to and none yet.
+    // Relay credentials for every Private member who now has someone to connect to and none yet
+    // (TURN; with the room's own relay on, a Private member needs none).
+    if (this.#wsRelay) return;
     const now = this.#now();
     for (const [id, member] of Object.entries(room.members)) {
       if (member.privacy === "private" && (member.relayUntil ?? 0) - now < RENEW_WINDOW_MS) await this.#issue(id);
@@ -307,7 +356,11 @@ export class Room {
   }
 
   async message(socket: Socket, message: string | ArrayBuffer): Promise<void> {
-    if (typeof message !== "string" || message.length > MAX_MESSAGE) return;
+    if (typeof message !== "string") {
+      await this.#relay(socket, message);
+      return;
+    }
+    if (message.length > MAX_MESSAGE) return;
     const tag = this.#state.tagOf(socket);
     if (!tag) return;
     let parsed: Record<string, unknown>;
@@ -325,12 +378,16 @@ export class Room {
     if (parsed.type === "signal") {
       const to = parsed.to;
       if (!validMemberTag(to) || to === tag || !room.members[to]) return;
+      // A pair that talks through the room runs no WebRTC: a Private member's game never gathers or
+      // hears an address.
+      if (this.#relayedPair(member, room.members[to])) return;
       if (!this.#spend(tag)) return;
       const signal = parseSignal(parsed.data);
       if (!signal) return;
       const data = member.privacy === "private" ? forPrivate(signal) : withoutNeverPeers(signal);
       if (data) trySend(this.#state.socket(to), { type: "signal", from: tag, data });
     } else if (parsed.type === "relay") {
+      if (this.#wsRelay) return;
       const now = this.#now();
       const alone = Object.keys(room.members).length < 2;
       if (member.privacy !== "private" || alone || (member.relayUntil ?? 0) - now >= RENEW_WINDOW_MS ||
@@ -368,10 +425,77 @@ export class Room {
     }
   }
 
+  /** A binary frame from a member: its datagrams to the members it may reach through the room, one frame
+   * to each, stamped with the sender's own number. Anything else is dropped; a flood, or frames past
+   * the day's relay budget after the member heard of it, cut the member off. */
+  async #relay(socket: Socket, frame: ArrayBuffer | Uint8Array): Promise<void> {
+    if (!this.#wsRelay) return;
+    const tag = this.#state.tagOf(socket);
+    const room = this.#cache ?? (await this.#load());
+    const sender = tag ? room?.members[tag] : undefined;
+    const from = tag ? memberNumber(tag) : null;
+    if (!tag || !room || !sender || from === null) return;
+    let allowance = this.#allowances.get(tag);
+    if (!allowance) this.#allowances.set(tag, (allowance = new RelayAllowance()));
+    if (allowance.frame(this.#now()) === "cut") {
+      await this.#leave(room, tag);
+      reject(socket, "flood");
+      return;
+    }
+    if (this.#full === null) {
+      this.#full = !(await this.#state.relayed!(0));
+      if (this.#full) this.#tellFull();
+    }
+    if (this.#full) {
+      // every member heard: one that keeps sending is cut off
+      const after = (this.#afterFull.get(tag) ?? 0) + 1;
+      this.#afterFull.set(tag, after);
+      if (after > RELAY_AFTER_FULL) {
+        await this.#leave(room, tag);
+        reject(socket, "relay-full");
+      }
+      return;
+    }
+    if (++this.#frames >= RELAY_REPORT_EVERY) {
+      const frames = this.#frames;
+      this.#frames = 0; // frames that come in while the directory answers count toward the next report
+      this.#full = !(await this.#state.relayed!(frames));
+      if (this.#full) {
+        this.#tellFull();
+        return;
+      }
+    }
+    const entries = parseFrame(frame);
+    if (!entries) return;
+    const out = new Map<string, RelayEntry[]>();
+    for (const entry of entries) {
+      const to = `m${entry.member}`;
+      const receiver = room.members[to];
+      if (to === tag || !receiver || !this.#relayedPair(sender, receiver)) continue;
+      if (!allowance.datagram(entry.data.length)) continue;
+      const list = out.get(to) ?? [];
+      list.push({ member: from, data: entry.data });
+      out.set(to, list);
+    }
+    for (const [to, list] of out) {
+      try {
+        this.#state.socket(to)?.send(buildFrame(list));
+      } catch {
+        // Gone: its close takes it out.
+      }
+    }
+  }
+
+  #tellFull(): void {
+    for (const s of this.#state.sockets()) trySend(s, { type: "relay", state: "full" });
+  }
+
   /** A member is out: the others hear it, its relay credentials are revoked. */
   async #leave(room: RoomRecord, tag: string): Promise<void> {
     delete room.members[tag];
     this.#budget.delete(tag);
+    this.#allowances.delete(tag);
+    this.#afterFull.delete(tag);
     await this.#save(room);
     for (const id of Object.keys(room.members)) trySend(this.#state.socket(id), { type: "left", id: tag });
     await this.#state.revoke?.(room.id, tag);
@@ -398,6 +522,7 @@ export class Room {
     await this.#state.revoke?.(room.id);
     await this.#state.publish(room.id, null);
     await this.#state.clear();
+    this.#cache = null;
   }
 
   /** The room's beat: closes when its time is up or nobody is left, else refreshes its listing. */

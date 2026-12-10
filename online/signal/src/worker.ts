@@ -6,7 +6,7 @@ import { DirectoryObject } from "./directory.ts";
 import { newRoomId, PROTOCOL, validRoomId } from "./ids.ts";
 import {
   addressKey, allowed, guestId, privacyOf, type RateLimit, seatsOf, stunServers, validCompat, validGuestKey,
-  validMode, validName, validStandIn,
+  validMode, validName, validSealKey, validStandIn,
 } from "./limits.ts";
 import { type IssueResult, RelayLedger, type RelayEnv, relayEnabled } from "./relay.ts";
 import { type ErrorReason, reject, Room, type RoomState, type Socket } from "./room.ts";
@@ -57,6 +57,11 @@ export interface Env extends RelayEnv {
   MIN_BUILD?: string;
   /** A short line the games show while paused or too old, such as where to read why. */
   NOTICE?: string;
+  /** The room's own relay (wsrelay.ts), a local proof of concept: "on" carries Private members'
+   * datagrams over their room sockets. Anything else, or unset, is off. */
+  WS_RELAY?: string;
+  /** Frames the rooms may relay each UTC day, all rooms together (default wsrelay.ts RELAY_DAILY_FRAMES). */
+  WS_RELAY_DAILY_FRAMES?: string;
 }
 declare const WebSocketPair: { new (): { 0: WebSocketLike; 1: WebSocketLike } };
 declare const WebSocketRequestResponsePair: { new (request: string, response: string): unknown } | undefined;
@@ -143,6 +148,7 @@ export function info(env: Env): {
 } {
   const features = ["public-games", "mesh"];
   if (ledgerOf(env)) features.push("relay");
+  if (env.WS_RELAY === "on") features.push("ws-relay");
   if (!env.ADDRESS_SECRET || paused(env)) features.length = 0; // not set up or paused: nothing works
   const answer: ReturnType<typeof info> = {
     type: "info", protocol: PROTOCOL, features, stun: stunServers(env.STUN), status: paused(env) ? "paused" : "on",
@@ -185,13 +191,22 @@ async function host(request: Request, url: URL, env: Env): Promise<Response> {
   if (!validCompat(compat) || !validMode(mode) || seats === null || privacy === null || !validStandIn(addr)) {
     return refused("bad-request");
   }
+  const key = sealKeyOf(url);
+  if (key === null) return refused("bad-request");
   for (let attempt = 0; attempt < HOST_ATTEMPTS; attempt++) {
     const id = newRoomId();
-    const query = new URLSearchParams({ id, name, compat, mode, seats: String(seats), privacy, address, guest, addr });
+    const query = new URLSearchParams({ id, name, compat, mode, seats: String(seats), privacy, address, guest, addr, key });
     const response = await env.ROOMS.get(env.ROOMS.idFromName(id)).fetch(new Request(`https://room/host?${query}`, request));
     if (response.status !== 409) return response;
   }
   return new Response("No free room id.\n", { status: 503 });
+}
+
+/** The member's relay key ("key"): "" when none was given, null when one was given that is not a key. */
+function sealKeyOf(url: URL): string | null {
+  const key = url.searchParams.get("key");
+  if (key === null || key === "") return "";
+  return validSealKey(key) ? key : null;
 }
 
 async function join(request: Request, url: URL, id: string, env: Env): Promise<Response> {
@@ -209,7 +224,9 @@ async function join(request: Request, url: URL, id: string, env: Env): Promise<R
   const addr = url.searchParams.get("addr");
   if (!validName(name)) return refused("bad-name");
   if (!validCompat(compat) || privacy === null || !validStandIn(addr)) return refused("bad-request");
-  const query = new URLSearchParams({ name, compat, privacy, address, guest, addr });
+  const key = sealKeyOf(url);
+  if (key === null) return refused("bad-request");
+  const query = new URLSearchParams({ name, compat, privacy, address, guest, addr, key });
   return env.ROOMS.get(env.ROOMS.idFromName(id)).fetch(new Request(`https://room/join?${query}`, request));
 }
 
@@ -265,7 +282,15 @@ export class RoomObject {
         return response.ok ? "listed" : "refused";
       },
     };
-    if (ledger) {
+    if (env.WS_RELAY === "on") {
+      state.relayed = async (frames) => {
+        const response = await directoryOf(env).fetch(new Request(`https://directory/relayed?frames=${frames}`, {
+          method: "POST",
+        }));
+        if (!response.ok) return false; // fails closed: no answer, no relay
+        return ((await response.json()) as { left?: boolean }).left === true;
+      };
+    } else if (ledger) {
       state.issue = async (room, member, address) => {
         const response = await ledger.fetch(new Request("https://relay/issue", {
           method: "POST",
@@ -295,6 +320,7 @@ export class RoomObject {
         address: asked.get("address") ?? "",
         guest: asked.get("guest") ?? "",
         addr: asked.get("addr") ?? "",
+        key: asked.get("key") ?? "",
       });
       if (opened === false) return new Response(null, { status: 409 });
       if (opened === "limit") return refused("limit");
@@ -316,6 +342,7 @@ export class RoomObject {
         address: asked.get("address") ?? "",
         guest,
         addr,
+        key: asked.get("key") ?? "",
       });
     }
     return upgraded(pair[0]);

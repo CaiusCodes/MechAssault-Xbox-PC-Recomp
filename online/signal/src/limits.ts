@@ -126,6 +126,11 @@ export function validGuestKey(key: string | null): key is string {
   return key !== null && /^[A-Za-z0-9_-]{43}$/.test(key);
 }
 
+/** A member's public key for the room's relay (net/relay_seal.h SealKey::PublicText): 32 bytes, base64url. */
+export function validSealKey(key: string | null): key is string {
+  return key !== null && /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(key);
+}
+
 /**
  * A player's guest id: the first 16 bytes of SHA-256(secret, "guest", key), hex. The game keeps its
  * key between runs and sends it with each connection (X-Online-Guest), so the same player has the

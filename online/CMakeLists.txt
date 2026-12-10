@@ -84,13 +84,14 @@ endif()
 # The shared library: signalling client, mesh session, privacy checks.
 add_library(recomp_online STATIC
 	net/privacy.cpp
+	net/relay_seal.cpp
 	net/signal_client.cpp
 	net/session.cpp
 	net/trust_store.cpp)
 target_include_directories(recomp_online PUBLIC net
 	${libdatachannel_SOURCE_DIR}/deps/json/single_include)
 target_compile_definitions(recomp_online PUBLIC ONLINE_RELAY_POLICY=${ONLINE_RELAY_POLICY})
-target_link_libraries(recomp_online PUBLIC LibDataChannel::LibDataChannelStatic)
+target_link_libraries(recomp_online PUBLIC LibDataChannel::LibDataChannelStatic MbedTLS::MbedTLS)
 if(WIN32)
 	target_link_libraries(recomp_online PRIVATE crypt32)
 endif()
@@ -116,3 +117,5 @@ endif()
 # Unit tests of the privacy checks (no network).
 add_executable(online_tests tests/privacy_test.cpp)
 target_link_libraries(online_tests PRIVATE recomp_online)
+add_executable(relay_seal_tests tests/relay_seal_test.cpp)
+target_link_libraries(relay_seal_tests PRIVATE recomp_online)
