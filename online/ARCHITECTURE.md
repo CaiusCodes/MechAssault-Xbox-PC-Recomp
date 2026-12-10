@@ -69,14 +69,15 @@ the same account shares them: it is not a second allowance. One Worker can serve
 compatibility id keeps their lists apart), which is simpler to run; separate accounts would be
 separate allowances, but each needs its own owner and upkeep.
 
-Room relay capacity on the Free plan (estimates from published limits, `tools/relay_capacity.py`;
-all pairs relayed, 20 updates a second, a quarter of the requests kept for matchmaking):
+Room relay capacity on the Free plan (estimates from published limits, `tools/relay_capacity.py
+--reserve 0.4`; all pairs relayed, 20 updates a second, the server's default budget of 60% of the
+requests, so 40% stay for matchmaking):
 
 | Players | Frames a second (batched) | Relayed match-hours a day, batched | Unbatched |
 | --- | --- | --- | --- |
-| 2 | 40 | 10.4 | 10.4 |
-| 4 | 80 | 5.2 | 1.7 |
-| 8 | 160 | 2.6 | 0.4 |
+| 2 | 40 | 8.3 | 8.3 |
+| 4 | 80 | 4.2 | 1.4 |
+| 8 | 160 | 2.1 | 0.3 (over one room's soft limit of 1,000 requests a second) |
 
 Batching (one frame per update, one entry per other member) is what makes 4 and 8 players
 possible; the session batches by itself.
