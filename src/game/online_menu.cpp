@@ -202,8 +202,9 @@ void LogTree(const char* what, uint32_t tree) {
         if (!mem::IsCommitted(w + 0x94)) break;
         const uint32_t n = R32(w + 0x24);
         names += "'" + (n && mem::IsCommitted(n) ? kernel::ReadCString(n, 40) : std::string("?")) + "'";
-        char extra[48];
-        std::snprintf(extra, sizeof(extra), "(id %u y %d link %08X) ", R32(w + 0x68), int(R32(w + 0x5C)), R32(w + 0x90));
+        char extra[96];
+        std::snprintf(extra, sizeof(extra), "(id %u x %d y %d state %u flags %X link %08X) ", R32(w + 0x68),
+                      int(R32(w + 0x58)), int(R32(w + 0x5C)), R32(w + 0x48), R32(w + 0x70), R32(w + 0x90));
         names += extra;
     }
     LOGI("online menu: %s: %s", what, names.c_str());
@@ -247,8 +248,9 @@ bool KeyAllowed(uint32_t id) {
     if (id >= 22 && id <= 48 && id != 32) return id != 30 && id != 34 && id != 37 && id != 43;  // not i l o u
     return false;
 }
-// the names of the keys a code never uses
-constexpr const char* kGreyKeys[] = {"0", "1", "i", "l", "o", "u", "Space", "Accents", "Shift", "Caps Lock"};
+// the names of the keys a code never uses, greyed out. Not '1' and '0', which only type nothing: greyed, they kept
+// the D-pad off the digit row altogether (2026-12-11: Up from the letters and Right from Done passed it by)
+constexpr const char* kGreyKeys[] = {"i", "l", "o", "u", "Space", "Accents", "Shift", "Caps Lock"};
 
 void DressKeyboard(X86Context& ctx, uint32_t kb) {
     const uint32_t tree = R32(kb + 0x64);
