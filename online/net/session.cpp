@@ -90,6 +90,10 @@ struct Session::Peer {
 	std::string id;
 	std::string name;
 	std::string addr;
+	// Reached through the room's relay: no WebRTC, datagrams sealed with `seal` (empty: no usable key).
+	bool relayed = false;
+	int number = 0;
+	std::shared_ptr<SealedPair> seal;
 	std::shared_ptr<Link> link;     // the newest connection
 	std::shared_ptr<Link> previous; // the open one the game uses while `link` connects
 	std::vector<Json> waiting;      // signals that came before this member's relay credentials
@@ -175,9 +179,94 @@ bool Session::Ready() const {
 	return mConfig.privacy == Privacy::Direct || !mRelayServers.empty();
 }
 
+namespace {
+
+
+// The room's relay frame format (signal/src/wsrelay.ts).
+constexpr uint8_t kFrameVersion = 1;
+constexpr size_t kFrameMaxEntries = 16;
+
+} // namespace
+
+void Session::RelayPeer(Peer &peer, const Json &member) {
+	peer.relayed = true;
+	peer.number = MemberNumber(peer.id);
+	peer.seal.reset();
+	const auto pub = ParseSealPublic(member.value("key", ""));
+	auto pair = mConfig.sealKey && pub ? SealedPair::Make(*mConfig.sealKey, *pub, mRoom, MemberNumber(mMe), peer.number)
+	                                   : std::nullopt;
+	if (pair)
+		peer.seal = std::make_shared<SealedPair>(std::move(*pair));
+	Log("member " + peer.id + " is reached through the room" + (peer.seal ? "" : ", but has no usable key: not reached"));
+}
+
+bool Session::QueueRelayed(Peer &peer, const std::byte *data, size_t size) {
+	if (!peer.seal || mRelayFull)
+		return false;
+	mRelayOut.emplace_back(peer.number, peer.seal->Seal(reinterpret_cast<const uint8_t *>(data), size));
+	++peer.messagesSent;
+	// One update of the game sends to every member: a frame goes once each relayed member has its datagram
+	// (the rest go at the next Tick, a few milliseconds later at most).
+	size_t relayedPeers = 0;
+	for (auto &[id, p] : mPeers)
+		relayedPeers += p.relayed && p.seal;
+	size_t distinct = 0;
+	for (size_t i = 0; i < mRelayOut.size(); ++i) {
+		bool seen = false;
+		for (size_t j = 0; j < i && !seen; ++j)
+			seen = mRelayOut[j].first == mRelayOut[i].first;
+		distinct += !seen;
+	}
+	if (distinct >= relayedPeers || mRelayOut.size() >= kFrameMaxEntries)
+		FlushRelayed();
+	return true;
+}
+
+void Session::FlushRelayed() {
+	if (mRelayOut.empty())
+		return;
+	std::vector<std::byte> frame{std::byte(kFrameVersion)};
+	for (auto &[number, sealed] : mRelayOut) {
+		const uint8_t head[4] = {uint8_t(number >> 8), uint8_t(number), uint8_t(sealed.size() >> 8), uint8_t(sealed.size())};
+		for (uint8_t b : head)
+			frame.push_back(std::byte(b));
+		for (uint8_t b : sealed)
+			frame.push_back(std::byte(b));
+	}
+	mRelayOut.clear();
+	mSignal.SendBinary(frame.data(), frame.size());
+}
+
+void Session::TakeRelayed(std::vector<std::pair<std::string, std::vector<std::byte>>> &out) {
+	while (auto frame = mSignal.NextFrame()) {
+		const auto *p = reinterpret_cast<const uint8_t *>(frame->data());
+		const size_t n = frame->size();
+		if (n < 1 || p[0] != kFrameVersion)
+			continue;
+		size_t at = 1;
+		while (at + 4 <= n) {
+			const int number = p[at] << 8 | p[at + 1];
+			const size_t length = size_t(p[at + 2]) << 8 | p[at + 3];
+			if (at + 4 + length > n)
+				break;
+			const std::string from = "m" + std::to_string(number);
+			auto it = mPeers.find(from);
+			if (it != mPeers.end() && it->second.relayed && it->second.seal) {
+				if (auto opened = it->second.seal->Open(p + at + 4, length); opened && opened->size() <= kMaxGameMessage) {
+					++it->second.messagesReceived;
+					out.emplace_back(from, std::vector<std::byte>(reinterpret_cast<const std::byte *>(opened->data()),
+					                                              reinterpret_cast<const std::byte *>(opened->data()) + opened->size()));
+				}
+			}
+			at += 4 + length;
+		}
+	}
+}
+
 void Session::Welcome(const Json &welcome) {
 	std::lock_guard lock(mMutex);
 	mMe = welcome.value("you", "");
+	mRoom = welcome.value("room", "");
 	if (mConfig.privacy == Privacy::Private && !kRelayPolicyBuilt && !mConfig.unsafeAllowStockPrivate) {
 		mStopped = true;
 		mFailure = "privacy: this build's ICE library has no relay-only mode";
@@ -194,7 +283,10 @@ void Session::Welcome(const Json &welcome) {
 		peer.id = id;
 		peer.name = member.value("name", "");
 		peer.addr = member.value("addr", "");
-		mOwedOffers.push_back(id);
+		if (member.value("via", "") == "relay")
+			RelayPeer(peer, member);
+		else
+			mOwedOffers.push_back(id);
 	}
 	if (Ready())
 		for (auto id : std::exchange(mOwedOffers, {}))
@@ -224,6 +316,8 @@ bool Session::Handle(const Json &message) {
 				peer.name = message.value("name", "");
 				peer.addr = message.value("addr", "");
 				Log("member " + id + " (" + peer.name + ") joined");
+				if (message.value("via", "") == "relay")
+					RelayPeer(peer, message);
 			}
 		} else if (type == "left") {
 			auto it = mPeers.find(message.value("id", ""));
@@ -233,6 +327,11 @@ bool Session::Handle(const Json &message) {
 				CloseLater(it->second.previous);
 				mPeers.erase(it);
 			}
+		} else if (type == "relay" && message.value("state", "") == "full") {
+			// the day's relay budget is spent: nothing more goes through the room
+			mRelayFull = true;
+			mRelayOut.clear();
+			Log("the room's relay is full for today: members reached through it are not");
 		} else if (type == "relay") {
 			Relay(message);
 		} else if (type == "signal") {
@@ -311,6 +410,17 @@ void Session::Relay(const Json &message) {
 
 void Session::Tick() {
 	Pump();
+	std::vector<std::pair<std::string, std::vector<std::byte>>> relayed;
+	DataCallback callback;
+	{
+		std::lock_guard lock(mMutex);
+		FlushRelayed();
+		TakeRelayed(relayed);
+		callback = mOnData;
+	}
+	if (callback)
+		for (auto &[from, data] : relayed)
+			callback(from, data.data(), data.size());
 	{
 		std::lock_guard lock(mMutex);
 		if (mConfig.privacy == Privacy::Private && !mRelayServers.empty() && !mStopped && !mRenewAsked &&
@@ -474,7 +584,7 @@ void Session::Signal(const std::string &from, const Json &data) {
 		const std::string type = data.value("type", "");
 		std::string sdp = data.value("sdp", "");
 		if (!mConfig.unsafeAllowNamedCandidates)
-			sdp = UsableRemoteSdp(sdp, mConfig.maxRemoteCandidates);
+			sdp = UsableRemoteSdp(sdp, mConfig.maxRemoteCandidates, mConfig.unsafeAllowLoopbackCandidates);
 		if (type == "offer") {
 			if (peer.link && gen < peer.link->gen)
 				return;
@@ -508,7 +618,7 @@ void Session::Signal(const std::string &from, const Json &data) {
 			return;
 		std::string line = data.value("candidate", "");
 		if (!mConfig.unsafeAllowNamedCandidates) {
-			if (!UsableRemoteCandidate(line)) {
+			if (!UsableRemoteCandidate(line, mConfig.unsafeAllowLoopbackCandidates)) {
 				Log("candidate from " + from + " not used: not a UDP address");
 				return;
 			}
@@ -607,6 +717,10 @@ size_t Session::Broadcast(const std::byte *data, size_t size) {
 	if (mStopped || size == 0 || size > kMaxGameMessage)
 		return 0;
 	for (auto &[id, peer] : mPeers) {
+		if (peer.relayed) {
+			sent += QueueRelayed(peer, data, size);
+			continue;
+		}
 		Link *link = peer.link && peer.link->open ? peer.link.get() : peer.previous && peer.previous->open ? peer.previous.get() : nullptr;
 		if (!link || !link->channel)
 			continue;
@@ -629,6 +743,8 @@ bool Session::Send(const std::string &to, const std::byte *data, size_t size) {
 	if (it == mPeers.end())
 		return false;
 	Peer &peer = it->second;
+	if (peer.relayed)
+		return QueueRelayed(peer, data, size);
 	Link *link = peer.link && peer.link->open ? peer.link.get() : peer.previous && peer.previous->open ? peer.previous.get() : nullptr;
 	if (!link || !link->channel)
 		return false;
@@ -647,7 +763,8 @@ std::vector<Member> Session::Members() {
 	std::vector<Member> members;
 	for (auto &[id, peer] : mPeers)
 		members.push_back({id, peer.name, peer.addr,
-		                   (peer.link && peer.link->open) || (peer.previous && peer.previous->open)});
+		                   (peer.relayed && peer.seal && !mRelayFull) || (peer.link && peer.link->open) ||
+		                       (peer.previous && peer.previous->open)});
 	return members;
 }
 
@@ -660,7 +777,8 @@ size_t Session::OpenPeers() {
 	std::lock_guard lock(mMutex);
 	size_t open = 0;
 	for (auto &[id, peer] : mPeers)
-		if ((peer.link && peer.link->open) || (peer.previous && peer.previous->open))
+		if ((peer.relayed && peer.seal && !mRelayFull) || (peer.link && peer.link->open) ||
+		    (peer.previous && peer.previous->open))
 			++open;
 	return open;
 }
@@ -675,6 +793,12 @@ std::vector<PeerReport> Session::Report() {
 		r.messagesSent = peer.messagesSent;
 		r.messagesReceived = peer.messagesReceived;
 		r.redials = peer.redials;
+		if (peer.relayed) {
+			r.open = peer.seal && !mRelayFull;
+			r.localType = r.remoteType = "room";
+			report.push_back(r);
+			continue;
+		}
 		Link *link = peer.link && peer.link->open ? peer.link.get() : peer.previous ? peer.previous.get() : peer.link.get();
 		if (link) {
 			r.gen = link->gen;

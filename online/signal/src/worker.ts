@@ -62,6 +62,9 @@ export interface Env extends RelayEnv {
   WS_RELAY?: string;
   /** Frames the rooms may relay each UTC day, all rooms together (default wsrelay.ts RELAY_DAILY_FRAMES). */
   WS_RELAY_DAILY_FRAMES?: string;
+  /** "allow" passes Direct members' loopback candidates, for the local tests whose players all use
+   * 127.0.0.1. Never set on a deployed server. */
+  LOCAL_TEST_LOOPBACK?: string;
 }
 declare const WebSocketPair: { new (): { 0: WebSocketLike; 1: WebSocketLike } };
 declare const WebSocketRequestResponsePair: { new (request: string, response: string): unknown } | undefined;
@@ -282,6 +285,7 @@ export class RoomObject {
         return response.ok ? "listed" : "refused";
       },
     };
+    state.allowLoopback = env.LOCAL_TEST_LOOPBACK === "allow";
     if (env.WS_RELAY === "on") {
       state.relayed = async (frames) => {
         const response = await directoryOf(env).fetch(new Request(`https://directory/relayed?frames=${frames}`, {

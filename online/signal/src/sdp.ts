@@ -57,9 +57,9 @@ function neverV4(a: number[]): boolean {
  * their own PC or a whole network, so the room passes none (the game refuses them too:
  * online/net/privacy.cpp NeverAPeer). Private and link-local addresses pass: players on one LAN.
  */
-export function neverAPeer(address: string): boolean {
+export function neverAPeer(address: string, allowLoopback = false): boolean {
   const v4 = v4Bytes(address);
-  if (v4) return neverV4(v4);
+  if (v4) return !(allowLoopback && v4[0] === 127) && neverV4(v4);
   const b = ipv6Bytes(address);
   if (!b) return true;
   if (b.slice(0, 10).every((x) => x === 0) && ((b[10] === 255 && b[11] === 255) || (b[10] === 0 && b[11] === 0))) {
@@ -77,16 +77,16 @@ function candidateAddress(line: string): string | null {
 }
 
 /** A Direct member's signal without candidates at addresses no peer can be at, or null when it was one. */
-export function withoutNeverPeers(signal: Signal): Signal | null {
+export function withoutNeverPeers(signal: Signal, allowLoopback = false): Signal | null {
   if (signal.kind === "candidate") {
     const address = candidateAddress(signal.candidate);
-    return address !== null && neverAPeer(address) ? null : signal;
+    return address !== null && neverAPeer(address, allowLoopback) ? null : signal;
   }
   const eol = signal.sdp.includes("\r\n") ? "\r\n" : "\n";
   const kept = signal.sdp.split(/\r?\n/).filter((line) => {
     if (!line.startsWith("a=candidate:")) return true;
     const address = candidateAddress(line);
-    return address === null || !neverAPeer(address);
+    return address === null || !neverAPeer(address, allowLoopback);
   });
   return { ...signal, sdp: kept.join(eol) };
 }

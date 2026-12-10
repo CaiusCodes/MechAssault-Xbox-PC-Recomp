@@ -12,6 +12,7 @@
 #pragma once
 
 #include "privacy.h"
+#include "relay_seal.h"
 #include "signal_client.h"
 
 #include <chrono>
@@ -45,10 +46,15 @@ struct SessionConfig {
 	// Called from libdatachannel's threads whenever something waits for Tick (data in, a connection
 	// opened): a game's network thread can sleep until then. Quick, and it calls nothing here.
 	std::function<void()> wake;
+	// This member's key for the room's relay (relay_seal.h), whose public half went with host or join.
+	// Members the room says to reach "via relay" get no WebRTC connection: their datagrams are sealed
+	// and go through the room's socket. Without a key, such a member cannot be reached.
+	std::shared_ptr<const SealKey> sealKey;
 
 	// The leak test's negative controls only. A game never sets these.
 	bool unsafeAllowStockPrivate = false;   // Private on a build without the relay policy
 	bool unsafeAllowNamedCandidates = false; // let peers' candidate names be looked up
+	bool unsafeAllowLoopbackCandidates = false; // every test player on 127.0.0.1
 };
 
 // Another member of the game: its tag in the room, nickname and stand-in address (signal/src/limits.ts
@@ -130,6 +136,12 @@ private:
 	void CloseWaiting();
 	void Log(std::string line);
 	static bool ValidTag(const std::string &id);
+	// The room's relay: a member to reach through it, a sealed datagram queued for it, the frame sent,
+	// and the frames that came in handed to OnData.
+	void RelayPeer(Peer &peer, const Json &member);
+	bool QueueRelayed(Peer &peer, const std::byte *data, size_t size);
+	void FlushRelayed();
+	void TakeRelayed(std::vector<std::pair<std::string, std::vector<std::byte>>> &out);
 
 	SignalClient &mSignal;
 	SessionConfig mConfig;
@@ -141,6 +153,10 @@ private:
 	Clock::time_point mRenewAt{};
 	bool mRenewAsked = false;
 	bool mStopped = false;
+	std::string mRoom;
+	bool mRelayFull = false;
+	// Sealed datagrams for members reached through the room, waiting to go as one frame.
+	std::vector<std::pair<int, std::vector<uint8_t>>> mRelayOut;
 	std::string mFailure;
 	std::vector<std::string> mLog;
 	DataCallback mOnData;

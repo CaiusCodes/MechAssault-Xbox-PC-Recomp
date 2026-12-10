@@ -287,6 +287,21 @@ test("no candidate at an address no peer can be at passes, from a Direct or a Pr
   }
 });
 
+test("the local tests' switch passes Direct members' loopback candidates, and nothing else it would refuse", async () => {
+  const s = server({ LOCAL_TEST_LOOPBACK: "allow" } as never);
+  const { host, id } = await game(s, { privacy: "direct" });
+  const guest = await connect(s.env, joinPath(id, { privacy: "direct" }));
+  const loop = "candidate:4 1 UDP 2122317821 127.0.0.1 5000 typ host";
+  await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate: loop, mid: "0", gen: 0 } });
+  assert.equal(host.last().data.candidate, loop);
+  const before = host.heard().length;
+  for (const address of ["0.0.0.0", "224.0.0.251", "::1"]) {
+    const candidate = `candidate:4 1 UDP 2122317821 ${address} 5000 typ host`;
+    await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate, mid: "0", gen: 0 } });
+  }
+  assert.equal(host.heard().length, before);
+});
+
 test("a full game, another version or an unknown id is refused before the socket is accepted", async () => {
   const s = server();
   const { id } = await game(s, { seats: "2" });

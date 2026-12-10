@@ -7,7 +7,7 @@
 //               [--expect N] [--seconds S] [--rate 20] [--size 38] [--fire-size 69] [--fire-every 4]
 //               [--ports 52000-52099] [--stun stun:host:port] [--redial-after S] [--room-file PATH]
 //               [--linger S] [--give-up S] [--bind ADDRESS] [--rtc-log verbose|debug|info|warning]
-//               [--trace FILE] [--unsafe-stock] [--unsafe-names]
+//               [--trace FILE] [--unsafe-stock] [--unsafe-names] [--unsafe-loopback] [--build N]
 //
 // --trace replays a game's own send times and sizes ("seconds size" per line, from XBE_NETLOG=2),
 // looping it, in place of the fixed --rate and --size.
@@ -60,6 +60,7 @@ void Say(const char *format, const std::string &text) {
 }
 
 bool Parse(int argc, char **argv, Options &o) {
+	o.identity.build = 1; // as the current game (GameInfo::online_build); the server turns away older builds
 	for (int i = 1; i < argc; ++i) {
 		std::string a = argv[i];
 		auto next = [&]() -> std::string { return i + 1 < argc ? argv[++i] : ""; };
@@ -104,6 +105,7 @@ bool Parse(int argc, char **argv, Options &o) {
 		else if (a == "--server-stun") o.serverStun = true; // Direct: the STUN servers /v1/info lists
 		else if (a == "--info") o.info = true;
 		else if (a == "--guest") o.identity.guestKey = next();
+		else if (a == "--build") o.identity.build = std::atoi(next().c_str());
 		else if (a == "--ports") {
 			unsigned b = 0, e = 0;
 			std::sscanf(next().c_str(), "%u-%u", &b, &e);
@@ -111,6 +113,7 @@ bool Parse(int argc, char **argv, Options &o) {
 			o.session.portEnd = uint16_t(e ? e : b);
 		} else if (a == "--unsafe-stock") o.session.unsafeAllowStockPrivate = true;
 		else if (a == "--unsafe-names") o.session.unsafeAllowNamedCandidates = true;
+		else if (a == "--unsafe-loopback") o.session.unsafeAllowLoopbackCandidates = true;
 		else {
 			Say("online_peer: unknown option %s\n", a);
 			return false;
@@ -183,11 +186,15 @@ int main(int argc, char **argv) {
 	}
 
 	const std::string base = o.server + "/" + kProtocol;
+	// a key for the room's relay (relay_seal.h): members the room says to reach through it are sealed with it
+	if (auto key = SealKey::Generate())
+		o.session.sealKey = std::make_shared<const SealKey>(*key);
+	const std::string key = o.session.sealKey ? "&key=" + o.session.sealKey->PublicText() : "";
 	std::string url = o.host ? base + "/host?name=" + UrlEncode(o.name) + "&compat=" + UrlEncode(o.compat) +
 	                               "&mode=" + UrlEncode(o.mode) + "&seats=" + std::to_string(o.seats) +
-	                               "&privacy=" + o.privacy + "&addr=" + NewStandIn()
+	                               "&privacy=" + o.privacy + "&addr=" + NewStandIn() + key
 	                         : base + "/join/" + UrlEncode(o.join) + "?name=" + UrlEncode(o.name) +
-	                               "&compat=" + UrlEncode(o.compat) + "&privacy=" + o.privacy + "&addr=" + NewStandIn();
+	                               "&compat=" + UrlEncode(o.compat) + "&privacy=" + o.privacy + "&addr=" + NewStandIn() + key;
 	SignalClient signal(url, o.identity);
 	auto first = signal.Next(seconds(10));
 	if (!first || (first->value("type", "") != "hosted" && first->value("type", "") != "welcome")) {

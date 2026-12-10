@@ -58,6 +58,8 @@ export interface RoomState {
   /** The room's own relay (wsrelay.ts): counts frames against the account's daily relay budget and
    * says whether any is left. Absent: the room's relay is off. */
   relayed?(frames: number): Promise<boolean>;
+  /** Passes Direct members' 127.0.0.0/8 candidates: the local tests only (LOCAL_TEST_LOOPBACK). */
+  allowLoopback?: boolean;
 }
 
 interface Member {
@@ -384,7 +386,7 @@ export class Room {
       if (!this.#spend(tag)) return;
       const signal = parseSignal(parsed.data);
       if (!signal) return;
-      const data = member.privacy === "private" ? forPrivate(signal) : withoutNeverPeers(signal);
+      const data = member.privacy === "private" ? forPrivate(signal) : withoutNeverPeers(signal, this.#state.allowLoopback);
       if (data) trySend(this.#state.socket(to), { type: "signal", from: tag, data });
     } else if (parsed.type === "relay") {
       if (this.#wsRelay) return;

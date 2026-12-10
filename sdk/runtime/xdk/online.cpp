@@ -15,6 +15,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cstdlib>
 #include <cstring>
 #include <deque>
 #include <filesystem>
@@ -267,6 +268,7 @@ void OnData(const std::string& from, const std::byte* data, size_t size) {
 struct Room {
     std::unique_ptr<SignalClient> signal;
     std::shared_ptr<Session> session;
+    std::shared_ptr<const SealKey> seal;  // this member's key for the room's relay (relay_seal.h)
     bool host = false;
     std::string id;  // the joined game's room
     Clock::time_point opened{}, searched{}, announced{};
@@ -392,9 +394,21 @@ void Close(Room& room, const char* why) {
     room = Room{};
 }
 
+// XBE_ONLINE_PRIVATE=1, a test hook of the room relay's proof of concept (not a player setting): this copy joins as
+// a Private member, reached through the room (signal/src/wsrelay.ts) and never by WebRTC. With a server whose relay
+// is off it connects to nobody, as Private never falls back to Direct. Off by default
+bool PrivateTest() {
+    static const bool on = [] {
+        const char* v = std::getenv("XBE_ONLINE_PRIVATE");
+        return v && std::strcmp(v, "1") == 0;
+    }();
+    return on;
+}
+
 void Open(Room& room, bool host, const std::string& id) {
     const char* compat = Compat();
     if (!compat) return;
+    if (auto key = SealKey::Generate()) room.seal = std::make_shared<const SealKey>(*key);
     std::string addr;
     {
         std::lock_guard<std::mutex> lock(g_lock);
@@ -403,7 +417,8 @@ void Open(Room& room, bool host, const std::string& id) {
     // the server's nickname for the player, which no game shows (the title's own name for it travels in its
     // datagrams), and Direct Connection: the only one while the server has no relay
     std::string url = Server() + (host ? "/v1/host?mode=system-link&seats=8&" : "/v1/join/" + UrlEncode(id) + "?") +
-                      "name=Player&compat=" + UrlEncode(compat) + "&privacy=direct&addr=" + addr;
+                      "name=Player&compat=" + UrlEncode(compat) + (PrivateTest() ? "&privacy=private" : "&privacy=direct") +
+                      "&addr=" + addr + (room.seal ? "&key=" + room.seal->PublicText() : "");
     room.signal = std::make_unique<SignalClient>(url, Identity(), Wake);
     room.host = host;
     room.id = id;
@@ -430,9 +445,10 @@ bool Service(Room& room, const Info& info) {
             }
             if (type != "hosted" && type != "welcome") continue;
             SessionConfig config;
-            config.privacy = Privacy::Direct;
+            config.privacy = PrivateTest() ? Privacy::Private : Privacy::Direct;
             config.stunServers = info.stun;
             config.wake = Wake;
+            config.sealKey = room.seal;
             room.session = Session::Create(*room.signal, config, *m);
             room.session->OnData(OnData);
             std::lock_guard<std::mutex> lock(g_lock);
@@ -569,7 +585,8 @@ void Start() {
     std::call_once(once, [] {
         {
             std::lock_guard<std::recursive_mutex> ui(app::UiLock());
-            g_direct = app::Get().online_direct;
+            // the test hook sends no address anywhere, so it needs no Direct Connection warning
+            g_direct = app::Get().online_direct || PrivateTest();
         }
         {
             std::lock_guard<std::mutex> lock(g_lock);

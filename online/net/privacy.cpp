@@ -212,10 +212,10 @@ std::string RelayOnlySdp(const std::string &sdp) {
 	return out;
 }
 
-bool NeverAPeer(const std::string &address) {
+bool NeverAPeer(const std::string &address, bool allowLoopback) {
 	uint8_t a[16] = {};
 	if (ParseV4(address, a))
-		return NeverAPeerV4(a);
+		return !(allowLoopback && a[0] == 127) && NeverAPeerV4(a);
 	if (!ParseV6(address, a))
 		return true; // not an address at all
 	bool zero_prefix = true;
@@ -232,21 +232,21 @@ bool NeverAPeer(const std::string &address) {
 	return a[0] == 0xFF; // multicast
 }
 
-std::optional<std::string> UsableRemoteCandidate(const std::string &line) {
+std::optional<std::string> UsableRemoteCandidate(const std::string &line, bool allowLoopback) {
 	auto f = CandidateFields(line, nullptr);
 	if (f.empty())
 		return std::nullopt;
 	std::string transport = f[2];
 	for (char &c : transport)
 		c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-	if (transport != "UDP" || !(Ipv4(f[4]) || Ipv6(f[4])) || NeverAPeer(f[4]))
+	if (transport != "UDP" || !(Ipv4(f[4]) || Ipv6(f[4])) || NeverAPeer(f[4], allowLoopback))
 		return std::nullopt;
 	if (!AllDigits(f[5], 5) || std::atoi(f[5].c_str()) == 0 || std::atoi(f[5].c_str()) > 65535)
 		return std::nullopt;
 	return line;
 }
 
-std::string UsableRemoteSdp(const std::string &sdp, size_t maxCandidates) {
+std::string UsableRemoteSdp(const std::string &sdp, size_t maxCandidates, bool allowLoopback) {
 	const std::string eol = sdp.find("\r\n") != std::string::npos ? "\r\n" : "\n";
 	std::string out;
 	size_t kept = 0;
@@ -256,7 +256,7 @@ std::string UsableRemoteSdp(const std::string &sdp, size_t maxCandidates) {
 		while (!line.empty() && line.back() == '\r')
 			line.pop_back();
 		if (line.rfind("a=candidate:", 0) == 0) {
-			if (kept >= maxCandidates || !UsableRemoteCandidate(line))
+			if (kept >= maxCandidates || !UsableRemoteCandidate(line, allowLoopback))
 				continue;
 			++kept;
 		}

@@ -33,14 +33,15 @@ bool SdpRelayOnly(const std::string &sdp);
 // A peer's candidate the transport may use: UDP, with an IP address rather than a name. A name would
 // make this PC look it up, and the lookup reaches a DNS server the peer may run, which learns this
 // player's resolver (and, through EDNS client subnet, often their network). Nothing otherwise.
-std::optional<std::string> UsableRemoteCandidate(const std::string &line);
+// allowLoopback: the local tests only (every test player on 127.0.0.1); a game never sets it.
+std::optional<std::string> UsableRemoteCandidate(const std::string &line, bool allowLoopback = false);
 
 // An address no peer can be at (unspecified, loopback, multicast, reserved or broadcast, also as IPv4-mapped IPv6),
 // or not an address: a candidate naming one is not used (UsableRemoteCandidate).
-bool NeverAPeer(const std::string &address);
+bool NeverAPeer(const std::string &address, bool allowLoopback = false);
 
 // A peer's description with its unusable candidates taken out and at most maxCandidates left.
-std::string UsableRemoteSdp(const std::string &sdp, size_t maxCandidates);
+std::string UsableRemoteSdp(const std::string &sdp, size_t maxCandidates, bool allowLoopback = false);
 
 // Whether this build's libjuice has the relay policy (online/patches): without it, Private mode
 // would still send connectivity checks from the PC's own address, so it is refused.

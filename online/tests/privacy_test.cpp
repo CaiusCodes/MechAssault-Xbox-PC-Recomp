@@ -72,6 +72,10 @@ int main() {
 		CHECK(NeverAPeer(never));
 		CHECK(!UsableRemoteCandidate(std::string("candidate:4 1 UDP 2122317821 ") + never + " 5000 typ host"));
 	}
+	// the local tests' allowance: loopback IPv4 only, nothing else
+	CHECK(!NeverAPeer("127.0.0.1", true));
+	CHECK(UsableRemoteCandidate("candidate:4 1 UDP 2122317821 127.0.0.1 5000 typ host", true));
+	CHECK(NeverAPeer("0.0.0.0", true) && NeverAPeer("::1", true) && NeverAPeer("224.0.0.1", true));
 	// ordinary, private and link-local addresses stay usable (two players on one LAN)
 	for (const char *peer : {"1.2.3.4", "10.0.0.1", "172.16.5.4", "192.168.8.20", "169.254.3.3", "100.64.0.1",
 	                         "223.255.255.254", "2001:db8::1", "fe80::1c2b:3a4d", "fd00::5", "::ffff:192.168.1.2",
