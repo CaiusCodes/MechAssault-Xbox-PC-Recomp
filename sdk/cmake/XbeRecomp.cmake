@@ -28,6 +28,23 @@ set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-3.4.16 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(zydis tomlplusplus imgui SDL3)
 
+# mechassault-recomp patch: exploit mitigations for the executable, which holds the runtime and the network code (the
+# game code DLL is built on the player's PC without a C runtime and is left as it was). Control Flow Guard checks the
+# executable's and SDL's indirect calls, /cetcompat lets Windows keep a hardware shadow stack of return addresses on CPUs
+# with CET, and stack cookies catch a local buffer overrun before its function returns. ASLR (with high entropy) and DEP
+# are lld-link's defaults. The flags are clang's own (-Xclang -cfguard is what clang-cl's /guard:cf passes), as this
+# builds with the GNU-style driver.
+option(XBE_HARDEN "Build the executable with Control Flow Guard, CET compatibility and stack cookies" ON)
+set(XBE_HARDEN_COMPILE "")
+set(XBE_HARDEN_LINK "")
+if(WIN32 AND XBE_HARDEN)
+    set(XBE_HARDEN_COMPILE -fstack-protector-strong "SHELL:-Xclang -cfguard")
+    set(XBE_HARDEN_LINK -Wl,/guard:cf -Wl,/cetcompat -Wl,/dynamicbase -Wl,/highentropyva -Wl,/nxcompat)
+    if(TARGET SDL3-static)
+        target_compile_options(SDL3-static PRIVATE ${XBE_HARDEN_COMPILE})
+    endif()
+endif()
+
 # What the game needs to build its code on the player's PC (runtime/app/game_code.cpp), beside the executables: the
 # recompiler, clang and lld from the toolchain building this, the game's configs, the XDK layouts they include and the
 # headers the generated code includes
@@ -164,6 +181,8 @@ function(add_xbe_image target xbe config partitions game_dir)
     # mechassault-recomp patch: the debug directory names the .pdb alone, not the build machine's full path (the
     # builder's user folder ended up in released executables)
     target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/delayload:${target}.dll -Wl,/pdbaltpath:%_PDB%)
+    target_compile_options(${target} PRIVATE ${XBE_HARDEN_COMPILE})
+    target_link_options(${target} PRIVATE ${XBE_HARDEN_LINK})
 
     # without a C runtime: the executable passes on what the code calls
     add_library(${target}_code SHARED ${GEN_SOURCES})
