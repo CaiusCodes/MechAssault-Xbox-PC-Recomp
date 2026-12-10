@@ -54,6 +54,13 @@ if(MECHASSAULT_ONLINE AND (WIN32 OR MECHASSAULT_ONLINE_LINUX))
     add_subdirectory(online EXCLUDE_FROM_ALL)
     target_link_libraries(MechAssault PRIVATE recomp_online)
     target_compile_definitions(MechAssault PRIVATE XBE_ONLINE=1)
+    # the network libraries read what peers and the server send: the same stack cookies and Control Flow Guard checks
+    # as the executable they are linked into (XBE_HARDEN, sdk/cmake/XbeRecomp.cmake)
+    foreach(lib recomp_online datachannel-static juice-static usrsctp mbedtls mbedx509 mbedcrypto everest p256m)
+        if(TARGET ${lib} AND XBE_HARDEN_COMPILE)
+            target_compile_options(${lib} PRIVATE ${XBE_HARDEN_COMPILE})
+        endif()
+    endforeach()
 endif()
 
 # mechassault-recomp: the version (VERSION) and commit, shown small in the menus' corner (app/overlay.cpp)
