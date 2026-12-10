@@ -60,6 +60,7 @@ bool TakeTurnEnd(uint32_t mech, float& view);  // src/game/twist_snap.cpp
 namespace mechassault {
 
 void OnWheel(int delta);  // keyboard_pad.cpp: the wheel as d-pad presses
+void OnChar(uint32_t c);  // keyboard_pad.cpp: a typed character, while the game's keyboard asks for a pass code
 void BindingsMenu();      // keyboard_pad.cpp
 
 // settings.toml: mouse_aim, mouse_sensitivity (percent; 100 = 0.05 degrees per count), mouse_invert_y
@@ -456,6 +457,9 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
             break;
         case WM_MOUSEWHEEL:
             OnWheel(GET_WHEEL_DELTA_WPARAM(wp));  // d-pad presses (keyboard_pad.cpp); ImGui has had it already
+            break;
+        case WM_CHAR:
+            if (!app::MenuOpen()) OnChar(uint32_t(wp));  // typing a pass code (keyboard_pad.cpp)
             break;
         case WM_KILLFOCUS:
         case WM_DESTROY:

@@ -2,6 +2,10 @@
 // ends the game's room and its peer connections; the title's threads only note what they want and send on connections
 // already open, so they never wait on the network. Builds without the transport (XBE_ONLINE unset, the Linux build
 // for now) never offer Online Play.
+//
+// By invitation only (j, 2026-12-10): no list of games. A host's room gets a code from the server (HostCode), which
+// the game's own Staging screen shows; a player types it in the game's own keyboard screen (LookUp), the room found is
+// the one game their System Link search sees, and the title joins it as it would a LAN game.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -48,7 +52,6 @@ constexpr const char* kDefaultServer = "";
 std::atomic<bool> g_chosen{false};
 std::atomic<bool> g_direct{false};    // Settings::online_direct, read once and kept by MenuRows
 std::atomic<int> g_asking{0};         // the warning's number while it waits for an answer
-std::atomic<int> g_asks{0};
 std::atomic<bool> g_declined{false};  // "Not now", until the player next chooses Online Play
 
 std::string Server() {
@@ -75,16 +78,22 @@ const char* Compat() { return app::kGame.online_compat ? app::kGame.online_compa
 constexpr const char* kWarning =
     "Online Play connects you straight to the other players in each game you host or join (Direct Connection). "
     "Every player in that game can see your IP address, and you can see theirs. With it someone can tell roughly "
-    "where you are (your town or internet provider) and could try to flood your connection. Play with people you "
-    "trust. A Private Connection that hides your address is not available yet.";
+    "where you are (your town or internet provider) and could try to flood your connection. Only give your game's "
+    "code to people you trust.";
+
+std::atomic<int> g_service{int(ServiceState::Unknown)};  // what the server said last (AskInfo)
 
 #if XBE_ONLINE
 
-// the games list, while the title searches: each costs two of the free plan's 100,000 requests a day (the Worker's
-// and its directory's), so a player searching for an hour uses 1,440
-constexpr auto kListEvery = std::chrono::seconds(5);
+// a code's lookup (GET /v1/rooms/<code>): again while its room has no announcement yet, a few times at most (the
+// server allows an address 10 a minute)
+constexpr auto kLookAgain = std::chrono::seconds(3);
+constexpr int kLookTries = 6;
+constexpr auto kLookRefresh = std::chrono::seconds(15);    // a room found: looked up again this often while searched
+constexpr auto kServerWithin = std::chrono::seconds(8);    // the server not answering by then: a failed lookup
 constexpr auto kSearchFor = std::chrono::seconds(6);       // a search goes on this long after the title's last one
 constexpr auto kAnnounceEvery = std::chrono::seconds(10);  // the server's BEACON_SPACING_MS
+constexpr auto kAnswerWithin = std::chrono::seconds(3);    // a host's game that answers no search by then takes nobody
 constexpr auto kOpenWithin = std::chrono::seconds(15);     // a room that does not open by then is given up
 constexpr auto kIdleLeave = std::chrono::seconds(60);      // a joined game the title sends nothing to is left
 constexpr auto kWaitFor = std::chrono::seconds(5);         // a datagram held for a peer whose connection opens
@@ -98,10 +107,9 @@ constexpr auto kInfoEvery = std::chrono::minutes(5);  // the server's switch (As
 // each datagram between players: its source and destination ports (the title's own numbers, big endian), then the
 // title's bytes
 constexpr int kHeader = 4;
-constexpr size_t kMaxListed = 64;
 const uint32_t kAsker = htonl(0x0AFFFF00);  // 10.255.255.0: who a host's own search for its announcement comes from
 
-struct Game {  // a listed game
+struct Game {  // the game a code found
     std::string id;
     uint32_t addr = 0;  // its host's stand-in, network order
     uint16_t port = 0;  // its announcement's port
@@ -118,12 +126,18 @@ std::mutex g_lock;  // everything below
 std::condition_variable g_wake;
 uint32_t g_standin = 0;
 std::string g_standin_text;
-std::vector<Game> g_games;
-Clock::time_point g_listed_at{}, g_searched_at{};
-std::unordered_map<std::string, Clock::time_point> g_refused;  // room id -> when it refused this PC
+std::vector<Game> g_games;  // the room the player's code found (one at most): what the title's searches see
+Clock::time_point g_searched_at{};
+std::unordered_map<std::string, Clock::time_point> g_refused;  // room code -> when it refused this PC
+std::string g_code;            // the code the player typed (LookUp), "" for none
+Lookup g_lookup = Lookup::None;
+int g_look_tries = 0;
+Clock::time_point g_look_next{}, g_look_asked{};
+std::string g_host_code;       // the code of the room this PC hosts, once the server gave one
+Clock::time_point g_announced_at{};  // the host's game last announced its game (answering a search)
 bool g_hosting = false;  // the title hosts (Hosting)
 bool g_left = false;     // the title left the game it joined (Left)
-std::string g_join;      // the listed game the title sent to while in none: its room, to join
+std::string g_join;      // the code's game the title sent to while in none: its room, to join
 std::deque<Waiting> g_waiting;
 std::shared_ptr<Session> g_session;                   // the room's connections while in one
 std::unordered_map<uint32_t, std::string> g_routes;  // a member's stand-in -> its tag in the room
@@ -268,12 +282,12 @@ void OnData(const std::string& from, const std::byte* data, size_t size) {
 struct Room {
     std::unique_ptr<SignalClient> signal;
     std::shared_ptr<Session> session;
-    std::shared_ptr<const SealKey> seal;  // this member's key for the room's relay (relay_seal.h)
     bool host = false;
     std::string id;  // the joined game's room
     Clock::time_point opened{}, searched{}, announced{};
-    std::vector<uint8_t> listed;  // the announcement last listed, fitted to a fixed search (Listable)
+    std::vector<uint8_t> listed;  // the announcement last given the room, fitted to a fixed search
     std::vector<uint8_t> search;  // this room's own search, asked of its own game
+    std::string phase = "lobby";  // what the room was last told of the host's game (takes players or not)
 };
 
 struct Info {
@@ -301,7 +315,10 @@ void AskInfo(Info& info, bool in_room) {
     info.asked = now;
     auto answer = Snapshot(Server() + "/v1/info", std::chrono::seconds(5), Identity());
     if (!answer) {
-        if (!info.known) Status("Can't reach the Online Play server");
+        if (!info.known) {
+            Status("Can't reach the Online Play server");
+            g_service = int(ServiceState::Unreachable);
+        }
         return;
     }
     Info fresh;
@@ -309,7 +326,7 @@ void AskInfo(Info& info, bool in_room) {
     fresh.known = true;
     if ((*answer)["features"].is_array())
         for (const auto& f : (*answer)["features"])
-            if (f.is_string() && f.get<std::string>() == "public-games") fresh.ready = true;
+            if (f.is_string() && f.get<std::string>() == "codes") fresh.ready = true;
     if ((*answer)["stun"].is_array())
         for (const auto& s : (*answer)["stun"])
             if (s.is_string()) fresh.stun.push_back(s.get<std::string>());
@@ -326,42 +343,71 @@ void AskInfo(Info& info, bool in_room) {
     } else if (!fresh.ready) {
         Status("The Online Play server is not set up yet");
     }
+    g_service = int(fresh.ready ? ServiceState::Ready : paused ? ServiceState::Paused
+                    : app::kGame.online_build < min_build ? ServiceState::Update : ServiceState::Unreachable);
     if (info.ready != fresh.ready || !info.known)
         LOGI("online: the server %s", fresh.ready ? "is on" : paused ? "is paused" : "is not open to this build");
     info = std::move(fresh);
 }
 
-// the games list for the title's search
-void List() {
+// what a lookup's refusal means for the player (the game's own message for each: src/game/online_menu.cpp)
+Lookup LookupOf(const std::string& reason) {
+    if (reason == "no-room") return Lookup::NoRoom;
+    if (reason == "closed" || reason == "expired") return Lookup::Closed;
+    if (reason == "full") return Lookup::Full;
+    if (reason == "started") return Lookup::Started;
+    if (reason == "version") return Lookup::Version;
+    if (reason == "limit") return Lookup::Limit;
+    if (reason == "paused") return Lookup::Paused;
+    if (reason == "update") return Lookup::Update;
+    return Lookup::Failed;
+}
+
+// the room of the player's code (GET /v1/rooms/<code>): the one game the title's searches see once its host's game
+// has announced it
+void Look(const std::string& code) {
     const char* compat = Compat();
     if (!compat) return;
-    auto answer = Snapshot(Server() + "/v1/games?compat=" + UrlEncode(compat), std::chrono::seconds(4), Identity());
-    std::vector<Game> games;
-    if (answer && (*answer)["games"].is_array()) {
-        for (const auto& g : (*answer)["games"]) {
-            if (games.size() == kMaxListed || !g.is_object() || !g["beacon"].is_object()) continue;
-            Game game;
-            game.id = g.value("id", "");
-            game.addr = Parse(g.value("addr", ""));
-            game.port = uint16_t(g["beacon"].value("port", 0));
-            if (game.id.empty() || !game.addr || !game.port ||
-                !FromBase64Url(g["beacon"].value("data", ""), game.announcement) || game.announcement.empty())
-                continue;
-            games.push_back(std::move(game));
+    auto answer = Snapshot(Server() + "/v1/rooms/" + UrlEncode(code) + "?compat=" + UrlEncode(compat),
+                           std::chrono::seconds(4), Identity());
+    Game game;
+    std::string reason;
+    if (!answer) {
+        reason = "unreachable";
+    } else if (answer->value("type", "") == "room" && (*answer)["room"].is_object()) {
+        const Json& r = (*answer)["room"];
+        game.id = r.value("id", "");
+        game.addr = Parse(r.value("addr", ""));
+        if (r["beacon"].is_object()) {
+            game.port = uint16_t(r["beacon"].value("port", 0));
+            if (!FromBase64Url(r["beacon"].value("data", ""), game.announcement)) game.announcement.clear();
         }
+        if (game.id != code || !game.addr) reason = "bad-answer";
+    } else {
+        reason = answer->value("reason", "bad-answer");
     }
     std::lock_guard<std::mutex> lock(g_lock);
-    g_listed_at = Clock::now();
-    if (!answer) {
-        g_status = "Can't reach the Online Play server";
-        return;
+    if (code != g_code) return;  // the player gave up or typed another meanwhile
+    const auto now = Clock::now();
+    g_look_tries++;
+    if (reason.empty() && (!game.port || game.announcement.empty() || game.addr == g_standin)) {
+        // its host's game has not announced it yet: again shortly, a few times
+        g_games.clear();
+        g_lookup = g_look_tries >= kLookTries ? Lookup::NoAnswer : Lookup::Waiting;
+        g_look_next = now + kLookAgain;
+    } else if (reason.empty()) {
+        g_games = {std::move(game)};
+        g_lookup = Lookup::Found;
+        g_look_next = now + kLookRefresh;
+    } else {
+        g_games.clear();
+        g_lookup = reason == "unreachable" ? Lookup::Unreachable : LookupOf(reason);
+        if (reason == "paused" || reason == "update") g_info_stale = true;
     }
-    g_games = std::move(games);
-    std::erase_if(g_games, [](const Game& g) { return g.addr == g_standin; });
-    static size_t shown = SIZE_MAX;
-    if (g_games.size() != shown) LOGI("online: %zu games listed", shown = g_games.size());
-    g_status = g_games.empty() ? "Looking for games: none listed right now"
-                               : "Looking for games: " + std::to_string(g_games.size()) + " listed";
+    if (g_lookup != Lookup::Waiting && g_lookup != Lookup::Found)
+        LOGI("online: the code the player typed found no game (%s)", reason.empty() ? "no answer" : reason.c_str());
+    else if (g_lookup == Lookup::Found && g_look_tries == 1)
+        LOGI("online: the code the player typed found its game");
 }
 
 void Close(Room& room, const char* why) {
@@ -375,6 +421,7 @@ void Close(Room& room, const char* why) {
         g_tags.clear();
         g_budgets.clear();
         g_waiting.clear();
+        if (room.host) g_host_code.clear();
         if (!room.host) {
             // the title's next datagram to it joins again, after a pause (the server limits joins)
             if (why) g_refused[room.id] = Clock::now();
@@ -394,39 +441,32 @@ void Close(Room& room, const char* why) {
     room = Room{};
 }
 
-// XBE_ONLINE_PRIVATE=1, a test hook of the room relay's proof of concept (not a player setting): this copy joins as
-// a Private member, reached through the room (signal/src/wsrelay.ts) and never by WebRTC. With a server whose relay
-// is off it connects to nobody, as Private never falls back to Direct. Off by default
-bool PrivateTest() {
-    static const bool on = [] {
-        const char* v = std::getenv("XBE_ONLINE_PRIVATE");
-        return v && std::strcmp(v, "1") == 0;
-    }();
-    return on;
-}
-
 void Open(Room& room, bool host, const std::string& id) {
     const char* compat = Compat();
     if (!compat) return;
-    if (auto key = SealKey::Generate()) room.seal = std::make_shared<const SealKey>(*key);
     std::string addr;
     {
         std::lock_guard<std::mutex> lock(g_lock);
         addr = g_standin_text;
     }
     // the server's nickname for the player, which no game shows (the title's own name for it travels in its
-    // datagrams), and Direct Connection: the only one while the server has no relay
-    std::string url = Server() + (host ? "/v1/host?mode=system-link&seats=8&" : "/v1/join/" + UrlEncode(id) + "?") +
-                      "name=Player&compat=" + UrlEncode(compat) + (PrivateTest() ? "&privacy=private" : "&privacy=direct") +
-                      "&addr=" + addr + (room.seal ? "&key=" + room.seal->PublicText() : "");
+    // datagrams)
+    // a host's room seats the game's own System Link limit, 8; XBE_ONLINE_SEATS (2 to 8) seats fewer, for the
+    // developers' tests of a full room
+    int seats = 8;
+    if (const char* v = std::getenv("XBE_ONLINE_SEATS")) seats = std::clamp(std::atoi(v), 2, 8);
+    std::string url = Server() +
+                      (host ? "/v1/host?mode=system-link&seats=" + std::to_string(seats) + "&"
+                            : "/v1/join/" + UrlEncode(id) + "?") +
+                      "name=Player&compat=" + UrlEncode(compat) + "&addr=" + addr;
     room.signal = std::make_unique<SignalClient>(url, Identity(), Wake);
     room.host = host;
     room.id = id;
     room.opened = Clock::now();
-    Status(host ? "Hosting: listing your game" : "Joining a game");
+    Status(host ? "Hosting: asking for your game's code" : "Joining a game");
 }
 
-// the room's news, its connections' data, and a host's announcement listed
+// the room's news, its connections' data, and a host's announcement given its room
 bool Service(Room& room, const Info& info) {
     while (auto m = room.signal->Next(std::chrono::milliseconds(0))) {
         const std::string type = m->value("type", "");
@@ -440,20 +480,31 @@ bool Service(Room& room, const Info& info) {
                 }
                 Status(reason == "full" ? "That game is full" : reason == "limit" ? "Too many tries: wait a minute"
                                                                                   : "The server refused: " + reason);
+                if (!room.host) {
+                    std::lock_guard<std::mutex> lock(g_lock);
+                    if (room.id == g_code) g_lookup = reason == "full" || reason == "started" || reason == "closed"
+                                                          ? LookupOf(reason) : Lookup::Failed;
+                }
                 if (reason == "paused" || reason == "update") g_info_stale = true;  // read the switch again
                 return false;
             }
             if (type != "hosted" && type != "welcome") continue;
             SessionConfig config;
-            config.privacy = PrivateTest() ? Privacy::Private : Privacy::Direct;
+            config.privacy = Privacy::Direct;  // no relay (j, 2026-12-10): the players reach each other directly
             config.stunServers = info.stun;
             config.wake = Wake;
-            config.sealKey = room.seal;
             room.session = Session::Create(*room.signal, config, *m);
             room.session->OnData(OnData);
             std::lock_guard<std::mutex> lock(g_lock);
             g_session = room.session;
             g_sent_at = Clock::now();
+            if (type == "hosted") {
+                const std::string code = m->value("room", "");
+                g_host_code = code.size() <= 16 ? code : "";
+                LOGI("online: hosting; the server gave the game its code");
+                // the code itself only for the developers' network log (xnet.cpp), which the local tests read
+                if (std::getenv("XBE_NETLOG")) LOGI("online: (XBE_NETLOG) the game's code is %s", g_host_code.c_str());
+            }
             continue;
         }
         if (type == "beacon" && m->value("error", "") == "too-soon") room.announced = Clock::now();
@@ -524,17 +575,32 @@ bool Service(Room& room, const Info& info) {
                 port = g_announcement_port;
             }
         }
-        // listed again only when it changed: each costs the server a write
+        // sent again only when it changed: each costs the server a write
         std::vector<uint8_t> fitted = announcement;
         if (announcement.empty()) {
         } else if (!app::kGame.answer_search(room.search.data(), int(room.search.size()), g_standin, fitted)) {
-            LOG_FIRST(5, "online: your game's announcement (%zu bytes) is not in the game's own shape: not listed",
+            LOG_FIRST(5, "online: your game's announcement (%zu bytes) is not in the game's own shape: not given",
                       announcement.size());
         } else if (fitted != room.listed) {
             room.listed = fitted;
             room.announced = now;
             room.signal->Send({{"type", "beacon"}, {"port", port}, {"data", Base64Url(announcement)}});
-            LOGI("online: your game is listed (%zu byte announcement)", announcement.size());
+            LOGI("online: your game's announcement went to its room (%zu bytes)", announcement.size());
+        }
+        // a host's game that answers no search takes no players (its match is under way): the room takes nobody
+        // new until it answers again, so a player with its code hears so at once
+        if (room.searched != Clock::time_point{} && now - room.searched >= kAnswerWithin) {
+            Clock::time_point announced;
+            {
+                std::lock_guard<std::mutex> lock(g_lock);
+                announced = g_announced_at;
+            }
+            const char* phase = announced >= room.searched ? "lobby" : "playing";
+            if (room.phase != phase) {
+                room.phase = phase;
+                room.signal->Send({{"type", "state"}, {"phase", phase}});
+                LOGI("online: your game %s", room.phase == "lobby" ? "takes players" : "takes no more players");
+            }
         }
     }
     return true;
@@ -545,17 +611,19 @@ void Worker() {
     Info info;
     Clock::time_point host_again{};
     for (;;) {
-        bool hosting, left, searching, list_due;
-        std::string join;
+        bool hosting, left, look_due;
+        std::string join, code;
         {
             std::unique_lock<std::mutex> lock(g_lock);
             g_wake.wait_for(lock, std::chrono::milliseconds(room.signal ? 25 : 250));
             hosting = g_hosting;
             left = g_left;
             join = g_join;
+            code = g_code;
             const auto now = Clock::now();
-            searching = now - g_searched_at < kSearchFor;
-            list_due = now - g_listed_at >= kListEvery;
+            const bool searching = now - g_searched_at < kSearchFor;
+            look_due = !code.empty() && now >= g_look_next &&
+                       (g_lookup == Lookup::Waiting || (g_lookup == Lookup::Found && searching));
         }
         const bool on = Enabled() && g_direct.load();
         if (g_info_stale.exchange(false)) info.known = false, info.asked = {};
@@ -574,8 +642,15 @@ void Worker() {
                 info.known = false;  // the switch may have closed it: asked again before anything opens
                 info.asked = {};
             }
-        } else if (ready && searching && list_due) {
-            List();
+        } else if (ready && look_due) {
+            Look(code);
+        } else if (!ready && !code.empty()) {
+            // a lookup the server cannot take: it fails with what the server said, after a moment to answer
+            const auto service = ServiceState(g_service.load());
+            std::lock_guard<std::mutex> lock(g_lock);
+            if (g_code == code && g_lookup == Lookup::Waiting && Clock::now() - g_look_asked >= kServerWithin)
+                g_lookup = service == ServiceState::Paused ? Lookup::Paused
+                           : service == ServiceState::Update ? Lookup::Update : Lookup::Unreachable;
         }
     }
 }
@@ -585,8 +660,7 @@ void Start() {
     std::call_once(once, [] {
         {
             std::lock_guard<std::recursive_mutex> ui(app::UiLock());
-            // the test hook sends no address anywhere, so it needs no Direct Connection warning
-            g_direct = app::Get().online_direct || PrivateTest();
+            g_direct = app::Get().online_direct;
         }
         {
             std::lock_guard<std::mutex> lock(g_lock);
@@ -598,10 +672,10 @@ void Start() {
     });
 }
 
+// the title sent before the player accepted Direct Connection: nothing leaves this PC. The game's own Online Play
+// screen asks first (src/game/online_menu.cpp), so this is only a guard
 void Ask() {
-    if (g_declined.load() || g_asking.load()) return;
-    g_asking = ++g_asks;
-    LOGI("online: Direct Connection's warning shown (F1 > Network)");
+    LOG_FIRST(3, "online: Direct Connection not accepted yet: nothing is sent");
 }
 
 #endif  // XBE_ONLINE
@@ -669,7 +743,7 @@ void Send(uint16_t src_port, uint32_t address, uint16_t port, const uint8_t* dat
                 tag = r->second;
                 g_sent_at = Clock::now();
             } else if (!g_session && !g_hosting) {
-                // a listed game: join it; the datagram waits for its connection
+                // the code's game: join it; the datagram waits for its connection
                 auto game = std::find_if(g_games.begin(), g_games.end(), [&](const Game& g) { return g.addr == address; });
                 auto refused = game != g_games.end() ? g_refused.find(game->id) : g_refused.end();
                 if (game == g_games.end() || (refused != g_refused.end() && Clock::now() - refused->second < kRefusedFor))
@@ -694,15 +768,15 @@ void Send(uint16_t src_port, uint32_t address, uint16_t port, const uint8_t* dat
         } else if (broadcast) {
             session = g_session;
             if (g_hosting && src_port == app::kGame.games_port) {
-                // the host's game's announcement (an answer to a search, by broadcast): listed by the worker
+                // the host's game's announcement (an answer to a search, by broadcast): given its room by the worker
+                g_announced_at = Clock::now();
                 g_announcement.assign(data, data + size);
                 g_announcement_port = port;
                 g_announcement_new = true;
                 g_wake.notify_all();
             } else if (!g_session && !g_hosting && port == app::kGame.games_port) {
-                // a search: answered with each listed game's announcement, fitted to it
+                // a search: answered with the code's game's announcement, fitted to it
                 g_searched_at = Clock::now();
-                if (Clock::now() - g_listed_at >= kListEvery) g_wake.notify_all();
                 for (const Game& g : g_games)
                     if (g.port == port) answers.push_back(g);
             }
@@ -716,7 +790,7 @@ void Send(uint16_t src_port, uint32_t address, uint16_t port, const uint8_t* dat
         if (app::kGame.answer_search && app::kGame.answer_search(data, size, g.addr, g.announcement))
             xnet::Inject(port, g.addr, g.port, g.announcement.data(), int(g.announcement.size()));
         else
-            LOG_FIRST(5, "online: a listed announcement (%zu bytes) does not answer the title's search (%d bytes)",
+            LOG_FIRST(5, "online: the code's announcement (%zu bytes) does not answer the title's search (%d bytes)",
                       g.announcement.size(), size);
     }
     if (!session) return;
@@ -742,16 +816,72 @@ void Left() {
     g_wake.notify_all();
 }
 
+std::string HostCode() {
+    std::lock_guard<std::mutex> lock(g_lock);
+    return g_host_code;
+}
+
+bool HostingNow() {
+    std::lock_guard<std::mutex> lock(g_lock);
+    return g_hosting;
+}
+
+void LookUp(const std::string& code) {
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        const auto now = Clock::now();
+        g_code = code;
+        g_games.clear();
+        g_lookup = code.empty() ? Lookup::None : Lookup::Waiting;
+        g_look_tries = 0;
+        g_look_next = g_look_asked = now;
+        if (!code.empty()) g_refused.erase(code);  // typed again: tried again at once
+    }
+    if (!code.empty()) Start();
+    g_wake.notify_all();
+}
+
+Lookup LookupState() {
+    std::lock_guard<std::mutex> lock(g_lock);
+    return g_lookup;
+}
+
 #else
 
 uint32_t StandIn() { return 0; }
 void Send(uint16_t, uint32_t, uint16_t, const uint8_t*, int) {}
 void Hosting(bool) {}
 void Left() {}
+std::string HostCode() { return {}; }
+bool HostingNow() { return false; }
+void LookUp(const std::string&) {}
+Lookup LookupState() { return Lookup::None; }
 
 #endif  // XBE_ONLINE
 
 int Asking() { return g_asking.load(); }
+
+ServiceState ServerState() { return ServiceState(g_service.load()); }
+
+bool DirectAccepted() {
+    if (g_direct.load()) return true;
+    std::lock_guard<std::recursive_mutex> ui(app::UiLock());  // before Start has read it
+    return app::Get().online_direct;
+}
+
+void AcceptDirect() {
+    {
+        std::lock_guard<std::recursive_mutex> ui(app::UiLock());
+        app::Get().online_direct = true;
+        app::Save();
+    }
+    g_direct = true;
+    g_declined = false;
+    LOGI("online: Direct Connection accepted");
+#if XBE_ONLINE
+    Wake();
+#endif
+}
 
 void NotNow() {
     if (!g_asking.exchange(0)) return;

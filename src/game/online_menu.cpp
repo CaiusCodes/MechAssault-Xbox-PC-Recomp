@@ -1,0 +1,577 @@
+// Online Play in the game's own screens (j 2026-12-10: invitation-only games found by a code, "feel native to the
+// original game", no overlays, launchers or typed addresses). Rev 1 only, as Online Play is (xdk/online.h); with it
+// off or not chosen every hook here leaves the game as it was. Each is a [[hook]] in config/mechassault.toml.
+//
+// The path: Multiplayer > Online Play (src/game/multiplayer_menu.cpp) > the profile screen (System Link's, Rev 1
+// 0x95170) > Online Play's screen, which is the game's Xbox Live lobby (MAMenuOnlineLobby, menus layout 0x313C7C) with
+// its own activate and update replaced here: its Quick Match entry reads HOST GAME, its Optimatch entry JOIN GAME, the
+// rest are greyed out and hidden, the title reads Online Play and the footer Back. Both ask once for the IP address
+// warning (a native yes/no box, Settings::online_direct) before anything is sent.
+//   HOST GAME: the game's own New Game screens (MAMenuNetNewGame), set up as System Link's games list sets them up
+//     (0x92EF0), and its Staging screen (MAMenuNetLanLobby), whose free line (widget 306) shows the room's code once
+//     the server gave one (online::HostCode).
+//   JOIN GAME: the game's own name keyboard (MAKeyboardNameEntry) asks for the code: titled JOIN GAME, "Enter pass
+//     code", upper case, the keys a code never has (0 1 I L O U, space, accents, shift, caps) greyed out, six
+//     characters at most. A pad, the mouse or typed keys fill it (keyboard_pad.cpp: letters, digits, Backspace,
+//     Enter). Done looks the code up (online::LookUp) and goes on to System Link's games list, titled JOIN GAME, which
+//     shows "Connecting. . ." until the code's one game answers the title's search, then joins it as if A were pressed
+//     on it; the game's own join and Staging follow. A code that finds no game shows the game's own message for why
+//     (Invalid pass code, no longer available, already started, ...) and goes back to the keyboard, code kept.
+// The game's message boxes (0x88B60) are modal: they run their own frames until answered.
+#include <algorithm>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <initializer_list>
+#include <string>
+#include <utility>
+#include <vector>
+
+#include "app/app.h"
+#include "common/release.h"
+#include "core/log.h"
+#include "cpu/x86_context.h"
+#include "kernel/kernel.h"
+#include "kernel/memory.h"
+#include "xdk/online.h"
+
+namespace mechassault {
+void TypingFrame();       // src/common/keyboard_pad.cpp: the game's keyboard takes typed keys this frame
+std::string TakeTyped();  // and what was typed since: A-Z 0-9, '\b' Backspace, '\r' Enter
+}  // namespace mechassault
+
+namespace {
+
+using kernel::R32;
+using kernel::W32;
+
+// screens (their registered hashes, read from these words), Rev 1
+constexpr uint32_t kLanListHash = 0x3AD89C, kOnlineLobbyHash = 0x3AE8BC, kNewGameHash = 0x3AE8AC,
+                   kKeyboardHash = 0x3AED40;
+constexpr uint32_t kKeyboardVtable = 0x3145F0;
+// functions
+constexpr uint32_t kGameText = 0x84D30;       // cdecl (string id) -> the language's wide string
+constexpr uint32_t kMessageBox = 0x88B60;     // cdecl (menu, text, title, flags, &style, redraw, menu, 0, 0) -> 1 yes
+constexpr uint32_t kBoxStyle = 0x87D40;       // thiscall (style): the box's default size and colours
+constexpr uint32_t kBaseUpdate = 0x99C80;     // thiscall menu -> screen hash, 2 back, 0 stay
+constexpr uint32_t kBaseActivate = 0x9C640;   // thiscall menu
+constexpr uint32_t kLoadLayout = 0x84C80;     // thiscall (menu; path) -> widget tree
+constexpr uint32_t kLayoutOn = 0x6A1C0;       // thiscall (tree; bool)
+constexpr uint32_t kFindWidget = 0x6A230;     // thiscall (tree; id)
+constexpr uint32_t kSession = 0x1CB280;       // cdecl () -> the network session
+constexpr uint32_t kSessionLeave = 0x1CAB40, kSessionSetup = 0x1CC210, kSessionMode = 0x1CCA50,
+                   kSessionStart = 0x1CCF40;  // thiscall on it, as the games list's activate (0x92EF0) calls them
+constexpr uint32_t kRedraw = 0x9BD70;          // the menus' message box redraw
+constexpr uint32_t kTextAssign = 0x94E50;      // thiscall (text; begin, end)
+constexpr uint32_t kTextInsert = 0x9A770;      // thiscall (text; at, count, char)
+constexpr uint32_t kTextErase = 0x9A7E0;       // thiscall (text; at, count)
+constexpr uint32_t kRelabel = 0x9A360;         // thiscall (keyboard; upper case)
+constexpr uint32_t kKeyboardActivate = 0x9ABE0, kStagingUpdate = 0xA6360;
+constexpr uint32_t kLiveLayout = 0x313C7C;     // "menus\multi\..." of the Xbox Live lobby
+constexpr uint32_t kStagingLine = 0x132;       // Staging's free line (Waiting for other players for a guest)
+// string ids (text.mgf, all three languages)
+enum : uint32_t {
+    kBack = 16, kAnswering = 31959, kFailedConnection = 31960, kInvalidCode = 31971, kEnterCode = 31973,
+    kEnterName = 31773, kEnterProfile = 31774, kGamesList = 31993, kNoResponse = 32109, kNoLonger = 32110,
+    kStarted = 32111, kTooMany = 31902, kUpdateNeeded = 31876, kUnavailable = 31882, kJoinGame = 32134,
+    kHostGame = 32294,
+};
+constexpr size_t kCodeLength = 6;
+constexpr char kAlphabet[] = "23456789ABCDEFGHJKMNPQRSTVWXYZ";  // online/signal/src/ids.ts
+
+// a widget: name (char*) +0x24, state +0x48 (1 normal, 5 greyed out), id +0x68, flags +0x70 (2 shown), link +0x90
+// (the screen it leads to); a tree's widgets from +0x30, each next at +0x40
+// the keyboard: its text (wide, begin +0x54, end +0x58), cursor +0x60, tree +0x64, text widget +0x68, Caps Lock light
+// +0x6C, accents panel +0x70, Caps Lock +0x50, Shift +0x51, accents +0x52
+
+bool g_code_mode = false;   // Online Play's Join Game: the keyboard asks for a code and the games list joins its game
+bool g_auto_joined = false;  // this lookup's game was joined once (pressed A for the player)
+bool g_kb_coded = false;     // the keyboard wears the pass code look
+std::string g_typed;         // the code last typed, given back when the keyboard comes back
+std::u16string g_name;       // the name the keyboard held before it asked for a code
+std::u16string g_left;       // and what it held last while it asked
+std::vector<std::pair<uint32_t, uint32_t>> g_greyed;  // keys greyed out, with their states before
+uint32_t g_host_w = 0, g_join_w = 0;  // Online Play's two entries
+bool g_list_titled = false;  // the games list reads JOIN GAME
+bool g_retype = false;       // a code found no game: Online Play's screen goes straight back to the keyboard
+int g_boxes = 0;             // a message box of ours is up
+
+bool Active() { return mechassault::Rev1() && online::Enabled(); }
+bool Coding() { return g_code_mode && Active(); }
+
+uint32_t CallThis(X86Context& ctx, uint32_t self, uint32_t fn, std::initializer_list<uint32_t> args) {
+    const uint32_t ecx = ctx.ecx;
+    ctx.ecx = self;
+    const uint32_t r = kernel::CallGuest(ctx, fn, args);
+    ctx.ecx = ecx;
+    return r;
+}
+uint32_t GameText(X86Context& ctx, uint32_t id) { return kernel::CallGuest(ctx, kGameText, {id}); }
+
+// guest memory for our own wide strings and a word to answer into, made once
+uint32_t Scratch(int slot) {
+    static uint32_t base = 0;
+    if (!base) base = mem::AllocSystem(4 * 512);
+    return base ? base + 512 * uint32_t(slot & 3) : 0;
+}
+// the keyboard's own message boxes' style (0x9A860: the default, 400 by 120)
+uint32_t KeyboardBoxStyle(X86Context& ctx) {
+    static uint32_t style = 0;
+    if (!style && (style = mem::AllocSystem(0x40)) != 0) {
+        CallThis(ctx, style, kBoxStyle, {});
+        W32(style, 0x190);
+        W32(style + 4, 0x78);
+    }
+    return style;
+}
+// UTF-8 (the Basic Multilingual Plane is enough for these) into a scratch slot as a wide string
+uint32_t Wide(int slot, const std::string& s) {
+    const uint32_t out = Scratch(slot);
+    if (!out) return 0;
+    uint32_t n = 0;
+    for (size_t i = 0; i < s.size() && n < 255;) {
+        uint32_t c = uint8_t(s[i]);
+        size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : 3;
+        if (len == 2 && i + 1 < s.size()) c = ((c & 0x1F) << 6) | (uint8_t(s[i + 1]) & 0x3F);
+        if (len == 3 && i + 2 < s.size()) c = ((c & 0x0F) << 12) | ((uint8_t(s[i + 1]) & 0x3F) << 6) | (uint8_t(s[i + 2]) & 0x3F);
+        i += len;
+        kernel::W16(out + 2 * n++, uint16_t(c));
+    }
+    kernel::W16(out + 2 * n, 0);
+    return out;
+}
+
+// our own texts in the game's language (Settings::language: 1 English, 3 German, 4 French), in its own words where
+// it has them (its German and French say Code for pass code)
+std::string Say(const char* en, const char* de, const char* fr) {
+    const uint32_t lang = app::Get().language;
+    return lang == 3 ? de : lang == 4 ? fr : en;
+}
+std::string TitleText() { return Say("Online Play", "Online-Spiel", "Jeu en ligne"); }
+std::string WarningTitle() { return Say("WARNING", "WARNUNG", "AVERTISSEMENT"); }
+std::string WarningText() {
+    return Say("Online Play connects you directly to the other players, so they can see your IP address. Only give "
+               "your game's pass code to people you trust. Do you want to continue?",
+               "Beim Online-Spiel wirst du direkt mit den anderen Spielern verbunden, die so deine IP-Adresse sehen "
+               "können. Gib den Code deines Spiels nur Leuten, denen du vertraust. Möchtest du fortfahren?",
+               "Le jeu en ligne vous connecte directement aux autres joueurs, qui peuvent ainsi voir votre adresse "
+               "IP. Ne donnez le code de votre partie qu'à des personnes de confiance. Voulez-vous continuer ?");
+}
+std::string FullText() { return Say("This game is full.", "Dieses Spiel ist voll.", "Cette partie est complète."); }
+std::string VersionText() {
+    return Say("This game uses a different version of MechAssault or different downloadable content.",
+               "Dieses Spiel verwendet eine andere Version von MechAssault oder andere herunterladbare Inhalte.",
+               "Cette partie utilise une autre version de MechAssault ou un autre contenu téléchargeable.");
+}
+std::string CodeLabel() { return Say("Pass code: ", "Code: ", "Code : "); }
+
+// the game's message box: OK (flags 1) or yes/no (0x12); 1 for yes. Over a menu (drawn behind it each frame) in the
+// menu's own style (+0x7C), as its menus call it; with no menu, as the keyboard calls it.
+uint32_t Box(X86Context& ctx, uint32_t menu, uint32_t text, uint32_t title, uint32_t flags) {
+    if (!text) return 0;
+    const uint32_t style = menu ? menu + 0x7C : KeyboardBoxStyle(ctx);
+    if (!style) return 0;
+    g_boxes++;
+    const uint32_t r = kernel::CallGuest(ctx, kMessageBox, {menu, text, title, flags, style, menu ? kRedraw : 0u,
+                                                            flags == 0x12 ? menu : 0u, 0u, 0u});
+    g_boxes--;
+    return r;
+}
+
+// a tree's widget by the name its layout gives it; the nth of that name
+uint32_t Named(uint32_t tree, const char* name, int nth = 0) {
+    if (!tree || !mem::IsCommitted(tree + 0x34)) return 0;
+    const size_t len = std::strlen(name) + 1;
+    uint32_t w = R32(tree + 0x30);
+    for (int guard = 0; w && guard < 256; guard++, w = R32(w + 0x40)) {
+        if (!mem::IsCommitted(w + 0x94)) return 0;
+        const uint32_t n = R32(w + 0x24);
+        if (n && mem::IsCommitted(n) && mem::IsCommitted(n + uint32_t(len)) &&
+            std::memcmp(kernel::HostPtr(n), name, len) == 0 && nth-- == 0)
+            return w;
+    }
+    return 0;
+}
+void LogTree(const char* what, uint32_t tree) {
+    static int logged = 0;
+    if (!tree || logged > 8 || !mem::IsCommitted(tree + 0x34)) return;
+    logged++;
+    std::string names;
+    uint32_t w = R32(tree + 0x30);
+    for (int guard = 0; w && guard < 256; guard++, w = R32(w + 0x40)) {
+        if (!mem::IsCommitted(w + 0x94)) break;
+        const uint32_t n = R32(w + 0x24);
+        names += "'" + (n && mem::IsCommitted(n) ? kernel::ReadCString(n, 40) : std::string("?")) + "'";
+        char extra[48];
+        std::snprintf(extra, sizeof(extra), "(id %u y %d link %08X) ", R32(w + 0x68), int(R32(w + 0x5C)), R32(w + 0x90));
+        names += extra;
+    }
+    LOGI("online menu: %s: %s", what, names.c_str());
+}
+
+void SetText(X86Context& ctx, uint32_t w, uint32_t text) {
+    if (w && text) CallThis(ctx, w, mechassault::Current().set_widget_text, {text});  // copied into the game's heap
+}
+void SetState(X86Context& ctx, uint32_t w, uint32_t state) {
+    if (w && R32(w + 0x48) != state) CallThis(ctx, w, mechassault::Current().set_widget_state, {state});
+}
+void Show(uint32_t w, bool on) {
+    if (w) W32(w + 0x70, on ? R32(w + 0x70) | 2 : R32(w + 0x70) & ~2u);
+}
+
+// the keyboard's text
+std::u16string ReadText(uint32_t kb) {
+    std::u16string s;
+    const uint32_t b = R32(kb + 0x54), e = R32(kb + 0x58);
+    if (!b || e < b || e - b > 512 || !mem::IsCommitted(b) || !mem::IsCommitted(e)) return s;
+    for (uint32_t p = b; p < e; p += 2) s.push_back(char16_t(kernel::R16(p)));
+    return s;
+}
+void WriteText(X86Context& ctx, uint32_t kb, const std::u16string& s) {
+    const uint32_t buf = Scratch(3);
+    if (!buf) return;
+    const size_t n = std::min<size_t>(s.size(), 255);
+    for (size_t i = 0; i < n; i++) kernel::W16(buf + 2 * uint32_t(i), uint16_t(s[i]));
+    kernel::W16(buf + 2 * uint32_t(n), 0);
+    CallThis(ctx, kb + 0x54, kTextAssign, {buf, buf + 2 * uint32_t(n)});
+    W32(kb + 0x60, uint32_t(n));
+}
+void ShowText(X86Context& ctx, uint32_t kb) {
+    if (const uint32_t w = R32(kb + 0x68)) SetText(ctx, w, R32(kb + 0x54));
+}
+
+bool InAlphabet(char16_t c) { return c < 0x80 && c && std::strchr(kAlphabet, char(c)) != nullptr; }
+// the keyboard's keys (their ids, table 0x371F0C): '1'..'9' 11..19, '0' 20, a..j 22..31, k..z 33..48
+bool KeyAllowed(uint32_t id) {
+    if (id >= 12 && id <= 19) return true;  // 2..9
+    if (id >= 22 && id <= 48 && id != 32) return id != 30 && id != 34 && id != 37 && id != 43;  // not i l o u
+    return false;
+}
+// the names of the keys a code never uses
+constexpr const char* kGreyKeys[] = {"0", "1", "i", "l", "o", "u", "Space", "Accents", "Shift", "Caps Lock"};
+
+void DressKeyboard(X86Context& ctx, uint32_t kb) {
+    const uint32_t tree = R32(kb + 0x64);
+    LogTree("keyboard", tree);
+    SetText(ctx, Named(tree, "ENTER NAME"), GameText(ctx, kJoinGame));
+    SetText(ctx, Named(tree, "Enter Player Profile"), GameText(ctx, kEnterCode));
+    if (!g_kb_coded) {
+        g_greyed.clear();
+        for (const char* name : kGreyKeys)
+            if (const uint32_t w = Named(tree, name)) g_greyed.push_back({w, R32(w + 0x48)});
+    }
+    for (auto& [w, state] : g_greyed) SetState(ctx, w, 5);
+    kernel::G<uint8_t>(kb + 0x50) = 1;  // Caps Lock: letters go in upper case
+    kernel::G<uint8_t>(kb + 0x51) = 0;
+    kernel::G<uint8_t>(kb + 0x52) = 0;
+    Show(R32(kb + 0x70), false);  // the accents
+    CallThis(ctx, kb, kRelabel, {1});
+    g_kb_coded = true;
+}
+
+void UndressKeyboard(X86Context& ctx, uint32_t kb) {
+    const uint32_t tree = R32(kb + 0x64);
+    SetText(ctx, Named(tree, "ENTER NAME"), GameText(ctx, kEnterName));
+    SetText(ctx, Named(tree, "Enter Player Profile"), GameText(ctx, kEnterProfile));
+    for (auto& [w, state] : g_greyed) SetState(ctx, w, state);
+    g_greyed.clear();
+    kernel::G<uint8_t>(kb + 0x50) = 0;
+    kernel::G<uint8_t>(kb + 0x51) = 0;
+    CallThis(ctx, kb, kRelabel, {0});
+    g_kb_coded = false;
+}
+
+std::string CodeOf(const std::u16string& s) {
+    std::string code;
+    for (char16_t c : s) {
+        if (c == ' ') continue;
+        if (c >= 'a' && c <= 'z') c = char16_t(c - 'a' + 'A');
+        code.push_back(c < 0x80 ? char(c) : '?');
+    }
+    return code;
+}
+bool ValidCode(const std::string& code) {
+    if (code.size() != kCodeLength) return false;
+    for (char c : code)
+        if (!InAlphabet(char16_t(c))) return false;
+    return true;
+}
+
+// Done: the code is looked up and the games list waits for its game
+uint32_t Submit(X86Context& ctx, uint32_t kb) {
+    const std::string code = CodeOf(ReadText(kb));
+    if (!ValidCode(code)) {
+        Box(ctx, 0, GameText(ctx, kInvalidCode), 0, 1);  // as the keyboard's own boxes: no title
+        return 0;
+    }
+    g_typed = code;
+    g_auto_joined = false;
+    online::LookUp(code);
+    LOGI("online menu: joining by code");
+    return R32(kLanListHash);
+}
+
+// Online Play's entries: once each visit, the IP address warning first, and nothing while the server is paused or
+// wants a newer build
+bool MayGoOnline(X86Context& ctx, uint32_t menu) {
+    const online::ServiceState s = online::ServerState();
+    if (s == online::ServiceState::Paused || s == online::ServiceState::Update) {
+        Box(ctx, menu, GameText(ctx, s == online::ServiceState::Paused ? kUnavailable : kUpdateNeeded), 0, 1);
+        return false;
+    }
+    if (online::DirectAccepted()) return true;
+    if (Box(ctx, menu, Wide(0, WarningText()), Wide(1, WarningTitle()), 0x12) != 1) return false;
+    online::AcceptDirect();
+    return true;
+}
+
+// why a code found no game, in the game's own words where it has them
+uint32_t LookupText(X86Context& ctx, online::Lookup st) {
+    using L = online::Lookup;
+    switch (st) {
+        case L::NoRoom: return GameText(ctx, kInvalidCode);
+        case L::Closed: return GameText(ctx, kNoLonger);
+        case L::Started: return GameText(ctx, kStarted);
+        case L::Full: return Wide(0, FullText());
+        case L::Version: return Wide(0, VersionText());
+        case L::Limit: return GameText(ctx, kTooMany);
+        case L::Paused: return GameText(ctx, kUnavailable);
+        case L::Update: return GameText(ctx, kUpdateNeeded);
+        case L::NoAnswer: return GameText(ctx, kNoResponse);
+        default: return GameText(ctx, kFailedConnection);  // Unreachable, Failed
+    }
+}
+
+uint32_t ListCount(uint32_t list) {
+    if (!list) return 0;
+    const uint32_t b = R32(list + 0x94), e = R32(list + 0x98);
+    return e > b ? (e - b) >> 5 : 0;
+}
+
+}  // namespace
+
+// the profile screen (0x95170) leaves for System Link's games list (eax its hash, 0x9582D): Online Play's screen instead
+void MechAssaultOnlineProfileDone(X86Context& ctx, uint8_t*) {
+    if (!Active() || ctx.eax != R32(kLanListHash)) return;
+    if (const uint32_t lobby = R32(kOnlineLobbyHash)) ctx.eax = lobby;
+}
+
+// Online Play's screen comes up (MAMenuOnlineLobby's activate, 0x95C80, replaced): no Xbox Live sign-in
+bool MechAssaultOnlineLobbyActivate(X86Context& ctx, uint8_t*) {
+    if (!Active()) return false;
+    const uint32_t self = ctx.ecx;
+    for (uint32_t o = 0x124; o < 0x128; o++) kernel::G<uint8_t>(self + o) = 0;
+    kernel::G<uint8_t>(self + 0x124) = 1;  // leaving asks nothing (its leave, 0x95970, asked to sign out of Xbox Live)
+    g_code_mode = false;
+    online::LookUp("");
+    const uint32_t session = kernel::CallGuest(ctx, kSession, {});
+    CallThis(ctx, session, kSessionLeave, {});
+    CallThis(ctx, session, kSessionSetup, {0, 8, 0, 0x30D4, 0x800});
+    CallThis(ctx, session, kSessionMode, {0});  // System Link
+    CallThis(ctx, session, kSessionStart, {});
+    if (!R32(self + 0x50)) W32(self + 0x50, CallThis(ctx, self, kLoadLayout, {kLiveLayout}));
+    const uint32_t tree = R32(self + 0x50);
+    if (tree) CallThis(ctx, tree, kLayoutOn, {1});
+    CallThis(ctx, self, kBaseActivate, {});
+    if (!tree) return true;
+    LogTree("Online Play", tree);
+    SetText(ctx, Named(tree, "Title"), Wide(0, TitleText()));
+    SetText(ctx, Named(tree, "back text"), GameText(ctx, kBack));
+    g_host_w = Named(tree, "Quickmatch");
+    g_join_w = Named(tree, "Optimatch");
+    SetText(ctx, g_host_w, GameText(ctx, kHostGame));
+    SetText(ctx, g_join_w, GameText(ctx, kJoinGame));
+    for (uint32_t w : {g_host_w, g_join_w})
+        if (w && R32(w + 0x48) == 5) SetState(ctx, w, 1);
+    for (const char* name : {"Host Game", "Friends", "Stats", "Download Content"})
+        if (const uint32_t w = Named(tree, name)) {
+            SetState(ctx, w, 5);  // the cursor passes it by
+            Show(w, false);
+        }
+    return true;
+}
+
+// Online Play's screen, each frame (MAMenuOnlineLobby's update, 0x95F80, replaced)
+bool MechAssaultOnlineLobbyUpdate(X86Context& ctx, uint8_t*) {
+    if (!Active()) return false;
+    const uint32_t self = ctx.ecx;
+    uint32_t r = CallThis(ctx, self, kBaseUpdate, {});
+    if (g_retype) {
+        g_retype = false;
+        if (r == 0) {
+            g_code_mode = true;
+            ctx.eax = R32(kKeyboardHash);
+            return true;
+        }
+    }
+    const bool host = r > 2 && g_host_w && r == R32(g_host_w + 0x90);
+    const bool join = r > 2 && g_join_w && r == R32(g_join_w + 0x90);
+    if (host || join) {
+        if (!MayGoOnline(ctx, self)) {
+            r = 0;
+        } else if (host) {
+            g_code_mode = false;
+            online::LookUp("");
+            r = R32(kNewGameHash);
+        } else {
+            g_code_mode = true;
+            r = R32(kKeyboardHash);
+        }
+    }
+    ctx.eax = r;
+    return true;
+}
+
+// the keyboard comes up (0x9ABE0): asking for a code, or back to asking for a name
+bool MechAssaultKeyboardActivate(X86Context& ctx, uint8_t*) {
+    static bool inside = false;
+    if (inside) return false;
+    const uint32_t kb = ctx.ecx;
+    const bool code = Coding();
+    if (!code && !g_kb_coded) return false;
+    if (!code) {
+        // the name it held before, unless its screen gave it another since
+        if (R32(kb + 0x64) && ReadText(kb) == g_left) WriteText(ctx, kb, g_name);
+        inside = true;
+        CallThis(ctx, kb, kKeyboardActivate, {});
+        inside = false;
+        UndressKeyboard(ctx, kb);
+        return true;
+    }
+    if (!g_kb_coded) g_name = ReadText(kb);
+    online::LookUp("");
+    g_auto_joined = false;
+    inside = true;
+    CallThis(ctx, kb, kKeyboardActivate, {});
+    inside = false;
+    DressKeyboard(ctx, kb);
+    std::u16string typed(g_typed.begin(), g_typed.end());
+    WriteText(ctx, kb, typed);
+    g_left = typed;
+    ShowText(ctx, kb);
+    return true;
+}
+
+// a key of the keyboard is chosen (its action, 0x9A860, ret 4: the widget): only what a code has
+bool MechAssaultKeyboardPress(X86Context& ctx, uint8_t*) {
+    if (!g_kb_coded || !Coding()) return false;
+    const uint32_t kb = ctx.ecx, w = R32(ctx.esp + 4);
+    if (!w) return false;
+    const uint32_t id = R32(w + 0x68);
+    if (id == 5 || id == 6 || id == 7) return false;  // the cursor's arrows and Backspace, as ever
+    if (id == 4) {
+        ctx.eax = Submit(ctx, kb);  // Done
+        return true;
+    }
+    const size_t length = ReadText(kb).size();
+    if (id >= 10 && KeyAllowed(id) && length < kCodeLength) return false;  // the keyboard puts it in, upper case
+    ctx.eax = 0;
+    return true;
+}
+
+// every menu's base update (0x85250, thiscall, plain ret): the code keyboard takes typed keys
+bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
+    const uint32_t self = ctx.ecx;
+    if (!g_kb_coded || g_boxes || !self || R32(self) != kKeyboardVtable || !Coding()) return false;
+    mechassault::TypingFrame();
+    const std::string typed = mechassault::TakeTyped();
+    bool changed = false;
+    for (char c : typed) {
+        std::u16string text = ReadText(self);
+        uint32_t at = std::min<uint32_t>(R32(self + 0x60), uint32_t(text.size()));
+        if (c == '\b') {
+            if (at > 0) {
+                W32(self + 0x60, at - 1);
+                CallThis(ctx, self + 0x54, kTextErase, {at - 1, 1});
+                changed = true;
+            }
+        } else if (c == '\r') {
+            if (changed) ShowText(ctx, self);
+            changed = false;
+            if (const uint32_t r = Submit(ctx, self)) {
+                ctx.eax = r;
+                return true;
+            }
+        } else if (InAlphabet(char16_t(c)) && text.size() < kCodeLength) {
+            CallThis(ctx, self + 0x54, kTextInsert, {at, 1, uint32_t(uint8_t(c))});
+            W32(self + 0x60, at + 1);
+            changed = true;
+        }
+    }
+    if (changed) ShowText(ctx, self);
+    g_left = ReadText(self);
+    return false;
+}
+
+// System Link's games list, each frame (0x93130, plain ret), while it is joining by code: titled JOIN GAME; a code
+// that found no game shows why and goes back to the keyboard
+bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
+    const uint32_t self = ctx.ecx;
+    const bool code = Coding();
+    if (code != g_list_titled) {
+        const uint32_t tree = R32(self + 0x50);
+        if (tree) {
+            LogTree("games list", tree);
+            SetText(ctx, Named(tree, "Title"), GameText(ctx, code ? kJoinGame : kGamesList));
+            g_list_titled = code;
+        }
+    }
+    if (!code || g_boxes || R32(self + 0x124) == 1) return false;  // joining: the game's own join and messages
+    const online::Lookup st = online::LookupState();
+    if (st == online::Lookup::None || st == online::Lookup::Waiting || st == online::Lookup::Found) return false;
+    LOGI("online menu: the code found no game (%d)", int(st));
+    online::LookUp("");
+    Box(ctx, self, LookupText(ctx, st), GameText(ctx, kJoinGame), 1);
+    // back to the keyboard, the code still there to correct: Back leads to Online Play's screen (the keyboard keeps
+    // no place among the screens Back returns to), which passes straight on to the keyboard
+    g_retype = true;
+    ctx.eax = 2;
+    return true;
+}
+
+// the games list's buttons (0x932F8): the code's game, once it is listed, is joined as if A were pressed on it
+// (on_true goes to the join, 0x933C8)
+bool MechAssaultGamesListJoin(X86Context& ctx, uint8_t*) {
+    if (!Coding() || g_auto_joined || online::LookupState() != online::Lookup::Found) return false;
+    const uint32_t list = R32(ctx.esi + 0x128);
+    if (!list || ListCount(list) < 1 || int32_t(R32(list + 0x144)) < 0) return false;
+    g_auto_joined = true;
+    LOGI("online menu: the code's game is listed: joining it");
+    return true;
+}
+
+// Y (New, a game of its own) does nothing while joining by code (0x9333E; on_true goes past it, 0x9334E)
+bool MechAssaultGamesListNew(X86Context&, uint8_t*) { return Coding(); }
+
+// the games list's line under the list (0x93792, its text at [esp]): "Connecting. . ." while the code's game is awaited
+void MechAssaultGamesListStatus(X86Context& ctx, uint8_t*) {
+    if (!Coding() || R32(ctx.esi + 0x124) == 1) return;
+    if (ListCount(R32(ctx.esi + 0x128)) == 0) W32(ctx.esp, GameText(ctx, kAnswering));
+}
+
+// Staging, each frame (0xA6360, plain ret): the host's free line shows its game's code
+bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
+    static bool inside = false;
+    if (inside || !Active() || !online::HostingNow()) return false;
+    const uint32_t self = ctx.ecx;
+    inside = true;
+    const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
+    inside = false;
+    const uint32_t tree = R32(self + 0x50);
+    if (r == 0 && tree && !kernel::G<uint8_t>(self + 0x160)) {  // staying, and not leaving
+        const std::string code = online::HostCode();
+        uint32_t text;
+        if (!code.empty()) {
+            text = Wide(2, CodeLabel() + code);
+        } else {
+            const online::ServiceState s = online::ServerState();
+            text = GameText(ctx, s == online::ServiceState::Unreachable ? kFailedConnection
+                                 : s == online::ServiceState::Paused  ? kUnavailable
+                                 : s == online::ServiceState::Update  ? kUpdateNeeded
+                                                                      : kAnswering);
+        }
+        SetText(ctx, CallThis(ctx, tree, kFindWidget, {kStagingLine}), text);
+    }
+    ctx.eax = r;
+    return true;
+}

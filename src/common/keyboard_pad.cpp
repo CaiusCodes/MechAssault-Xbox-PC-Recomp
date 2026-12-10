@@ -222,10 +222,17 @@ bool Down(int vk) {
 }
 // in a menu the left and right mouse buttons are select and back, whatever they are bound to in play
 bool g_menu = true;
+// mechassault-recomp patch: typing a pass code (src/game/online_menu.cpp): the keys that type are not pad controls
+bool g_typing_now = false;
+bool TypingKey(int vk) {
+    return (vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z') || (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) ||
+           vk == VK_BACK || vk == VK_SPACE || vk == VK_RETURN || vk == VK_ESCAPE;
+}
 bool Held(int c) {
     for (int s = 0; s < kSlots; s++) {
         uint8_t vk = g_bind[c][s];
         if (g_menu && (vk == VK_LBUTTON || vk == VK_RBUTTON)) continue;
+        if (g_typing_now && TypingKey(vk)) continue;
         if (!g_menu && (vk == kWheelUp || vk == kWheelDown)) continue;  // in play the wheel cycles weapons
         if (Down(vk)) return true;
     }
@@ -234,7 +241,50 @@ bool Held(int c) {
 
 #endif
 
+// mechassault-recomp patch: typing (src/game/online_menu.cpp). While the game's keyboard asks for an Online Play pass
+// code, keys type into it: letters and digits, Backspace and Enter (Done) come from the window's WM_CHAR, and those
+// keys, Space and Escape press no pad control meanwhile (Escape is Back, as B). TypingFrame is called each frame the
+// keyboard asks; a quarter of a second without one ends it
+std::atomic<int64_t> g_typing_until{0};
+std::mutex g_typed_lock;
+std::string g_typed;
+constexpr size_t kMaxTyped = 32;
+
+int64_t NowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+bool Typing() { return NowMs() < g_typing_until.load(); }
+
 }  // namespace
+
+void TypingFrame() {
+    if (!Typing()) {  // a new visit: nothing typed before it counts
+        std::lock_guard l(g_typed_lock);
+        g_typed.clear();
+    }
+    g_typing_until = NowMs() + 250;
+}
+
+std::string TakeTyped() {
+    std::lock_guard l(g_typed_lock);
+    std::string out;
+    out.swap(g_typed);
+    return out;
+}
+
+// window thread, WM_CHAR: a letter or digit (upper case), '\b' Backspace, '\r' Enter
+void OnChar(uint32_t c) {
+    if (!Typing()) return;
+    char k = 0;
+    if (c >= 'a' && c <= 'z') k = char(c - 'a' + 'A');
+    else if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) k = char(c);
+    else if (c == 8) k = '\b';
+    else if (c == 13) k = '\r';
+    if (!k) return;
+    std::lock_guard l(g_typed_lock);
+    if (g_typed.size() < kMaxTyped) g_typed.push_back(k);
+}
 
 // WM_MOUSEWHEEL (mouse_look.cpp passes it on): whole notches are queued, turning back drops the other way's
 void OnWheel(int delta) {
@@ -300,6 +350,7 @@ void KeyboardPad(int port, input::Pad& pad) {
     gpu::wide::g_hud_learn = !g_menu;  // HUD pieces are learnt in play only (d3d12 HudShift); the build tag shows
                                        // on the title screen (app/overlay.cpp)
     if (app::MenuOpen()) ClearWheel();  // the wheel scrolls the menu, not the game behind it
+    g_typing_now = g_menu && Typing();
     // the keyboard stays plugged in while another window has focus: no "reconnect the controller" pause on alt-tab
     pad.connected = true;
     HWND fg = GetForegroundWindow();
@@ -332,6 +383,7 @@ void KeyboardPad(int port, input::Pad& pad) {
         else pad.analog[kA] = 0xFF;
     }
     if (g_menu && Down(VK_RBUTTON)) pad.analog[kB] = 0xFF;
+    if (g_typing_now && Down(VK_ESCAPE)) pad.analog[kB] = 0xFF;  // typing: Escape leaves, as B
     // mechassault-recomp patch: the cursor for the menus' highlight (src/game/prompts.cpp, src/game/menu_hover.cpp).
     // Within a scrolling list (Select Mission, the profiles) the cursor no longer walks the highlight; the wheel and
     // the list's arrows above and below it do (j 2026-12-07)

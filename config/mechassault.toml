@@ -121,6 +121,77 @@ call = "MechAssaultVoiceEndDone"
 at = 0x877BD  # 2002: 0x849FD
 call = "MechAssaultMultiMenuShown"
 
+# Online Play's own screens (src/game/online_menu.cpp). 2002: none, it has no Online Play.
+# The profile screen's update (0x95170) leaving for System Link's games list (eax its hash, loaded at 0x95828): Online
+# Play's screen instead
+[[hook]]
+at = 0x9582D
+call = "MechAssaultOnlineProfileDone"
+# MAMenuOnlineLobby (vtable 0x313BE8): its activate (slot 13) and update (slot 5) replaced, each one ret form
+[[hook]]
+at = 0x95C80
+call = "MechAssaultOnlineLobbyActivate"
+on_true = "ret"
+[[hook]]
+at = 0x95F80
+call = "MechAssaultOnlineLobbyUpdate"
+on_true = "ret"
+# MAKeyboardNameEntry (vtable 0x3145F0): its activate (slot 13, plain ret) and its key action (slot 21, ret 4)
+[[hook]]
+at = 0x9ABE0
+call = "MechAssaultKeyboardActivate"
+on_true = "ret"
+[[hook]]
+at = 0x9A860
+call = "MechAssaultKeyboardPress"
+on_true = "ret"
+# every menu's base update (the keyboard's slot 5 jumps here; plain ret): typed keys for the code keyboard
+[[hook]]
+at = 0x85250
+call = "MechAssaultMenuFrame"
+on_true = "ret"
+# MAMenuNetLanList's update (0x93130, plain ret): its entry; its buttons (0x932F8, on to the join at 0x933C8); its Y
+# (New, 0x9333E, on past it to 0x9334E); its status line's text at [esp] before the setter (0x93792)
+[[hook]]
+at = 0x93130
+call = "MechAssaultGamesListFrame"
+on_true = "ret"
+[[hook]]
+at = 0x932F8
+call = "MechAssaultGamesListJoin"
+on_true = 0x933C8
+[[hook]]
+at = 0x9333E
+call = "MechAssaultGamesListNew"
+on_true = 0x9334E
+[[hook]]
+at = 0x93792
+call = "MechAssaultGamesListStatus"
+# MAMenuNetLanLobby (Staging)'s update (0xA6360, plain ret)
+[[hook]]
+at = 0xA6360
+call = "MechAssaultStagingFrame"
+on_true = "ret"
+
+# The game's debug output (its OutputDebugString, 0x28D40), its failed Verify reports, goes to the log before the game
+# stops at the kernel debug service's int3 as before (src/game/debug_output.cpp). 2002: not looked for.
+[[hook]]
+at = 0x28D40
+call = "MechAssaultDebugOutput"
+on_true = "ret"
+
+# XNetCleanup and WSACleanup answer success, so the game's network layer shuts down and a games list can start it
+# again (src/game/net_cleanup.cpp). 2002: not looked for.
+[[hook]]
+at = 0x2717D1
+call = "MechAssaultNetCleanup"
+on_true = "ret"
+
+[[hook]]
+at = 0x2717DE
+call = "MechAssaultNetCleanup"
+on_true = "ret"
+
 # EXIT GAME on the title menu: its hidden developer entry (id 5) shown as EXIT GAME when the menu loads, and closing
 # the game when it is chosen (src/game/main_menu_exit.cpp)
 [[hook]]

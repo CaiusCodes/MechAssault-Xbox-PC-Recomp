@@ -1,24 +1,47 @@
-// mechassault-recomp patch: Online Play, System Link games over the internet (online/README.md). The game's
-// Multiplayer menu offers it in place of Xbox Live (src/game/multiplayer_menu.cpp), and the game's own System Link
-// screens do everything: while it is chosen, the title's System Link datagrams go to the other players of its game
-// over encrypted peer connections (online/net, libdatachannel) instead of the LAN, and its search for games is
-// answered from the signalling server's list (online/signal). Nothing reaches the title from the LAN meanwhile, and
-// System Link and Local Xbox stay as they were.
+// mechassault-recomp patch: Online Play, System Link games over the internet by invitation (online/README.md). The
+// game's Multiplayer menu offers it in place of Xbox Live (src/game/multiplayer_menu.cpp) and its own screens do the
+// rest (src/game/online_menu.cpp): a host's game gets a code that its Staging screen shows, and a player who types
+// that code in the game's keyboard screen sees that one game in the game's own System Link games list and joins it.
+// While it is chosen, the title's System Link datagrams go to the other players of its game over encrypted peer
+// connections (online/net, libdatachannel) instead of the LAN; the signalling server (online/signal) only finds a
+// room by its code and introduces its players. Nothing reaches the title from the LAN meanwhile, and System Link and
+// Local Xbox stay as they were.
 //
 // No game ever sees a real address: each PC picks a stand-in address at random each run (10.x.y.z), its title uses
 // that as its own, and the others' titles see that for it. A host's PC asks its own game for the announcement its
-// search answer carries and lists it; a searching PC answers its game's searches with the listed games'
-// announcements, fitted to each search (GameInfo::answer_search). Sending to a listed game's stand-in address joins
-// it.
+// search answer carries and gives it its room; a searching PC answers its game's searches with the announcement of
+// the game its code found, fitted to each search (GameInfo::answer_search). Sending to that game's stand-in address
+// joins it.
 //
-// Direct Connection only while the server offers no relay: the other players see this PC's IP address, so it waits
-// until the player has read and accepted a warning once (Settings::online_direct, F1 > Network). Online Play never
-// moves a player from a Private Connection to a Direct one.
+// Direct Connection only: the other players see this PC's IP address, so nothing is sent until the player has read
+// and accepted a warning once (Settings::online_direct), which the game's own Online Play screen shows.
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace online {
+
+// what the signalling server said last (GET /v1/info)
+enum class ServiceState { Unknown, Ready, Unreachable, Paused, Update };
+
+// a typed code's lookup (LookUp), for the game's own messages
+enum class Lookup {
+    None,         // no code
+    Waiting,      // asked, or its room's game has not announced itself yet
+    Found,        // its game answers the title's searches
+    NoRoom,       // no room has that code
+    Closed,       // its room closed (the host left its Staging), or ran out of time
+    Full,         // every seat taken
+    Started,      // its game is under way and takes no more players
+    Version,      // another version of the game, or other downloadable content
+    Limit,        // too many tries from this address: a minute's wait
+    Paused,       // Online Play is paused (the server's emergency switch)
+    Update,       // this build is too old to play online
+    Unreachable,  // no answer from the server
+    NoAnswer,     // the room is there, but its host's game never announced itself
+    Failed,       // anything else
+};
 
 // Online Play can be offered: this build has it, the title supports it (GameInfo::online_compat), Settings::
 // online_games is on and there is a server to use
@@ -39,8 +62,22 @@ void Hosting(bool on);
 // the title left the session it joined (XNetUnregisterKey of a key it registered)
 void Left();
 
-// F1 > Network: Online Play's rows (Direct Connection's warning while it waits for an answer, then its switch and
-// what Online Play is doing)
+// the game's own Online Play screens' side (src/game/online_menu.cpp):
+// the code of the game this PC hosts, once the server gave it one; "" before and once it ends
+std::string HostCode();
+// this PC hosts a game (its title made a session key): Staging shows its code
+bool HostingNow();
+// a code the player typed (upper case, as the server's ids.ts makes them): looked up, and the game it finds is the one
+// the title's searches see; "" forgets it
+void LookUp(const std::string& code);
+Lookup LookupState();
+// what the signalling server said last
+ServiceState ServerState();
+// Direct Connection's warning was accepted (Settings::online_direct); AcceptDirect saves it
+bool DirectAccepted();
+void AcceptDirect();
+
+// F1 > Network: Online Play's rows (its Direct Connection switch and what Online Play is doing)
 void MenuRows();
 // Direct Connection's warning waits for the player (the F1 menu opens on its page for it); a new number for each time
 // it is asked

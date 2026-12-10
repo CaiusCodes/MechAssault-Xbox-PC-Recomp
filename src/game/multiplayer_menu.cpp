@@ -9,7 +9,8 @@
 // A chosen button's next screen is its link at +0x90 (the menu base's choose, Rev 1 0x851E2: the menu's handler,
 // which returns 0 for this menu, else the link), so Online Play takes System Link's link and the game's own System
 // Link screens follow; the button that has the cursor (+0x10) as the menu leaves tells xnet whether its games are
-// listed on the internet (Online Play) or stay on this network (System Link, Local Xbox).
+// played over the internet (Online Play) or stay on this network (System Link, Local Xbox). After the profile screen,
+// Online Play goes to its own screen (Host Game, Join Game) instead of the games list: src/game/online_menu.cpp.
 //
 // Without online games the Xbox Live button is greyed out (state 5: the cursor passes it by, as without a network) and
 // moved far below the screen (+0x5C, its top), so the list shows two entries (j 2026-11-26: its service is gone).
