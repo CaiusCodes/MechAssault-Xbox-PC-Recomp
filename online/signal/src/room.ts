@@ -15,7 +15,7 @@ import {
   type Beacon, BEACON_SPACING_MS, MAX_MESSAGE, type Privacy, SIGNAL_BUDGET, SIGNAL_WINDOW_MS, validBeacon,
 } from "./limits.ts";
 import type { IceServer, IssueResult } from "./relay.ts";
-import { forPrivate, parseSignal } from "./sdp.ts";
+import { forPrivate, parseSignal, withoutNeverPeers } from "./sdp.ts";
 
 /** A room in the lobby closes after this; a game under way after PLAYING_LIFETIME_MS. */
 export const LOBBY_LIFETIME_MS = 3 * 60 * 60 * 1000;
@@ -328,7 +328,7 @@ export class Room {
       if (!this.#spend(tag)) return;
       const signal = parseSignal(parsed.data);
       if (!signal) return;
-      const data = member.privacy === "private" ? forPrivate(signal) : signal;
+      const data = member.privacy === "private" ? forPrivate(signal) : withoutNeverPeers(signal);
       if (data) trySend(this.#state.socket(to), { type: "signal", from: tag, data });
     } else if (parsed.type === "relay") {
       const now = this.#now();

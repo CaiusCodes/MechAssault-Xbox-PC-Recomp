@@ -42,6 +42,78 @@ export function parseSignal(data: unknown): Signal | null {
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
 const IPV6 = /^[0-9A-Fa-f:.]{2,45}$/;
 
+function v4Bytes(text: string): number[] | null {
+  return IPV4.test(text) ? text.split(".").map(Number) : null;
+}
+
+function v6Bytes(address: string): number[] | null {
+  let text = address.toLowerCase();
+  const last = text.lastIndexOf(":");
+  if (last < 0) return null;
+  let v4: number[] | null = null;
+  if (text.indexOf(".", last) >= 0) {
+    v4 = v4Bytes(text.slice(last + 1));
+    if (!v4) return null;
+    text = `${text.slice(0, last + 1)}0:0`;
+  }
+  const halves = text.split("::");
+  if (halves.length > 2) return null;
+  const groups = (part: string) => (part === "" ? [] : part.split(":"));
+  const head = groups(halves[0]);
+  const tail = halves.length === 2 ? groups(halves[1]) : [];
+  if ([...head, ...tail].some((g) => !/^[0-9a-f]{1,4}$/.test(g))) return null;
+  if (halves.length === 1 ? head.length !== 8 : head.length + tail.length > 7) return null;
+  const all = [...head, ...Array<string>(8 - head.length - tail.length).fill("0"), ...tail].map((g) => parseInt(g, 16));
+  const bytes = all.flatMap((g) => [g >> 8, g & 255]);
+  if (v4) bytes.splice(12, 4, ...v4);
+  return bytes;
+}
+
+function neverV4(a: number[]): boolean {
+  return a[0] === 0 || a[0] === 127 || a[0] >= 224;
+}
+
+/**
+ * An address no peer can be at, or not an address: unspecified (0.0.0.0/8, ::), loopback (127.0.0.0/8,
+ * ::1), multicast (224.0.0.0/4, ff00::/8), reserved and broadcast (240.0.0.0/4), the same inside an
+ * IPv4-mapped IPv6 address. A candidate naming one could only aim a player's connectivity checks at
+ * their own PC or a whole network, so the room passes none (the game refuses them too:
+ * online/net/privacy.cpp NeverAPeer). Private and link-local addresses pass: players on one LAN.
+ */
+export function neverAPeer(address: string): boolean {
+  const v4 = v4Bytes(address);
+  if (v4) return neverV4(v4);
+  const b = v6Bytes(address);
+  if (!b) return true;
+  if (b.slice(0, 10).every((x) => x === 0) && ((b[10] === 255 && b[11] === 255) || (b[10] === 0 && b[11] === 0))) {
+    if (b[10] === 0 && b.slice(12, 15).every((x) => x === 0) && b[15] <= 1) return true;
+    return neverV4(b.slice(12));
+  }
+  return b[0] === 255;
+}
+
+/** The address field of a candidate line, or null when it is not one. */
+function candidateAddress(line: string): string | null {
+  const body = line.startsWith("a=") ? line.slice(2) : line;
+  const fields = body.trim().split(/\s+/);
+  return fields.length >= 8 && fields[0].startsWith("candidate:") ? fields[4] : null;
+}
+
+/** A Direct member's signal without candidates at addresses no peer can be at, or null when it was one. */
+export function withoutNeverPeers(signal: Signal): Signal | null {
+  if (signal.kind === "candidate") {
+    const address = candidateAddress(signal.candidate);
+    return address !== null && neverAPeer(address) ? null : signal;
+  }
+  const eol = signal.sdp.includes("\r\n") ? "\r\n" : "\n";
+  const kept = signal.sdp.split(/\r?\n/).filter((line) => {
+    if (!line.startsWith("a=candidate:")) return true;
+    const address = candidateAddress(line);
+    return address === null || !neverAPeer(address);
+  });
+  return { ...signal, sdp: kept.join(eol) };
+}
+
 /**
  * A candidate line ("candidate:..." or "a=candidate:...") rebuilt as a relay candidate with nothing
  * but its relay address, or null when it is anything else: host, server or peer reflexive, TCP, a
@@ -59,6 +131,7 @@ export function relayCandidate(line: string): string | null {
   if (!/^\d{1,10}$/.test(priority) || !/^\d{1,5}$/.test(port) || Number(port) > 65535) return null;
   if (typ !== "typ" || type !== "relay") return null;
   if (!IPV4.test(address) && !(address.includes(":") && IPV6.test(address))) return null;
+  if (neverAPeer(address)) return null;
   return `${prefix}candidate:${foundation} ${component} UDP ${priority} ${address} ${port} typ relay raddr 0.0.0.0 rport 0`;
 }
 

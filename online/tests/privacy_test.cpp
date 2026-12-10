@@ -64,6 +64,22 @@ int main() {
 	CHECK(!UsableRemoteCandidate("candidate:4 1 UDP 2122317821 attacker.example 5000 typ host"));
 	CHECK(!UsableRemoteCandidate("candidate:4 1 TCP 2122317821 10.0.0.1 5000 typ host tcptype passive"));
 	CHECK(!UsableRemoteCandidate("candidate:4 1 UDP 2122317821 10.0.0.1 0 typ host"));
+	// addresses no peer can be at: a candidate naming one would aim this PC's checks at itself or a whole network
+	for (const char *never : {"0.0.0.0", "0.1.2.3", "127.0.0.1", "127.255.0.9", "224.0.0.251", "239.255.255.250",
+	                          "240.0.0.1", "255.255.255.255", "::", "::1", "0:0:0:0:0:0:0:1", "ff02::1", "FF05::1:3",
+	                          "::ffff:127.0.0.1", "::ffff:7f00:1", "::ffff:255.255.255.255", "::127.0.0.1", "1:2:3",
+	                          "1::2::3", "12345::1", "::ffff:1.2.3"}) {
+		CHECK(NeverAPeer(never));
+		CHECK(!UsableRemoteCandidate(std::string("candidate:4 1 UDP 2122317821 ") + never + " 5000 typ host"));
+	}
+	// ordinary, private and link-local addresses stay usable (two players on one LAN)
+	for (const char *peer : {"1.2.3.4", "10.0.0.1", "172.16.5.4", "192.168.8.20", "169.254.3.3", "100.64.0.1",
+	                         "223.255.255.254", "2001:db8::1", "fe80::1c2b:3a4d", "fd00::5", "::ffff:192.168.1.2",
+	                         "2606:4700:4700::1111", "1:2:3:4:5:6:7:8"}) {
+		CHECK(!NeverAPeer(peer));
+		const std::string line = std::string("candidate:4 1 UDP 2122317821 ") + peer + " 5000 typ host";
+		CHECK(UsableRemoteCandidate(line) == line);
+	}
 	const std::string remote = "v=0\r\na=mid:0\r\na=" + host + "\r\na=candidate:4 1 UDP 1 attacker.example 5000 typ host\r\na=" +
 	                           relay + "\r\na=" + srflx + "\r\n";
 	const std::string usable = UsableRemoteSdp(remote, 2);

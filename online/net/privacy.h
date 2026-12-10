@@ -35,6 +35,10 @@ bool SdpRelayOnly(const std::string &sdp);
 // player's resolver (and, through EDNS client subnet, often their network). Nothing otherwise.
 std::optional<std::string> UsableRemoteCandidate(const std::string &line);
 
+// An address no peer can be at (unspecified, loopback, multicast, reserved or broadcast, also as IPv4-mapped IPv6),
+// or not an address: a candidate naming one is not used (UsableRemoteCandidate).
+bool NeverAPeer(const std::string &address);
+
 // A peer's description with its unusable candidates taken out and at most maxCandidates left.
 std::string UsableRemoteSdp(const std::string &sdp, size_t maxCandidates);
 

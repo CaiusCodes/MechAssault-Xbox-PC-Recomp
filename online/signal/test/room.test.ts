@@ -258,6 +258,35 @@ test("a Private member's messages carry no address but its relay's", async () =>
   assert.equal(guest.last().data.candidate, HOST_CANDIDATE);
 });
 
+test("no candidate at an address no peer can be at passes, from a Direct or a Private member", async () => {
+  const s = server();
+  const { host, id } = await game(s, { privacy: "direct" });
+  const guest = await connect(s.env, joinPath(id, { privacy: "direct" }));
+  const never = ["0.0.0.0", "127.0.0.1", "224.0.0.251", "255.255.255.255", "240.1.2.3", "::", "::1", "ff02::1",
+    "::ffff:127.0.0.1", "::ffff:7f00:1", "1:2:3"];
+  for (const address of never) {
+    const before = host.heard().length;
+    const candidate = `candidate:4 1 UDP 2122317821 ${address} 5000 typ host`;
+    await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate, mid: "0", gen: 0 } });
+    assert.equal(host.heard().length, before, address);
+    const relay = `candidate:5 1 UDP 16777215 ${address} 40000 typ relay`;
+    await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate: relay, mid: "0", gen: 0 } });
+    assert.equal(host.heard().length, before, address);
+  }
+  await say(s, id, guest.server, {
+    type: "signal", to: "m1",
+    data: offer([HOST_CANDIDATE, "candidate:7 1 UDP 1 127.0.0.1 5000 typ host", "candidate:8 1 UDP 1 ff02::1 5000 typ host"]),
+  });
+  const sdp = host.last().data.sdp as string;
+  assert.match(sdp, /192\.168\.8\.20/);
+  assert.doesNotMatch(sdp, /127\.0\.0\.1 5000|ff02::1/);
+  for (const address of ["192.168.8.20", "10.1.2.3", "169.254.3.3", "2001:db8::1", "fe80::1", "::ffff:192.168.1.2"]) {
+    const candidate = `candidate:4 1 UDP 2122317821 ${address} 5000 typ host`;
+    await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate, mid: "0", gen: 0 } });
+    assert.equal(host.last().data.candidate, candidate, address);
+  }
+});
+
 test("a full game, another version or an unknown id is refused before the socket is accepted", async () => {
   const s = server();
   const { id } = await game(s, { seats: "2" });
