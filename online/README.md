@@ -14,6 +14,7 @@ MechAssault: a game hands it datagrams of up to 1200 bytes and gets its peers' d
 | `net/session.*` | One game's connections: a full mesh of unordered, unreliable data channels (one per peer), re-dialled without a gap when relay credentials are renewed |
 | `net/privacy.*` | The Private Connection checks: what may be sent to a peer, and what a peer may send us |
 | `net/signal_client.*` | The WebSocket client for the signalling server |
+| `net/relay_seal.*` | End-to-end sealing of the datagrams that go through the room relay (X25519, HKDF-SHA-256, ChaCha20-Poly1305) |
 | `signal/` | The signalling server, a Cloudflare Worker with Durable Objects, adapted from DW Engine's (see `signal/README.md` for its attribution, protocol, limits and relay rules) |
 | `patches/` | The relay-only ICE policy for libjuice (its pull request #363) and the libdatachannel call that sets it |
 | `tests/privacy_test.cpp` | Unit tests for every privacy check |
@@ -21,11 +22,19 @@ MechAssault: a game hands it datagrams of up to 1200 bytes and gets its peers' d
 | `tools/online_peer.cpp` | A test player: hosts or joins, sends synthetic or recorded game traffic, reports what it connected through and what it lost |
 | `tools/online_probe.cpp` | A modified client that tries to learn a Private player's real address |
 | `tools/poc_tests.py` | Runs every end-to-end scenario and writes `out/poc/results.json` |
+| `tools/wsrelay_peers.py` | The room relay's end-to-end test: Direct and Private test players in one game through a local Worker with `WS_RELAY` on |
+| `tools/relay_capacity.py` | The Free plan's room relay capacity for 2, 4 and 8 players (an estimate from published limits) |
+| `ARCHITECTURE.md` | The shared design for other recomps: what each game provides, limits, budgets, switches |
 
 ## Connection modes
 
 * **Private Connection** (relay). Every packet goes through a TURN relay, so other players only
   ever see the relay's address. It never falls back to Direct: with no relay it does not connect.
+* **Private Connection through the room** (proof of concept, off unless the server sets
+  `WS_RELAY = "on"`). A pair with a Private member runs no WebRTC at all: its datagrams go as
+  binary frames over each member's WebSocket to the room, sealed end to end, and the room passes
+  them on (`signal/src/wsrelay.ts`). A Private member never gathers or sends an address. The Free
+  plan's daily requests bound it (`ARCHITECTURE.md`), and it fails closed when they are spent.
 * **Direct Connection**. Peers connect to each other's addresses (public, LAN and IPv6), the way
   System Link does. The game shows a one-time warning that other players will see your IP address.
 

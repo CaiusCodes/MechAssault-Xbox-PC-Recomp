@@ -45,10 +45,12 @@ endif()
 add_xbe_image(MechAssault default.xbe main.toml ${GAME_PARTITIONS} game)
 
 # mechassault-recomp: Online Play's transport (online/README.md): the signalling client and the peer connections
-# (libdatachannel, Mbed TLS), fetched and built with the game; sdk/runtime/xdk/online.cpp uses them. Windows only for
-# now: elsewhere the game builds without Online Play
+# (libdatachannel, Mbed TLS), fetched and built with the game; sdk/runtime/xdk/online.cpp uses them. Windows only by
+# default: elsewhere the game builds without Online Play. MECHASSAULT_ONLINE_LINUX=ON tries it in the native Linux
+# build (not built or tested yet: online/ARCHITECTURE.md, "Linux")
 option(MECHASSAULT_ONLINE "Online Play over the internet (online/)" ON)
-if(MECHASSAULT_ONLINE AND WIN32)
+option(MECHASSAULT_ONLINE_LINUX "Online Play in the native Linux build too (untested)" OFF)
+if(MECHASSAULT_ONLINE AND (WIN32 OR MECHASSAULT_ONLINE_LINUX))
     add_subdirectory(online EXCLUDE_FROM_ALL)
     target_link_libraries(MechAssault PRIVATE recomp_online)
     target_compile_definitions(MechAssault PRIVATE XBE_ONLINE=1)
