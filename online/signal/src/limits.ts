@@ -1,13 +1,6 @@
 // What the server takes from a game, and its limits against abuse. Adapted from DW Engine's
 // apps/versus-signal/src/limits.ts (MIT, LICENSE-DW-ENGINE): the same nickname rule and rate-limit
-// binding; more rooms, more seats and more than one open room per address (CGNAT), and addresses kept
-// only as keyed hashes.
-
-/** The most games the public list keeps at once (all titles), and the most one answer lists. */
-export const MAX_LISTED_GAMES = 300;
-export const MAX_LIST_ANSWER = 100;
-/** Open games one address may host at a time: several players can share one CGNAT address. */
-export const OPEN_GAMES_PER_ADDRESS = 3;
+// binding; more seats, and addresses kept only as keyed hashes.
 /** The most players a room seats, host included (MechAssault's session limit is 8). */
 export const MAX_SEATS = 8;
 /** A nickname's longest length, in letters (an Xbox gamertag is 15). */
@@ -41,13 +34,6 @@ export function validCompat(compat: string): boolean {
 /** A game type as the title names it ("destruction", "ctf"...). */
 export function validMode(mode: string): boolean {
   return /^[a-z0-9-]{1,24}$/.test(mode);
-}
-
-/** How a player connects: through the relay only, or straight to the others (their address shown). */
-export type Privacy = "private" | "direct";
-
-export function privacyOf(value: string | null): Privacy | null {
-  return value === "private" || value === "direct" ? value : null;
 }
 
 /** How many seats a host asked for: 2 to MAX_SEATS, or null. */
@@ -126,11 +112,6 @@ export function validGuestKey(key: string | null): key is string {
   return key !== null && /^[A-Za-z0-9_-]{43}$/.test(key);
 }
 
-/** A member's public key for the room's relay (net/relay_seal.h SealKey::PublicText): 32 bytes, base64url. */
-export function validSealKey(key: string | null): key is string {
-  return key !== null && /^[A-Za-z0-9_-]{42}[AEIMQUYcgkosw048]$/.test(key);
-}
-
 /**
  * A player's guest id: the first 16 bytes of SHA-256(secret, "guest", key), hex. The game keeps its
  * key between runs and sends it with each connection (X-Online-Guest), so the same player has the
@@ -158,13 +139,14 @@ export function validStandIn(address: string | null): address is string {
   return b <= 255 && c <= 255 && d >= 1 && d <= 254 && address === `10.${b}.${c}.${d}`;
 }
 
-/** The largest announcement a host's game may list (MechAssault's is 273 bytes), and how often a
- * room takes a new one. */
+/** The largest announcement a host's game may give its room (MechAssault's is 273 bytes), and how
+ * often a room takes a new one. */
 export const MAX_BEACON = 512;
 export const BEACON_SPACING_MS = 10 * 1000;
 
-/** A game's announcement as a host lists it: the port its game sent it to and its bytes, base64url.
- * Searching games see it as if their LAN had carried it (the game's own checks still apply). */
+/** A game's announcement as its host's game made it: the port it was sent to and its bytes, base64url.
+ * A player who looks the room up by its code sees it as if their LAN had carried it (the game's own
+ * checks still apply). */
 export interface Beacon {
   port: number;
   data: string;
@@ -179,7 +161,7 @@ export function validBeacon(value: unknown): value is Beacon {
   return bytes >= 1 && bytes <= MAX_BEACON;
 }
 
-/** STUN servers for Direct players, from the STUN setting: "stun:host:port" entries, comma-separated.
+/** STUN servers, from the STUN setting: "stun:host:port" entries, comma-separated.
  * Anything else in it is dropped. */
 export function stunServers(setting: string | undefined): string[] {
   return (setting ?? "").split(",").map((entry) => entry.trim())

@@ -2,19 +2,16 @@
 // Durable Objects in memory). Adapted from DW Engine's apps/versus-signal/test/support/workers.ts
 // (MIT, LICENSE-DW-ENGINE). Importing this installs the fakes on globalThis.
 import assert from "node:assert/strict";
-import worker, { DirectoryObject, type Env, RelayObject, RoomObject } from "../../src/worker.ts";
+import worker, { type Env, RoomObject } from "../../src/worker.ts";
 
 export class FakeWs {
   sent: string[] = [];
-  /** Binary messages (the room's relay frames), apart from the JSON ones. */
-  frames: Uint8Array[] = [];
   closed: string | null = null;
   peer: FakeWs | null = null;
   accept(): void {}
-  send(data: string | Uint8Array): void {
+  send(data: string): void {
     if (this.closed !== null) throw new Error("send after close");
-    if (typeof data === "string") this.sent.push(data);
-    else this.frames.push(new Uint8Array(data));
+    this.sent.push(data);
   }
   close(_code?: number, reason?: string): void {
     this.closed = reason ?? "";
@@ -94,25 +91,19 @@ function namespace<T extends { fetch(request: Request): Promise<Response> }>(mak
 
 export function server(extra: Partial<Env> = {}) {
   const env = { ADDRESS_SECRET: "test", ...extra } as Env;
-  const contexts = new Map<RoomObject, ReturnType<typeof roomContext>>();
   const rooms = namespace(() => {
     const context = roomContext();
     const object = new RoomObject(context as never, env);
-    contexts.set(object, context);
+    (object as unknown as { context: unknown }).context = context;
     return object;
   });
-  const directoryStorage = memoryStorage();
-  const relayStorage = memoryStorage();
-  const relays = namespace(() => new RelayObject({ storage: relayStorage }, env));
   env.ROOMS = rooms;
-  env.DIRECTORY = namespace(() => new DirectoryObject({ storage: directoryStorage }, env));
-  env.RELAY = relays;
   return {
     env,
     rooms,
-    relayStorage,
-    room: (id: string) => rooms.objects.get(id)!,
-    ledger: () => relays.objects.get("relay") as RelayObject | undefined,
+    room: (code: string) => rooms.objects.get(code)!,
+    storage: (code: string) =>
+      ((rooms.objects.get(code) as unknown as { context: ReturnType<typeof roomContext> }).context.storage),
   };
 }
 
@@ -134,16 +125,13 @@ export async function connect(env: Env, path: string, ip = "1.2.3.4", guest = gu
   return {
     heard: () => client.peer!.sent.map((text) => JSON.parse(text)),
     last: () => JSON.parse(client.peer!.sent[client.peer!.sent.length - 1]),
-    frames: () => client.peer!.frames,
     server: client.peer!,
   };
 }
 
 /** What a member sends its room (the room object's webSocketMessage). */
-export async function say(s: Server, room: string, socket: FakeWs, value: object | string | Uint8Array) {
-  // a binary message comes to the object as an ArrayBuffer of its own
-  const message = typeof value === "string" ? value
-    : value instanceof Uint8Array ? value.slice().buffer : JSON.stringify(value);
+export async function say(s: Server, room: string, socket: FakeWs, value: object | string | ArrayBuffer) {
+  const message = typeof value === "string" || value instanceof ArrayBuffer ? value : JSON.stringify(value);
   await s.room(room).webSocketMessage(socket as never, message);
 }
 
@@ -153,27 +141,28 @@ export async function gone(s: Server, room: string, socket: FakeWs) {
   await s.room(room).webSocketClose(socket as never);
 }
 
-export async function list(env: Env, compat: string, ip = "1.2.3.4") {
-  const response = await worker.fetch(new Request(`https://signal.test/v1/games?compat=${compat}`, {
+/** A lookup by room code, as JSON (a game asks over WebSocket: the same answer). */
+export async function lookUp(env: Env, code: string, compat = "mechassault-rev1", ip = "1.2.3.4") {
+  const response = await worker.fetch(new Request(`https://signal.test/v1/rooms/${encodeURIComponent(code)}?compat=${compat}`, {
     headers: { "CF-Connecting-IP": ip },
   }), env);
   return {
     status: response.status,
-    body: await response.json() as { type?: string; games?: Record<string, unknown>[]; error?: string },
+    body: await response.json() as { type?: string; room?: Record<string, unknown>; reason?: string },
   };
 }
 
-/** Host query string for a test game. */
 /** A stand-in address as a game picks one: 10.x.y.z, random. */
 export function standIn(): string {
   const [b, c, d] = crypto.getRandomValues(new Uint8Array(3));
   return `10.${b}.${c}.${1 + (d % 254)}`;
 }
 
+/** Host query string for a test game. */
 export function hostPath(extra: Record<string, string> = {}): string {
-  return `/v1/host?${new URLSearchParams({ name: "Host", compat: "mechassault-rev1", mode: "destruction", privacy: "private", addr: standIn(), ...extra })}`;
+  return `/v1/host?${new URLSearchParams({ name: "Host", compat: "mechassault-rev1", mode: "system-link", addr: standIn(), ...extra })}`;
 }
 
-export function joinPath(id: string, extra: Record<string, string> = {}): string {
-  return `/v1/join/${id}?${new URLSearchParams({ name: "Guest", compat: "mechassault-rev1", privacy: "private", addr: standIn(), ...extra })}`;
+export function joinPath(code: string, extra: Record<string, string> = {}): string {
+  return `/v1/join/${code}?${new URLSearchParams({ name: "Guest", compat: "mechassault-rev1", addr: standIn(), ...extra })}`;
 }

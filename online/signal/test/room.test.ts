@@ -1,18 +1,16 @@
-// node --test: games, the public list and the mesh's messages, over the fake runtime
+// node --test: invitation rooms by code and the mesh's messages, over the fake runtime
 // (support/workers.ts). The shape of DW Engine's protocol tests (MIT, LICENSE-DW-ENGINE), for a mesh
-// of up to eight with no join codes.
+// of up to eight found by a six-character code and never listed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker.ts";
-import { ENTRY_MAX_AGE_MS, ROOM_REFRESH_MS } from "../src/directory.ts";
-import { LOBBY_LIFETIME_MS } from "../src/room.ts";
+import { CODE_ALPHABET, newRoomCode, roomCodeOf, validRoomCode } from "../src/ids.ts";
+import { CLOSED_KEPT_MS, LOBBY_LIFETIME_MS, ROOM_BEAT_MS } from "../src/room.ts";
 import { SIGNAL_BUDGET } from "../src/limits.ts";
-import { connect, gone, guestKey, hostPath, joinPath, list, say, server } from "./support/workers.ts";
+import { connect, gone, guestKey, hostPath, joinPath, lookUp, say, server } from "./support/workers.ts";
 
 const COMPAT = "mechassault-rev1";
 const HOST_CANDIDATE = "candidate:1 1 UDP 2122317823 192.168.8.20 52001 typ host";
-const SRFLX_CANDIDATE = "candidate:2 1 UDP 1686052607 203.0.113.9 52001 typ srflx raddr 192.168.8.20 rport 52001";
-const RELAY_CANDIDATE = "candidate:3 1 UDP 16777215 104.30.1.2 40000 typ relay raddr 203.0.113.9 rport 52001 generation 0";
 
 function offer(sdpCandidates: string[]) {
   const sdp = [
@@ -24,7 +22,7 @@ function offer(sdpCandidates: string[]) {
 }
 
 /** A clock the tests move. */
-function clock(start = Date.UTC(2026, 11, 9, 5, 0, 0)) {
+function clock(start = Date.UTC(2026, 11, 10, 5, 0, 0)) {
   const c = { now: start, NOW: () => c.now };
   return c;
 }
@@ -33,49 +31,133 @@ async function game(s: ReturnType<typeof server>, extra: Record<string, string> 
   const host = await connect(s.env, hostPath(extra), ip);
   const hosted = host.heard()[0];
   assert.equal(hosted.type, "hosted");
-  return { host, id: hosted.room as string };
+  return { host, code: hosted.room as string };
 }
 
-test("/v1/info says what the server can do, and which STUN servers Direct players use", async () => {
+test("room codes: six characters from 30 that cannot be mixed up, every one equally likely", () => {
+  assert.equal(CODE_ALPHABET.length, 30);
+  for (const c of "01ILOU") assert.ok(!CODE_ALPHABET.includes(c), c);
+  const counts = new Map<string, number>();
+  for (let i = 0; i < 3000; i++) {
+    const code = newRoomCode();
+    assert.ok(validRoomCode(code), code);
+    for (const c of code) counts.set(c, (counts.get(c) ?? 0) + 1);
+  }
+  // 18,000 characters: 600 each expected; a biased generator would be far off
+  assert.equal(counts.size, 30);
+  for (const [c, n] of counts) assert.ok(n > 450 && n < 750, `${c}: ${n}`);
+  // bytes 240 to 255 are dropped, not folded onto the first characters
+  let calls = 0;
+  const highThenLow = (values: Uint8Array) => values.fill(calls++ === 0 ? 255 : 1);
+  assert.equal(newRoomCode(highThenLow), "333333");
+  assert.equal(roomCodeOf(" k7q2xm "), "K7Q2XM");
+  for (const bad of ["K7Q2X", "K7Q2XMM", "K7Q2X0", "K7Q2XI", "K7Q2XO", "K7Q2XU", "K7Q2-X", ""]) {
+    assert.equal(roomCodeOf(bad), null, bad);
+  }
+});
+
+test("/v1/info says what the server can do, and which STUN servers players use", async () => {
   const s = server({ STUN: "stun:stun.cloudflare.com:3478, turn:evil.example:3478, stun:Bad Host:1" });
   const answer = await worker.fetch(new Request("https://signal.test/v1/info"), s.env);
   assert.deepEqual(await answer.json(), {
-    type: "info", protocol: "v1", features: ["public-games", "mesh"], stun: ["stun:stun.cloudflare.com:3478"], status: "on",
+    type: "info", protocol: "v1", features: ["codes", "mesh"], code_length: 6, stun: ["stun:stun.cloudflare.com:3478"],
+    status: "on",
   });
 });
 
-test("the emergency switch: paused, nothing is listed, hosted or joined, and a running game's room closes", async () => {
+test("there is no list of games", async () => {
   const s = server();
-  const { host, id } = await game(s);
-  const member = await connect(s.env, joinPath(id), "5.6.7.8");
+  await game(s);
+  for (const path of ["/v1/games?compat=mechassault-rev1", "/v1/rooms", "/v1/rooms/", "/v1/rooms?compat=mechassault-rev1"]) {
+    const answer = await worker.fetch(new Request(`https://signal.test${path}`), s.env);
+    assert.ok(answer.status === 426 || answer.status === 404, path);
+    assert.doesNotMatch(await answer.text(), /room|addr|beacon/i, path);
+  }
+});
+
+test("the host gets a code; a player with it sees the room's seats and the host's stand-in, nothing else", async () => {
+  const s = server();
+  const { code } = await game(s, { addr: "10.1.2.3", seats: "4" });
+  assert.ok(validRoomCode(code), code);
+  const { status, body } = await lookUp(s.env, code);
+  assert.equal(status, 200);
+  assert.deepEqual(body, { type: "room", room: { id: code, addr: "10.1.2.3", players: 1, capacity: 4, beacon: null } });
+  // typed in lower case, it is the same room
+  assert.deepEqual((await lookUp(s.env, code.toLowerCase(), COMPAT, "5.5.5.5")).body.room?.id, code);
+  assert.doesNotMatch(JSON.stringify(body), /1\.2\.3\.4|address|guest|Host/);
+  // over WebSocket, as the game asks: the same answer on a socket that closes
+  const socket = await connect(s.env, `/v1/rooms/${code}?compat=${COMPAT}`);
+  assert.deepEqual(socket.heard(), [body]);
+  assert.equal(socket.server.closed, "snapshot");
+});
+
+test("a wrong code, another version, a full room or a started game: each says why", async () => {
+  const s = server();
+  assert.deepEqual((await lookUp(s.env, "K7Q2XM")).body, { type: "error", reason: "no-room" });
+  assert.equal((await lookUp(s.env, "K7Q2XM")).status, 404);
+  assert.deepEqual((await lookUp(s.env, "K7Q")).body, { type: "error", reason: "no-room" });
+  assert.deepEqual((await lookUp(s.env, "../../x")).body, { type: "error", reason: "no-room" });
+  const { host, code } = await game(s, { seats: "2" });
+  assert.deepEqual((await lookUp(s.env, code, "mechassault-rev0")).body, { type: "error", reason: "version" });
+  assert.equal((await lookUp(s.env, code, "Bad Key!")).status, 400);
+  await connect(s.env, joinPath(code), "5.6.7.8");
+  assert.deepEqual((await lookUp(s.env, code)).body, { type: "error", reason: "full" });
+  assert.deepEqual((await connect(s.env, joinPath(code), "6.6.6.6")).heard(), [{ type: "error", reason: "full" }]);
+  const other = await game(s, {}, "2.2.2.2");
+  await say(s, other.code, other.host.server, { type: "state", phase: "playing" });
+  assert.deepEqual((await lookUp(s.env, other.code)).body, { type: "error", reason: "started" });
+  assert.deepEqual((await connect(s.env, joinPath(other.code), "7.7.7.7")).heard(), [{ type: "error", reason: "started" }]);
+  // back in its Staging, it takes players again
+  await say(s, other.code, other.host.server, { type: "state", phase: "lobby" });
+  assert.equal((await lookUp(s.env, other.code)).body.type, "room");
+  assert.equal(host.server.closed, null);
+});
+
+test("a closed room's code says so, stays taken, and is freed later", async () => {
+  const c = clock();
+  const s = server({ NOW: c.NOW });
+  const { host, code } = await game(s);
+  const guest = await connect(s.env, joinPath(code), "5.6.7.8");
+  await gone(s, code, host.server);
+  assert.deepEqual(guest.last(), { type: "error", reason: "closed" });
+  assert.deepEqual((await lookUp(s.env, code)).body, { type: "error", reason: "closed" });
+  assert.deepEqual((await connect(s.env, joinPath(code), "6.6.6.6")).heard(), [{ type: "error", reason: "closed" }]);
+  // a new host cannot get the same code meanwhile
+  const query = new URLSearchParams({
+    code, compat: COMPAT, mode: "system-link", name: "Host", seats: "8", address: "a", guest: "g", addr: "10.0.0.1",
+  });
+  assert.equal((await s.room(code).fetch(new Request(`https://room/host?${query}`))).status, 409);
+  c.now += CLOSED_KEPT_MS;
+  await s.room(code).alarm();
+  assert.deepEqual((await lookUp(s.env, code)).body, { type: "error", reason: "no-room" });
+  assert.equal(s.storage(code).map.size, 0);
+});
+
+test("the emergency switch: paused, nothing is looked up, hosted or joined, and a running room closes", async () => {
+  const s = server();
+  const { host, code } = await game(s);
+  const member = await connect(s.env, joinPath(code), "5.6.7.8");
   assert.equal(member.heard()[0].type, "welcome");
   s.env.ONLINE_SWITCH = "off";
-  s.env.NOTICE = "Paused while we fix a problem: see the project's page.";
+  s.env.NOTICE = "Paused while we fix a problem: see the project's page.";
   const answer = await (await worker.fetch(new Request("https://signal.test/v1/info"), s.env)).json();
   assert.equal(answer.status, "paused");
   assert.deepEqual(answer.features, []);
   assert.equal(answer.notice, "Paused while we fix a problem: see the project's page.");
-  assert.deepEqual((await list(s.env, COMPAT)).body, { error: "paused" });
+  assert.deepEqual((await lookUp(s.env, code)).body, { type: "error", reason: "paused" });
   assert.deepEqual((await connect(s.env, hostPath(), "9.9.9.9")).heard(), [{ type: "error", reason: "paused" }]);
-  assert.deepEqual((await connect(s.env, joinPath(id), "9.9.9.8")).heard(), [{ type: "error", reason: "paused" }]);
-  await say(s, id, host.server, { type: "ping" });
+  assert.deepEqual((await connect(s.env, joinPath(code), "9.9.9.8")).heard(), [{ type: "error", reason: "paused" }]);
+  await say(s, code, host.server, { type: "ping" });
   assert.deepEqual(host.last(), { type: "error", reason: "paused" });
   assert.deepEqual(member.last(), { type: "error", reason: "paused" });
-  s.env.ONLINE_SWITCH = "on";
-  // typed, as the game's client keeps only messages with a type
-  assert.deepEqual((await list(s.env, COMPAT)).body, { type: "games", games: [] });
 });
 
 test("a build older than the minimum is turned away before anything else", async () => {
   const s = server({ MIN_BUILD: "2" });
   const info = await (await worker.fetch(new Request("https://signal.test/v1/info"), s.env)).json();
   assert.equal(info.min_build, 2);
-  assert.deepEqual((await list(s.env, COMPAT)).body, { error: "update" });
+  assert.deepEqual((await lookUp(s.env, "K7Q2XM")).body, { type: "error", reason: "update" });
   assert.deepEqual((await connect(s.env, hostPath())).heard(), [{ type: "error", reason: "update" }]);
-  const answer = await worker.fetch(new Request(`https://signal.test/v1/games?compat=${COMPAT}`, {
-    headers: { "CF-Connecting-IP": "1.2.3.4", "X-Online-Build": "2" },
-  }), s.env);
-  assert.equal(answer.status, 200);
 });
 
 test("without its hashing secret the server refuses everything", async () => {
@@ -83,30 +165,30 @@ test("without its hashing secret the server refuses everything", async () => {
   const answer = await worker.fetch(new Request("https://signal.test/v1/info"), s.env);
   assert.deepEqual((await answer.json()).features, []);
   assert.deepEqual((await connect(s.env, hostPath())).heard(), [{ type: "error", reason: "unavailable" }]);
-  assert.deepEqual((await connect(s.env, joinPath("a".repeat(26)))).heard(), [{ type: "error", reason: "unavailable" }]);
-  assert.equal((await list(s.env, COMPAT)).status, 503);
+  assert.deepEqual((await connect(s.env, joinPath("K7Q2XM"))).heard(), [{ type: "error", reason: "unavailable" }]);
+  assert.equal((await lookUp(s.env, "K7Q2XM")).status, 503);
 });
 
 test("hosting and joining need a guest key", async () => {
   const s = server();
   assert.deepEqual((await connect(s.env, hostPath(), "1.2.3.4", "")).heard(), [{ type: "error", reason: "bad-request" }]);
   assert.deepEqual((await connect(s.env, hostPath(), "1.2.3.4", "too-short")).heard(), [{ type: "error", reason: "bad-request" }]);
-  const { id } = await game(s);
-  assert.deepEqual((await connect(s.env, joinPath(id), "5.6.7.8", "")).heard(), [{ type: "error", reason: "bad-request" }]);
+  const { code } = await game(s);
+  assert.deepEqual((await connect(s.env, joinPath(code), "5.6.7.8", "")).heard(), [{ type: "error", reason: "bad-request" }]);
 });
 
-test("a player who comes back takes their own seat: the old one goes, nobody else's", async () => {
+test("a player who comes back takes their own seat, even in a started game: the old one goes, nobody else's", async () => {
   const s = server();
   const hostKey = guestKey();
-  const { host, id } = await connect(s.env, hostPath({ seats: "3", privacy: "direct" }), "1.2.3.4", hostKey)
-    .then((h) => ({ host: h, id: h.heard()[0].room as string }));
+  const host = await connect(s.env, hostPath({ seats: "3" }), "1.2.3.4", hostKey);
+  const code = host.heard()[0].room as string;
   const key = guestKey();
-  const first = await connect(s.env, joinPath(id, { privacy: "direct" }), "5.6.7.8", key);
-  const other = await connect(s.env, joinPath(id, { privacy: "direct" }), "9.9.9.9");
+  const first = await connect(s.env, joinPath(code), "5.6.7.8", key);
+  const other = await connect(s.env, joinPath(code), "9.9.9.9");
   assert.equal(first.heard()[0].you, "m2");
-  // The game is full, but the same player is let back in: m2's seat goes to them as m4.
-  // Its new run picked a new stand-in address, or the same: either is fine.
-  const again = await connect(s.env, joinPath(id, { privacy: "direct" }), "5.6.7.9", key);
+  await say(s, code, host.server, { type: "state", phase: "playing" });
+  // The game is full and under way, but the same player is let back in: m2's seat goes to them as m4.
+  const again = await connect(s.env, joinPath(code), "5.6.7.9", key);
   assert.equal(again.heard()[0].type, "welcome");
   assert.equal(again.heard()[0].you, "m4");
   assert.deepEqual(again.heard()[0].members.map((m: { id: string }) => m.id), ["m1", "m3"]);
@@ -114,55 +196,38 @@ test("a player who comes back takes their own seat: the old one goes, nobody els
   const plain = (heard: Record<string, unknown>[]) => heard.slice(-2).map(({ addr: _addr, ...m }) => m);
   assert.deepEqual(plain(host.heard()), [{ type: "left", id: "m2" }, { type: "member", id: "m4", name: "Guest" }]);
   assert.deepEqual(plain(other.heard()), [{ type: "left", id: "m2" }, { type: "member", id: "m4", name: "Guest" }]);
-  // The old socket closing later changes nothing: nobody hears a second leave, and the game is still full.
-  await gone(s, id, first.server);
+  // The old socket closing later changes nothing: nobody hears a second leave.
+  await gone(s, code, first.server);
   assert.deepEqual(plain(host.heard()).pop(), { type: "member", id: "m4", name: "Guest" });
-  assert.deepEqual((await connect(s.env, joinPath(id, { privacy: "direct" }), "8.8.8.8")).heard(), [{ type: "error", reason: "full" }]);
   // The host's own key cannot join the host's game.
-  assert.deepEqual((await connect(s.env, joinPath(id, { privacy: "direct" }), "1.2.3.4", hostKey)).heard(), [{ type: "error", reason: "bad-request" }]);
-  // Guest ids are never shown to players or in the list.
-  const everything = JSON.stringify([host.heard(), other.heard(), again.heard(), await list(s.env, COMPAT)]);
+  assert.deepEqual((await connect(s.env, joinPath(code), "1.2.3.4", hostKey)).heard(), [{ type: "error", reason: "bad-request" }]);
+  // Guest ids are never shown to players.
+  const everything = JSON.stringify([host.heard(), other.heard(), again.heard()]);
   assert.ok(!everything.includes(key) && !everything.includes("guest"));
 });
 
-test("a hosted game is listed by its internal id and public fields only, for its own compatibility key", async () => {
-  const s = server();
-  const { id } = await game(s, { addr: "10.1.2.3" });
-  assert.match(id, /^[a-z2-7]{26}$/);
-  const { body } = await list(s.env, COMPAT);
-  assert.equal(body.games!.length, 1);
-  assert.deepEqual(Object.keys(body.games![0]).sort(),
-    ["addr", "beacon", "capacity", "compat", "createdAt", "hostName", "id", "mode", "open", "phase", "players", "updatedAt"]);
-  assert.deepEqual([body.games![0].id, body.games![0].hostName, body.games![0].players, body.games![0].capacity],
-    [id, "Host", 1, 8]);
-  assert.deepEqual([body.games![0].addr, body.games![0].beacon], ["10.1.2.3", null]);
-  assert.doesNotMatch(JSON.stringify(body), /1\.2\.3\.4|addressKey|joinCode/);
-  assert.deepEqual((await list(s.env, "mechassault-rev0")).body.games, []);
-  assert.equal((await list(s.env, "Bad Key!")).status, 400);
-});
-
-test("the host's game announcement is listed for searching games, checked and spaced out", async () => {
+test("the host's game announcement reaches players who look the room up, checked and spaced out", async () => {
   const c = clock();
   const s = server({ NOW: c.NOW });
-  const { host, id } = await game(s, { privacy: "direct", addr: "10.9.8.7" });
-  const a = await connect(s.env, joinPath(id, { privacy: "direct" }), "5.6.7.8");
+  const { host, code } = await game(s, { addr: "10.9.8.7" });
+  const a = await connect(s.env, joinPath(code), "5.6.7.8");
   const announcement = Buffer.from(new Uint8Array(273).fill(7)).toString("base64url");
   // Only the host's, only a valid one: a member's, a huge one or a bad port are ignored.
-  await say(s, id, a.server, { type: "beacon", port: 1001, data: announcement });
-  await say(s, id, host.server, { type: "beacon", port: 1001, data: Buffer.alloc(600).toString("base64url") });
-  await say(s, id, host.server, { type: "beacon", port: 70000, data: announcement });
-  await say(s, id, host.server, { type: "beacon", port: 1001, data: "not base64!" });
-  assert.equal((await list(s.env, COMPAT)).body.games![0].beacon, null);
-  await say(s, id, host.server, { type: "beacon", port: 1001, data: announcement });
-  assert.deepEqual((await list(s.env, COMPAT)).body.games![0].beacon, { port: 1001, data: announcement });
+  await say(s, code, a.server, { type: "beacon", port: 1001, data: announcement });
+  await say(s, code, host.server, { type: "beacon", port: 1001, data: Buffer.alloc(600).toString("base64url") });
+  await say(s, code, host.server, { type: "beacon", port: 70000, data: announcement });
+  await say(s, code, host.server, { type: "beacon", port: 1001, data: "not base64!" });
+  assert.equal((await lookUp(s.env, code)).body.room!.beacon, null);
+  await say(s, code, host.server, { type: "beacon", port: 1001, data: announcement });
+  assert.deepEqual((await lookUp(s.env, code)).body.room!.beacon, { port: 1001, data: announcement });
   // A second one too soon is refused; after the spacing it replaces the first.
   const next = Buffer.from(new Uint8Array(273).fill(8)).toString("base64url");
-  await say(s, id, host.server, { type: "beacon", port: 1001, data: next });
+  await say(s, code, host.server, { type: "beacon", port: 1001, data: next });
   assert.deepEqual(host.last(), { type: "beacon", error: "too-soon" });
   c.now += 10_000;
-  await say(s, id, host.server, { type: "beacon", port: 1001, data: next });
-  const listed = (await list(s.env, COMPAT, "4.4.4.4")).body.games![0];
-  assert.deepEqual([listed.addr, listed.beacon], ["10.9.8.7", { port: 1001, data: next }]);
+  await say(s, code, host.server, { type: "beacon", port: 1001, data: next });
+  const room = (await lookUp(s.env, code, COMPAT, "4.4.4.4")).body.room!;
+  assert.deepEqual([room.addr, room.beacon, room.players], ["10.9.8.7", { port: 1001, data: next }, 2]);
 });
 
 test("hosting and joining need a stand-in address in 10.0.0.0/8", async () => {
@@ -170,110 +235,74 @@ test("hosting and joining need a stand-in address in 10.0.0.0/8", async () => {
   for (const addr of ["", "192.168.1.5", "10.0.0.0", "10.0.0.255", "10.256.0.1", "10.01.0.1", "10.0.0.1 "]) {
     assert.deepEqual((await connect(s.env, hostPath({ addr }))).heard(), [{ type: "error", reason: "bad-request" }], addr);
   }
-  const { id } = await game(s);
-  assert.deepEqual((await connect(s.env, joinPath(id, { addr: "127.0.0.1" }), "5.6.7.8")).heard(), [{ type: "error", reason: "bad-request" }]);
+  const { code } = await game(s);
+  assert.deepEqual((await connect(s.env, joinPath(code, { addr: "127.0.0.1" }), "5.6.7.8")).heard(), [{ type: "error", reason: "bad-request" }]);
 });
 
-test("hosting refuses a bad nickname, a missing privacy choice, odd seats or mode", async () => {
+test("hosting refuses a bad nickname, odd seats or mode", async () => {
   const s = server();
   for (const [extra, reason] of [
     [{ name: "" }, "bad-name"], [{ name: "<script>" }, "bad-name"], [{ name: "x".repeat(17) }, "bad-name"],
-    [{ privacy: "" }, "bad-request"], [{ privacy: "both" }, "bad-request"], [{ seats: "9" }, "bad-request"],
-    [{ seats: "1" }, "bad-request"], [{ mode: "Death Match" }, "bad-request"], [{ compat: "" }, "bad-request"],
+    [{ seats: "9" }, "bad-request"], [{ seats: "1" }, "bad-request"], [{ mode: "Death Match" }, "bad-request"],
+    [{ compat: "" }, "bad-request"],
   ] as const) {
     const refused = await connect(s.env, hostPath(extra));
     assert.deepEqual(refused.heard(), [{ type: "error", reason }], JSON.stringify(extra));
     assert.equal(refused.server.closed, reason);
   }
-  assert.deepEqual((await list(s.env, COMPAT)).body.games, []);
 });
 
-test("a Private member hears when there is no relay: it cannot connect, and is never moved to Direct", async () => {
+test("a mesh of three: everyone hears who is in, and a newcomer's offers reach only their member", async () => {
   const s = server();
-  const { host, id } = await game(s);
-  const guest = await connect(s.env, joinPath(id));
-  assert.deepEqual(guest.heard().slice(1), [{ type: "relay", error: "off" }]);
-  assert.deepEqual(host.last(), { type: "relay", error: "off" });
-});
-
-test("a mesh of three: everyone hears who is in, and a newcomer offers to each member", async () => {
-  const s = server();
-  const { host, id } = await game(s, { privacy: "direct", addr: "10.0.0.1" });
-  const a = await connect(s.env, joinPath(id, { name: "Ann", privacy: "direct", addr: "10.0.0.2" }), "5.6.7.8");
+  const { host, code } = await game(s, { addr: "10.0.0.1" });
+  const a = await connect(s.env, joinPath(code, { name: "Ann", addr: "10.0.0.2" }), "5.6.7.8");
   assert.deepEqual(a.heard(), [{
-    type: "welcome", room: id, you: "m2", host: "m1", seats: 8, members: [{ id: "m1", name: "Host", addr: "10.0.0.1" }],
+    type: "welcome", room: code, you: "m2", host: "m1", seats: 8, members: [{ id: "m1", name: "Host", addr: "10.0.0.1" }],
   }]);
   assert.deepEqual(host.last(), { type: "member", id: "m2", name: "Ann", addr: "10.0.0.2" });
   // Two members never share a stand-in address.
-  assert.deepEqual((await connect(s.env, joinPath(id, { addr: "10.0.0.2" }), "7.7.7.7")).heard(), [{ type: "error", reason: "taken" }]);
-  const b = await connect(s.env, joinPath(id, { name: "Bo", addr: "10.0.0.3" }), "9.9.9.9");
-  assert.deepEqual(b.last(), { type: "relay", error: "off" });
+  assert.deepEqual((await connect(s.env, joinPath(code, { addr: "10.0.0.2" }), "7.7.7.7")).heard(), [{ type: "error", reason: "taken" }]);
+  const b = await connect(s.env, joinPath(code, { name: "Bo", addr: "10.0.0.3" }), "9.9.9.9");
   assert.deepEqual(b.heard()[0].members, [{ id: "m1", name: "Host", addr: "10.0.0.1" }, { id: "m2", name: "Ann", addr: "10.0.0.2" }]);
   assert.deepEqual(host.last(), { type: "member", id: "m3", name: "Bo", addr: "10.0.0.3" });
   assert.deepEqual(a.last(), { type: "member", id: "m3", name: "Bo", addr: "10.0.0.3" });
-  assert.equal((await list(s.env, COMPAT)).body.games![0].players, 3);
+  assert.equal((await lookUp(s.env, code)).body.room!.players, 3);
 
   // Bo's offer to Ann reaches Ann alone, marked from Bo; Bo cannot write as someone else.
   const data = offer([]);
-  await say(s, id, b.server, { type: "signal", to: "m2", from: "m1", data });
+  await say(s, code, b.server, { type: "signal", to: "m2", from: "m1", data });
   assert.deepEqual(a.last(), { type: "signal", from: "m3", data: { ...data, sdp: a.last().data.sdp } });
   assert.equal(host.last().type, "member");
   // To nobody, to itself, or not a signal: nothing passes.
   for (const bad of [
     { type: "signal", to: "m9", data }, { type: "signal", to: "m3", data },
     { type: "signal", to: "m2", data: { kind: "description", type: "offer", sdp: "", gen: 0 } },
-    { type: "signal", to: "m2", data: { kind: "candidate", candidate: RELAY_CANDIDATE, mid: "0", gen: -1 } },
+    { type: "signal", to: "m2", data: { kind: "candidate", candidate: HOST_CANDIDATE, mid: "0", gen: -1 } },
     { type: "signal", to: "m2", data: { kind: "note", text: "hello" } },
   ]) {
     const before = a.heard().length;
-    await say(s, id, b.server, bad);
+    await say(s, code, b.server, bad);
     assert.equal(a.heard().length, before, JSON.stringify(bad));
   }
-  await say(s, id, b.server, "not json");
-  await say(s, id, b.server, "x".repeat(20000));
+  await say(s, code, b.server, "not json");
+  await say(s, code, b.server, "x".repeat(20000));
+  await say(s, code, b.server, new Uint8Array([1, 0, 2, 0, 1, 9]).buffer);
+  assert.equal(a.last().type, "signal");
 });
 
-test("a Private member's messages carry no address but its relay's", async () => {
+test("no candidate at an address no peer can be at passes", async () => {
   const s = server();
-  const { host, id } = await game(s, { privacy: "direct" });
-  const guest = await connect(s.env, joinPath(id, { privacy: "private" }));
-  await say(s, id, guest.server, { type: "signal", to: "m1", data: offer([HOST_CANDIDATE, SRFLX_CANDIDATE, RELAY_CANDIDATE]) });
-  const sdp = host.last().data.sdp as string;
-  assert.doesNotMatch(sdp, /192\.168\.8\.20|203\.0\.113\.9|typ host|typ srflx|generation/);
-  assert.match(sdp, /a=candidate:3 1 UDP 16777215 104\.30\.1\.2 40000 typ relay raddr 0\.0\.0\.0 rport 0\r\n/);
-  assert.match(sdp, /c=IN IP4 0\.0\.0\.0/);
-  assert.match(sdp, /o=rtc 123 0 IN IP4 127\.0\.0\.1/);
-  for (const candidate of [HOST_CANDIDATE, SRFLX_CANDIDATE, "candidate:4 1 UDP 1 abcd.local 5000 typ host",
-    "candidate:5 1 TCP 1 104.30.1.2 40000 typ relay", "candidate:6 1 UDP 1 104.30.1.2 40000 typ relay\r\nx"]) {
-    const before = host.heard().length;
-    await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate, mid: "0", gen: 0 } });
-    assert.equal(host.heard().length, before, candidate);
-  }
-  await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate: RELAY_CANDIDATE, mid: "0", gen: 2 } });
-  assert.deepEqual(host.last().data, {
-    kind: "candidate", candidate: "candidate:3 1 UDP 16777215 104.30.1.2 40000 typ relay raddr 0.0.0.0 rport 0", mid: "0", gen: 2,
-  });
-  // The Direct host's own candidates pass as they are: its address is its own choice.
-  await say(s, id, host.server, { type: "signal", to: "m2", data: { kind: "candidate", candidate: HOST_CANDIDATE, mid: "0", gen: 0 } });
-  assert.equal(guest.last().data.candidate, HOST_CANDIDATE);
-});
-
-test("no candidate at an address no peer can be at passes, from a Direct or a Private member", async () => {
-  const s = server();
-  const { host, id } = await game(s, { privacy: "direct" });
-  const guest = await connect(s.env, joinPath(id, { privacy: "direct" }));
+  const { host, code } = await game(s);
+  const guest = await connect(s.env, joinPath(code));
   const never = ["0.0.0.0", "127.0.0.1", "224.0.0.251", "255.255.255.255", "240.1.2.3", "::", "::1", "ff02::1",
     "::ffff:127.0.0.1", "::ffff:7f00:1", "1:2:3"];
   for (const address of never) {
     const before = host.heard().length;
     const candidate = `candidate:4 1 UDP 2122317821 ${address} 5000 typ host`;
-    await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate, mid: "0", gen: 0 } });
-    assert.equal(host.heard().length, before, address);
-    const relay = `candidate:5 1 UDP 16777215 ${address} 40000 typ relay`;
-    await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate: relay, mid: "0", gen: 0 } });
+    await say(s, code, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate, mid: "0", gen: 0 } });
     assert.equal(host.heard().length, before, address);
   }
-  await say(s, id, guest.server, {
+  await say(s, code, guest.server, {
     type: "signal", to: "m1",
     data: offer([HOST_CANDIDATE, "candidate:7 1 UDP 1 127.0.0.1 5000 typ host", "candidate:8 1 UDP 1 ff02::1 5000 typ host"]),
   });
@@ -282,112 +311,71 @@ test("no candidate at an address no peer can be at passes, from a Direct or a Pr
   assert.doesNotMatch(sdp, /127\.0\.0\.1 5000|ff02::1/);
   for (const address of ["192.168.8.20", "10.1.2.3", "169.254.3.3", "2001:db8::1", "fe80::1", "::ffff:192.168.1.2"]) {
     const candidate = `candidate:4 1 UDP 2122317821 ${address} 5000 typ host`;
-    await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate, mid: "0", gen: 0 } });
+    await say(s, code, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate, mid: "0", gen: 0 } });
     assert.equal(host.last().data.candidate, candidate, address);
   }
 });
 
-test("the local tests' switch passes Direct members' loopback candidates, and nothing else it would refuse", async () => {
-  const s = server({ LOCAL_TEST_LOOPBACK: "allow" } as never);
-  const { host, id } = await game(s, { privacy: "direct" });
-  const guest = await connect(s.env, joinPath(id, { privacy: "direct" }));
+test("the local tests' switch passes loopback candidates, and nothing else it would refuse", async () => {
+  const s = server({ LOCAL_TEST_LOOPBACK: "allow" });
+  const { host, code } = await game(s);
+  const guest = await connect(s.env, joinPath(code));
   const loop = "candidate:4 1 UDP 2122317821 127.0.0.1 5000 typ host";
-  await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate: loop, mid: "0", gen: 0 } });
+  await say(s, code, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate: loop, mid: "0", gen: 0 } });
   assert.equal(host.last().data.candidate, loop);
   const before = host.heard().length;
   for (const address of ["0.0.0.0", "224.0.0.251", "::1"]) {
     const candidate = `candidate:4 1 UDP 2122317821 ${address} 5000 typ host`;
-    await say(s, id, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate, mid: "0", gen: 0 } });
+    await say(s, code, guest.server, { type: "signal", to: "m1", data: { kind: "candidate", candidate, mid: "0", gen: 0 } });
   }
   assert.equal(host.heard().length, before);
 });
 
-test("a full game, another version or an unknown id is refused before the socket is accepted", async () => {
+test("a member leaving is heard by the others; only the host says how the game goes", async () => {
   const s = server();
-  const { id } = await game(s, { seats: "2" });
-  await connect(s.env, joinPath(id));
-  const full = await connect(s.env, joinPath(id));
-  assert.deepEqual(full.heard(), [{ type: "error", reason: "full" }]);
-  const { id: other } = await game(s, {}, "2.2.2.2");
-  assert.deepEqual((await connect(s.env, joinPath(other, { compat: "mechassault-rev0" }))).heard(), [{ type: "error", reason: "version" }]);
-  assert.deepEqual((await connect(s.env, joinPath("a".repeat(26)))).heard(), [{ type: "error", reason: "no-room" }]);
-  assert.deepEqual((await connect(s.env, joinPath("K7Q2"))).heard(), [{ type: "error", reason: "no-room" }]);
-  assert.deepEqual((await connect(s.env, joinPath(other, { privacy: "" }))).heard(), [{ type: "error", reason: "bad-request" }]);
-});
-
-test("a member leaving is heard by the others; the host leaving ends the game and its listing", async () => {
-  const s = server();
-  const { host, id } = await game(s);
-  const a = await connect(s.env, joinPath(id));
-  const b = await connect(s.env, joinPath(id));
-  await gone(s, id, a.server);
+  const { host, code } = await game(s);
+  const a = await connect(s.env, joinPath(code), "5.6.7.8");
+  const b = await connect(s.env, joinPath(code), "6.6.6.6");
+  await say(s, code, a.server, { type: "state", phase: "playing" });
+  assert.equal((await lookUp(s.env, code)).body.type, "room");
+  await gone(s, code, a.server);
   assert.deepEqual(host.last(), { type: "left", id: "m2" });
   assert.deepEqual(b.last(), { type: "left", id: "m2" });
-  assert.equal((await list(s.env, COMPAT)).body.games![0].players, 2);
-  await gone(s, id, host.server);
-  assert.deepEqual(b.last(), { type: "error", reason: "closed" });
-  assert.equal(b.server.closed, "closed");
-  assert.deepEqual((await list(s.env, COMPAT)).body.games, []);
-  assert.deepEqual((await connect(s.env, joinPath(id))).heard(), [{ type: "error", reason: "no-room" }]);
+  assert.equal((await lookUp(s.env, code)).body.room!.players, 2);
 });
 
-test("only the host may remove a member or say how the game goes", async () => {
-  const s = server();
-  const { host, id } = await game(s);
-  const a = await connect(s.env, joinPath(id));
-  const b = await connect(s.env, joinPath(id));
-  await say(s, id, a.server, { type: "kick", id: "m3" });
-  await say(s, id, a.server, { type: "state", phase: "playing", open: false });
-  assert.equal(b.server.closed, null);
-  assert.equal((await list(s.env, COMPAT)).body.games!.length, 1);
-  await say(s, id, host.server, { type: "kick", id: "m3" });
-  assert.deepEqual(b.heard().at(-1), { type: "error", reason: "kicked" });
-  assert.deepEqual(a.last(), { type: "left", id: "m3" });
-  // A game under way that takes nobody leaves the list; open again, it is back.
-  await say(s, id, host.server, { type: "state", phase: "playing", open: false });
-  assert.deepEqual((await list(s.env, COMPAT)).body.games, []);
-  assert.deepEqual((await connect(s.env, joinPath(id))).heard(), [{ type: "error", reason: "full" }]);
-  await say(s, id, host.server, { type: "state", phase: "playing", open: true });
-  assert.equal((await list(s.env, COMPAT)).body.games![0].phase, "playing");
-});
-
-test("one address hosts at most three open games; a fourth is refused and forgotten", async () => {
-  const s = server();
-  for (let i = 0; i < 3; i++) await game(s, {}, "7.7.7.7");
-  const fourth = await connect(s.env, hostPath(), "7.7.7.7");
-  assert.deepEqual(fourth.heard(), [{ type: "error", reason: "limit" }]);
-  assert.equal((await list(s.env, COMPAT)).body.games!.length, 3);
-  await game(s, {}, "8.8.8.8");
-});
-
-test("rate limits refuse hosting, joining and listing", async () => {
+test("rate limits refuse hosting, joining and lookups", async () => {
   const no = { limit: async () => ({ success: false }) };
-  const s = server({ HOST_LIMIT: no, JOIN_LIMIT: no, LIST_LIMIT: no });
+  const s = server({ HOST_LIMIT: no, JOIN_LIMIT: no, LOOKUP_LIMIT: no });
   assert.deepEqual((await connect(s.env, hostPath())).heard(), [{ type: "error", reason: "limit" }]);
-  assert.deepEqual((await connect(s.env, joinPath("a".repeat(26)))).heard(), [{ type: "error", reason: "limit" }]);
-  assert.equal((await list(s.env, COMPAT)).status, 429);
+  assert.deepEqual((await connect(s.env, joinPath("K7Q2XM"))).heard(), [{ type: "error", reason: "limit" }]);
+  assert.equal((await lookUp(s.env, "K7Q2XM")).status, 429);
 });
 
 test("a member who floods signals is cut off for the rest of its window", async () => {
   const s = server();
-  const { host, id } = await game(s);
-  const guest = await connect(s.env, joinPath(id, { privacy: "direct" }));
+  const { host, code } = await game(s);
+  const guest = await connect(s.env, joinPath(code));
   const data = { kind: "candidate", candidate: HOST_CANDIDATE, mid: "0", gen: 0 };
   const before = host.heard().length;
-  for (let i = 0; i < SIGNAL_BUDGET + 50; i++) await say(s, id, guest.server, { type: "signal", to: "m1", data });
+  for (let i = 0; i < SIGNAL_BUDGET + 50; i++) await say(s, code, guest.server, { type: "signal", to: "m1", data });
   assert.equal(host.heard().length - before, SIGNAL_BUDGET);
 });
 
-test("the room refreshes its listing on its beat and closes when its time is up", async () => {
+test("the room checks on its beat and closes when its time is up or nobody is left", async () => {
   const c = clock();
   const s = server({ NOW: c.NOW });
-  const { host, id } = await game(s);
-  c.now += ENTRY_MAX_AGE_MS - 1000;
-  await s.room(id).alarm();
-  c.now += ROOM_REFRESH_MS;
-  assert.equal((await list(s.env, COMPAT)).body.games!.length, 1);
+  const { host, code } = await game(s);
+  c.now += ROOM_BEAT_MS;
+  await s.room(code).alarm();
+  assert.equal((await lookUp(s.env, code)).body.type, "room");
   c.now += LOBBY_LIFETIME_MS;
-  await s.room(id).alarm();
+  await s.room(code).alarm();
   assert.deepEqual(host.last(), { type: "error", reason: "expired" });
-  assert.deepEqual((await list(s.env, COMPAT)).body.games, []);
+  assert.deepEqual((await lookUp(s.env, code)).body, { type: "error", reason: "closed" });
+  const second = await game(s, {}, "3.3.3.3");
+  second.host.server.closed = "dropped"; // its socket went without a close event
+  c.now += ROOM_BEAT_MS;
+  await s.room(second.code).alarm();
+  assert.deepEqual((await lookUp(s.env, second.code)).body, { type: "error", reason: "closed" });
 });

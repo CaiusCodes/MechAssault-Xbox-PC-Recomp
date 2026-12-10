@@ -1,11 +1,10 @@
-// The WebRTC messages a room passes between two members, checked; and, for a member who chose Private
-// Connection, stripped of everything that could carry its address. The game's own transport already
-// sends only relay candidates in Private mode (online/net/privacy.cpp); this is the server's second
-// line, so a game with a bug or an old build still cannot hand its address to the others.
+// The WebRTC messages a room passes between two members, checked, and without candidates at addresses
+// no peer can be at (loopback, multicast, broadcast, unspecified), which would only point a player's
+// game at its own PC or network.
 import { ipv6Bytes, MAX_CANDIDATE, MAX_SDP } from "./limits.ts";
 
 /** What one member sends another through the room. `gen` counts the connections between the two
- * (a re-dial with new relay credentials is the next one). */
+ * (a re-dial is the next one). */
 export type Signal =
   | { kind: "description"; type: "offer" | "answer"; sdp: string; gen: number }
   | { kind: "candidate"; candidate: string; mid: string; gen: number };
@@ -40,7 +39,6 @@ export function parseSignal(data: unknown): Signal | null {
 }
 
 const IPV4 = /^(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)(\.(25[0-5]|2[0-4]\d|1\d\d|[1-9]?\d)){3}$/;
-const IPV6 = /^[0-9A-Fa-f:.]{2,45}$/;
 
 function v4Bytes(text: string): number[] | null {
   return IPV4.test(text) ? text.split(".").map(Number) : null;
@@ -76,7 +74,7 @@ function candidateAddress(line: string): string | null {
   return fields.length >= 8 && fields[0].startsWith("candidate:") ? fields[4] : null;
 }
 
-/** A Direct member's signal without candidates at addresses no peer can be at, or null when it was one. */
+/** A member's signal without candidates at addresses no peer can be at, or null when it was one. */
 export function withoutNeverPeers(signal: Signal, allowLoopback = false): Signal | null {
   if (signal.kind === "candidate") {
     const address = candidateAddress(signal.candidate);
@@ -89,59 +87,4 @@ export function withoutNeverPeers(signal: Signal, allowLoopback = false): Signal
     return address === null || !neverAPeer(address, allowLoopback);
   });
   return { ...signal, sdp: kept.join(eol) };
-}
-
-/**
- * A candidate line ("candidate:..." or "a=candidate:...") rebuilt as a relay candidate with nothing
- * but its relay address, or null when it is anything else: host, server or peer reflexive, TCP, a
- * host name (mDNS), or not a candidate. The related address is always 0.0.0.0 port 0, and any
- * extension (network id, ufrag...) is dropped.
- */
-export function relayCandidate(line: string): string | null {
-  const prefix = line.startsWith("a=") ? "a=" : "";
-  const fields = line.slice(prefix.length).trim().split(/\s+/);
-  if (fields.length < 8 || !fields[0].startsWith("candidate:")) return null;
-  const [first, component, transport, priority, address, port, typ, type] = fields;
-  const foundation = first.slice("candidate:".length);
-  if (!/^[A-Za-z0-9+/]{1,32}$/.test(foundation)) return null;
-  if (!/^[12]$/.test(component) || transport.toUpperCase() !== "UDP") return null;
-  if (!/^\d{1,10}$/.test(priority) || !/^\d{1,5}$/.test(port) || Number(port) > 65535) return null;
-  if (typ !== "typ" || type !== "relay") return null;
-  if (!IPV4.test(address) && !(address.includes(":") && IPV6.test(address))) return null;
-  if (neverAPeer(address)) return null;
-  return `${prefix}candidate:${foundation} ${component} UDP ${priority} ${address} ${port} typ relay raddr 0.0.0.0 rport 0`;
-}
-
-/**
- * A Private member's description with no address of its own left in it: relay candidates only
- * (relayCandidate), the connection and origin lines' addresses replaced, any RTCP address line gone.
- */
-export function relayOnlySdp(sdp: string): string {
-  const eol = sdp.includes("\r\n") ? "\r\n" : "\n";
-  const lines: string[] = [];
-  for (const raw of sdp.split(/\r?\n/)) {
-    const line = raw.trimEnd();
-    if (line.startsWith("a=candidate:")) {
-      const relay = relayCandidate(line);
-      if (relay) lines.push(relay);
-    } else if (line.startsWith("c=")) {
-      lines.push("c=IN IP4 0.0.0.0");
-    } else if (line.startsWith("o=")) {
-      const fields = line.split(" ");
-      lines.push(fields.length >= 6 ? [...fields.slice(0, 3), "IN", "IP4", "127.0.0.1"].join(" ") : "o=- 0 0 IN IP4 127.0.0.1");
-    } else if (line.startsWith("a=rtcp:")) {
-      continue;
-    } else {
-      lines.push(line);
-    }
-  }
-  while (lines.length > 0 && lines[lines.length - 1] === "") lines.pop();
-  return lines.join(eol) + eol;
-}
-
-/** A signal from a Private member as the others may see it, or null when nothing of it may pass. */
-export function forPrivate(signal: Signal): Signal | null {
-  if (signal.kind === "description") return { ...signal, sdp: relayOnlySdp(signal.sdp) };
-  const candidate = relayCandidate(signal.candidate);
-  return candidate ? { ...signal, candidate } : null;
 }

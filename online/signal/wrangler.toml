@@ -8,17 +8,9 @@ compatibility_date = "2026-11-01"
 name = "ROOMS"
 class_name = "RoomObject"
 
-[[durable_objects.bindings]]
-name = "DIRECTORY"
-class_name = "DirectoryObject"
-
-[[durable_objects.bindings]]
-name = "RELAY"
-class_name = "RelayObject"
-
 [[migrations]]
 tag = "v1"
-new_sqlite_classes = ["RoomObject", "DirectoryObject", "RelayObject"]
+new_sqlite_classes = ["RoomObject"]
 
 # No request logs: Workers Logs would keep each request's details, the caller's address among them.
 [observability]
@@ -36,31 +28,21 @@ name = "JOIN_LIMIT"
 namespace_id = "3102"
 simple = { limit = 12, period = 60 }
 
+# A lookup by room code (GET /v1/rooms/<code>): a joining game looks its code up a few times at most.
+# With 729 million codes and a thousand rooms open at once, an address trying codes at this rate
+# finds one about once in 50 days (README.md, "Room codes").
 [[ratelimits]]
-name = "LIST_LIMIT"
-namespace_id = "3103"
-simple = { limit = 15, period = 10 }
+name = "LOOKUP_LIMIT"
+namespace_id = "3104"
+simple = { limit = 10, period = 60 }
 
 # Every deployment needs one secret, ADDRESS_SECRET (`npx wrangler secret put ADDRESS_SECRET`):
 # addresses and guest keys are hashed with it. Without it the server refuses everything.
-#
-# The relay (README.md, "Relay") is OFF. Turning it on takes RELAY_SWITCH = "on" here and four more secrets:
-# TURN_KEY_ID, TURN_KEY_API_TOKEN, TURN_ANALYTICS_TOKEN and CLOUDFLARE_ACCOUNT_ID. Games learn it from
-# /v1/info, so they need no update. Only j turns it on (2026-12-09: Cloudflare's TURN needs a payment
-# method). These limits are not a spending cap (README.md, "What the relay can still cost").
 [vars]
-# The emergency switch (README.md, "Pausing Online Play"): "off" stops every listing, game and member
+# The emergency switch (README.md, "Pausing Online Play"): "off" stops every lookup, room and member
 # at once; games show NOTICE. MIN_BUILD turns away game builds older than a security fix.
 ONLINE_SWITCH = "on"
 MIN_BUILD = "1"
 NOTICE = ""
-RELAY_SWITCH = "off"
-# Direct players find their public address with these (Cloudflare's free STUN; no account needed).
+# Players find their public address with these (Cloudflare's free STUN; no account needed).
 STUN = "stun:stun.cloudflare.com:3478"
-RELAY_STOP_GB = 500
-RELAY_TTL_S = 1800
-RELAY_MAX_ACTIVE = 64
-RELAY_MAX_DAILY = 1500
-RELAY_PER_ADDRESS = 4
-RELAY_BURST_MB = 20
-RELAY_MB_PER_MIN = 3
