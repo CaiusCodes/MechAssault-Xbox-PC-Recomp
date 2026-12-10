@@ -119,9 +119,11 @@ screens run over the internet:
   stand-ins, in its datagrams and in the XNADDRs it shares, never a real IP address.
 * The game's datagrams go to `online::Send` instead of the network. Each goes to its peer over
   the data channels as `[source port, u16 BE][destination port, u16 BE][the game's bytes]`.
-* The peers' datagrams reach the game's sockets from a loopback socket of the game's own process,
-  each behind a header with a secret only that run knows. In Online Play nothing else reaches the
-  game's sockets; outside it, nothing from that socket does.
+* The peers' datagrams reach the game's sockets through in-process queues, one per guest socket
+  (`sdk/runtime/xdk/datagram_queue.h`: at most 256 datagrams or 128 KB each, then the newest are
+  dropped), with the sender's stand-in address and port. No host socket carries them, so in Online
+  Play nothing from the network reaches the game's sockets but what Online Play hands over, and a
+  game left or a mode switched clears every queue.
 * **The server browser.** A host's PC hands its own game a System Link search every 10 seconds and
   lists the announcement the game answers with (the room's `beacon`). A searching player's PC
   answers the game's own searches from the server's list, each announcement fitted to the search

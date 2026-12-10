@@ -387,6 +387,7 @@ void Close(Room& room, const char* why) {
     }
     old.reset();
     room.session.reset();
+    xnet::ClearOnline();  // nothing its players sent reaches the next game's sockets
     room.signal->Close();
     room = Room{};
 }
@@ -602,6 +603,7 @@ bool Offered() {
 
 void Choose(bool internet) {
     if (g_chosen.exchange(internet) == internet) return;
+    xnet::ClearOnline();
     LOGI("online: %s", internet ? "Online Play: System Link over the internet" : "System Link: this network only");
 #if XBE_ONLINE
     if (internet) {

@@ -13,8 +13,7 @@
 // remembered nor answered.
 // mechassault-recomp patch: Online Play (online.h). While it is chosen the title's datagrams go to online::Send
 // instead of the LAN, and its own address is its stand-in one; the other players' datagrams come back to its sockets
-// from this process's own loopback socket (Inject), behind a header with a secret only this run knows, and nothing
-// else reaches them.
+// through an in-memory queue per socket (Inject, DatagramQueue), and nothing else reaches them.
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -36,6 +35,7 @@
 #include <thread>
 
 #include "app/app.h"
+#include "xdk/datagram_queue.h"  // mechassault-recomp patch
 #include "xdk/hle.h"
 #include "xdk/online.h"  // mechassault-recomp patch
 
@@ -117,12 +117,10 @@ std::vector<OwnNet> g_nets;
 std::chrono::steady_clock::time_point g_nets_at{};
 constexpr int kMaxDrops = 64;  // datagrams one receive may drop before it reports none waiting
 
-// mechassault-recomp patch: Online Play's datagrams to the title's sockets come from this socket (127.0.0.1, a port of
-// its own), each behind a header: this run's secret, then the sender's stand-in address and port (network order)
-SOCKET g_injector = INVALID_SOCKET;
-sockaddr_in g_injector_at{};
-std::array<uint8_t, 16> g_secret{};
-constexpr int kInjectHeader = 16 + 4 + 2;
+// mechassault-recomp patch: Online Play's datagrams for each of the title's UDP sockets (socket id -> its queue), under
+// g_lock; g_arrived wakes a receive, select or the overlapped pump waiting for one
+std::unordered_map<uint32_t, xnet::DatagramQueue> g_inbox;
+std::condition_variable g_arrived;
 
 std::string Ip(uint32_t a) {
     char s[32];
@@ -508,32 +506,43 @@ void SendStack(int len) {
 #endif
 }
 
-// with g_lock held: why a datagram from src to the title's port (its own number) is dropped, or null to let it in. One
-// from Online Play (its header checked and taken off, src then its sender's stand-in address and the title's port
-// number) sets online.
-const char* Refused(sockaddr_in& src, uint16_t port, uint8_t* data, int& n, bool& online) {
-    online = false;
-    const bool injected = g_injector != INVALID_SOCKET && src.sin_addr.s_addr == g_injector_at.sin_addr.s_addr &&
-                          src.sin_port == g_injector_at.sin_port;
-    if (online::Enabled() != injected || (injected && n < kInjectHeader))
+// with g_lock held: why a datagram from src to the title's port (its own number) is dropped, or null to let it in.
+// from_online: it came from Online Play's queue (src its sender's stand-in address), not the host socket
+const char* Refused(const sockaddr_in& src, uint16_t port, const uint8_t* data, int n, bool from_online) {
+    if (online::Enabled() != from_online)
         return online::Enabled() ? "Online Play: only the game's players over the internet"
-               : injected        ? "Online Play's, after it was left"
-                                 : "not from your networks or your join address";
-    if (injected) {
-        if (std::memcmp(data, g_secret.data(), g_secret.size()) != 0) return "not Online Play's";
-        std::memcpy(&src.sin_addr.s_addr, data + 16, 4);
-        std::memcpy(&src.sin_port, data + 20, 2);
-        n -= kInjectHeader;
-        std::memmove(data, data + kInjectHeader, size_t(n));
-        online = true;
-    } else if (!Allowed(src.sin_addr.s_addr)) {
-        return "not from your networks or your join address";
-    }
+                                 : "Online Play's, after it was left";
+    if (!from_online && !Allowed(src.sin_addr.s_addr)) return "not from your networks or your join address";
     if (app::kGame.datagram_ok && !app::kGame.datagram_ok(port, data, n)) return "not in the game's own shape";
     return nullptr;
 }
 
-// one datagram into guest buffers: bytes, or -1 with err
+// with g_lock held: an Online Play socket, whose datagrams come from its queue (Inject) and never its host socket
+bool Queued(const Socket& k) { return k.udp && online::Enabled(); }
+
+// mechassault-recomp patch: a blocking receive's wait for its next datagram: on the socket's queue with Online Play
+// (Inject wakes it), else on its host socket
+void WaitToRead(uint32_t id, const Socket& k, int ms) {
+    if (!Queued(k)) {
+        Wait(k.s, false, ms);
+        return;
+    }
+    std::unique_lock<std::mutex> lock(g_lock);
+    g_arrived.wait_for(lock, std::chrono::milliseconds(ms), [&] {
+        auto it = g_inbox.find(id);
+        return (it != g_inbox.end() && !it->second.Empty()) || !g_sockets.count(id);
+    });
+}
+
+void LogDrop(const sockaddr_in& src, uint16_t port, int n, const char* why) {
+    static std::atomic<uint32_t> drops{0};
+    uint32_t count = ++drops;
+    if (count <= 20 || (count & (count - 1)) == 0)  // the first 20, then the 32nd, 64th, ...
+        LOGW("xnet: dropped a %d byte datagram from %s to port %u: %s (%u so far)", n, Addr(src).c_str(), port, why,
+             count);
+}
+
+// one datagram into guest buffers: bytes, or -1 with err; with g_lock held
 int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from, uint32_t fromlen, int& err) {
     thread_local std::vector<uint8_t> buf(65536);
     sockaddr_in src{};
@@ -542,29 +551,45 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
     // mechassault-recomp patch (j, 2026-12-09): the title's own number for the port, and each datagram checked before
     // any of it reaches guest memory; one dropped is as if it never came, and the next is read
     uint16_t port = 0;
-    if (auto it = g_sockets.find(sock); it != g_sockets.end()) port = ntohs(GuestPort(it->second.port));
+    bool queued = false;
+    if (auto it = g_sockets.find(sock); it != g_sockets.end()) {
+        port = ntohs(GuestPort(it->second.port));
+        queued = Queued(it->second);
+    }
+    xnet::DatagramQueue* inbox = nullptr;
+    if (queued) inbox = &g_inbox[sock];
     for (int dropped = 0;; dropped++) {
         if (dropped == kMaxDrops) {
             err = WSAEWOULDBLOCK;
             return -1;
         }
-        int sl = sizeof(src);
-        n = ::recvfrom(s, reinterpret_cast<char*>(buf.data()), int(buf.size()), 0, reinterpret_cast<sockaddr*>(&src), &sl);
-        if (n < 0) {
-            err = HostError();
-            if (err != WSAEWOULDBLOCK) LOG_FIRST(20, "xnet: recv %X failed (%d)", sock, err);
-            return -1;
+        xnet::QueuedDatagram d;
+        if (inbox && inbox->Pop(d)) {
+            // mechassault-recomp patch: Online Play's next datagram for this socket, from its queue
+            src = {};
+            src.sin_family = AF_INET;
+            src.sin_addr.s_addr = d.address;
+            src.sin_port = d.port;
+            n = int(d.data.size());
+            std::memcpy(buf.data(), d.data.data(), d.data.size());
+            from_online = true;
+        } else {
+            // with Online Play an empty queue: the host socket is still read, so what the LAN sent it meanwhile is
+            // dropped and logged (Refused) rather than left in its buffer
+            int sl = sizeof(src);
+            n = ::recvfrom(s, reinterpret_cast<char*>(buf.data()), int(buf.size()), 0, reinterpret_cast<sockaddr*>(&src),
+                           &sl);
+            if (n < 0) {
+                err = HostError();
+                if (err != WSAEWOULDBLOCK) LOG_FIRST(20, "xnet: recv %X failed (%d)", sock, err);
+                return -1;
+            }
+            from_online = false;
         }
         const char* why = Refused(src, port, buf.data(), n, from_online);
-        // never the run's secret: an Online Play datagram refused before its header came off is not shown
-        if (!why || src.sin_port != g_injector_at.sin_port || src.sin_addr.s_addr != g_injector_at.sin_addr.s_addr)
-            Dump("in ", port, buf.data(), n);
+        Dump("in ", port, buf.data(), n);
         if (!why) break;
-        static std::atomic<uint32_t> drops{0};
-        uint32_t count = ++drops;
-        if (count <= 20 || (count & (count - 1)) == 0)  // the first 20, then the 32nd, 64th, ...
-            LOGW("xnet: dropped a %d byte datagram from %s to port %u: %s (%u so far)", n, Addr(src).c_str(), port, why,
-                 count);
+        LogDrop(src, port, n, why);
     }
     int done = 0;
     for (const Span& sp : spans) {
@@ -744,57 +769,42 @@ void Random(uint32_t va, uint32_t n) {
 
 namespace xnet {
 
-// mechassault-recomp patch: Online Play (online.h): to the newest of the title's sockets on the port (as the LAN's
-// unicast reaches it: bind), from this process's own loopback socket
+// mechassault-recomp patch: Online Play (online.h): to the queue of the newest of the title's UDP sockets on the port
+// (as the LAN's unicast reaches it after bind's Rebind), then straight on to a receive waiting for it
 void Inject(uint16_t port, uint32_t address, uint16_t from_port, const uint8_t* data, int size) {
     if (size <= 0 || size > 1472) return;
-    static std::once_flag made;
-    std::call_once(made, [] {
-        Init();
-        SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
-        sockaddr_in at{};
-        at.sin_family = AF_INET;
-        at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
-        int len = sizeof(at);
-        if (s == INVALID_SOCKET || ::bind(s, reinterpret_cast<sockaddr*>(&at), sizeof(at)) != 0 ||
-            ::getsockname(s, reinterpret_cast<sockaddr*>(&at), &len) != 0) {
-            LOGW("xnet: Online Play's loopback socket could not be made (%d)", WSAGetLastError());
-            if (s != INVALID_SOCKET) ::closesocket(s);
-            return;
-        }
-        std::random_device rd;
-        std::lock_guard<std::mutex> lock(g_lock);
-        for (auto& b : g_secret) b = uint8_t(rd());
-        g_injector_at = at;
-        g_injector = s;
-    });
-    sockaddr_in to{};
-    {
-        std::lock_guard<std::mutex> lock(g_lock);
-        if (g_injector == INVALID_SOCKET) return;
-        const uint16_t host = HostPort(htons(port));
-        bool found = false;
-        for (auto& [id, k] : g_sockets)
-            if (k.udp && k.port == host) {
-                to = k.bound;
-                found = true;
-            }
-        if (!found) {
-            LOG_FIRST(5, "xnet: Online Play: nothing is bound to port %u for a datagram", port);
-            return;
-        }
-        to.sin_family = AF_INET;
-        to.sin_port = host;
-        if (to.sin_addr.s_addr == INADDR_ANY) to.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    std::lock_guard<std::mutex> lock(g_lock);
+    const uint16_t host = HostPort(htons(port));
+    uint32_t id = 0;
+    for (auto& [sid, k] : g_sockets)
+        if (k.udp && k.port == host && sid > id) id = sid;  // ids only grow: the largest is the newest
+    if (!id) {
+        LOG_FIRST(5, "xnet: Online Play: nothing is bound to port %u for a datagram", port);
+        return;
     }
-    std::vector<uint8_t> d(size_t(kInjectHeader + size));
-    std::memcpy(d.data(), g_secret.data(), g_secret.size());
-    std::memcpy(d.data() + 16, &address, 4);
-    const uint16_t from = htons(from_port);
-    std::memcpy(d.data() + 20, &from, 2);
-    std::memcpy(d.data() + kInjectHeader, data, size_t(size));
-    ::sendto(g_injector, reinterpret_cast<const char*>(d.data()), int(d.size()), 0, reinterpret_cast<const sockaddr*>(&to),
-             sizeof(to));
+    xnet::DatagramQueue& q = g_inbox[id];
+    if (!q.Push(address, htons(from_port), data, size_t(size))) {
+        const uint64_t dropped = q.Dropped();
+        if (dropped <= 5 || (dropped & (dropped - 1)) == 0)
+            LOGW("xnet: Online Play: socket %X's queue is full (%zu datagrams, %zu bytes): %llu dropped so far", id,
+                 q.Count(), q.Bytes(), (unsigned long long)dropped);
+        return;
+    }
+    // a receive the title left waiting (WSARecvFrom with an OVERLAPPED) completes now, not at the pump's next turn
+    for (size_t i = 0; i < g_pending.size();) {
+        if (g_pending[i].sock == id && TryComplete(g_pending[i]))
+            g_pending.erase(g_pending.begin() + ptrdiff_t(i));
+        else
+            i++;
+    }
+    g_arrived.notify_all();
+}
+
+// mechassault-recomp patch: Online Play's game ended or was left: what its players sent and the title has not read yet
+// is dropped, so none of it reaches the next game's sockets
+void ClearOnline() {
+    std::lock_guard<std::mutex> lock(g_lock);
+    for (auto& [id, q] : g_inbox) q.Clear();
 }
 
 void CloseSockets() {
@@ -802,6 +812,8 @@ void CloseSockets() {
     for (auto& [id, socket] : g_sockets) ::closesocket(socket.s);
     g_sockets.clear();
     g_pending.clear();
+    g_inbox.clear();
+    g_arrived.notify_all();
 }
 
 }  // namespace xnet
@@ -964,6 +976,8 @@ HLE_STDCALL(closesocket, 1) {
     }
     ::closesocket(it->second.s);
     g_sockets.erase(it);
+    g_inbox.erase(a[0]);  // mechassault-recomp patch: Online Play's datagrams for it go with it
+    g_arrived.notify_all();
     return 0;
 }
 HLE_STDCALL(shutdown, 2) {
@@ -977,6 +991,14 @@ HLE_STDCALL(ioctlsocket, 3) {
     if (it == g_sockets.end()) return Fail(WSAENOTSOCK);
     if (a[1] == uint32_t(FIONBIO)) {
         it->second.nonblocking = R32(a[2]) != 0;
+        return 0;
+    }
+    // mechassault-recomp patch: with Online Play a UDP socket's waiting bytes are its queue's. The guest's FIONREAD
+    // is Winsock's number; on Linux the host's FIONREAD is another (the shim maps it in ioctlsocket)
+    constexpr uint32_t kGuestFionread = 0x4004667F;
+    if (a[1] == kGuestFionread && Queued(it->second)) {
+        auto q = g_inbox.find(a[0]);
+        W32(a[2], q == g_inbox.end() ? 0u : uint32_t(q->second.Bytes()));
         return 0;
     }
     u_long v = R32(a[2]);
@@ -1121,6 +1143,9 @@ HLE_STDCALL(select, 5) {
     uint32_t guest[3] = {a[1], a[2], a[3]};
     fd_set host[3];
     std::vector<std::pair<uint32_t, SOCKET>> used[3];
+    // mechassault-recomp patch: sockets in the read set whose datagrams come from their queue (Online Play): readable
+    // while it holds one, whatever their host socket says
+    std::vector<uint32_t> queued;
     int total = 0;
     for (int i = 0; i < 3; i++) {
         FD_ZERO(&host[i]);
@@ -1130,6 +1155,10 @@ HLE_STDCALL(select, 5) {
             uint32_t id = R32(guest[i] + 4 + 4 * j);
             Socket k = Find(id);
             if (k.s == INVALID_SOCKET) continue;
+            if (i == 0 && Queued(k)) {
+                queued.push_back(id);
+                continue;
+            }
             FD_SET(k.s, &host[i]);
             used[i].push_back({id, k.s});
             total++;
@@ -1143,7 +1172,38 @@ HLE_STDCALL(select, 5) {
         ptv = &tv;
     }
     int r = 0;
-    if (!total) {
+    std::vector<uint32_t> ready;  // queued sockets holding a datagram
+    if (!queued.empty()) {
+        using Clock = std::chrono::steady_clock;
+        const auto deadline = ptv ? Clock::now() + std::chrono::seconds(tv.tv_sec) + std::chrono::microseconds(tv.tv_usec)
+                                  : Clock::time_point::max();
+        auto any = [&] {
+            ready.clear();
+            for (uint32_t id : queued)
+                if (auto it = g_inbox.find(id); it != g_inbox.end() && !it->second.Empty()) ready.push_back(id);
+            return !ready.empty();
+        };
+        for (;;) {
+            fd_set now[3] = {host[0], host[1], host[2]};
+            if (total) {
+                timeval zero{};
+                r = ::select(0, guest[0] ? &now[0] : nullptr, guest[1] ? &now[1] : nullptr, guest[2] ? &now[2] : nullptr,
+                             &zero);
+                if (r < 0) return Fail(HostError());
+            }
+            std::unique_lock<std::mutex> lock(g_lock);
+            const auto at = Clock::now();
+            if (any() || r > 0 || at >= deadline) {
+                for (int i = 0; i < 3; i++) host[i] = now[i];
+                break;
+            }
+            // the host sockets are looked at again every 2 ms while some are in the sets; a queue wakes it at once
+            auto wait = deadline - at;
+            if (total) wait = std::min<Clock::duration>(wait, std::chrono::milliseconds(2));
+            else wait = std::min<Clock::duration>(wait, std::chrono::seconds(1));
+            g_arrived.wait_for(lock, wait, any);
+        }
+    } else if (!total) {
         if (ptv) Sleep(DWORD(tv.tv_sec * 1000 + tv.tv_usec / 1000));
     } else {
         r = ::select(0, guest[0] ? &host[0] : nullptr, guest[1] ? &host[1] : nullptr, guest[2] ? &host[2] : nullptr, ptv);
@@ -1152,11 +1212,13 @@ HLE_STDCALL(select, 5) {
     for (int i = 0; i < 3; i++) {
         if (!guest[i]) continue;
         uint32_t k = 0;
+        if (i == 0)
+            for (uint32_t id : ready) W32(guest[i] + 4 + 4 * k++, id);
         for (auto& [id, s] : used[i])
             if (FD_ISSET(s, &host[i])) W32(guest[i] + 4 + 4 * k++, id);
         W32(guest[i], k);
     }
-    return uint32_t(r);
+    return uint32_t(r + int(ready.size()));
 }
 
 HLE_STDCALL(recvfrom, 6) {
@@ -1172,7 +1234,7 @@ HLE_STDCALL(recvfrom, 6) {
         }
         if (n >= 0) return uint32_t(n);
         if (err != WSAEWOULDBLOCK || k.nonblocking) return Fail(err);
-        Wait(k.s, false, 50);
+        WaitToRead(a[0], k, 50);
     }
 }
 // stream sockets; a reset connection is an error here, not a stale port unreachable reply
@@ -1195,7 +1257,7 @@ HLE_STDCALL(recv, 4) {
             }
             if (n >= 0) return uint32_t(n);
             if (err != WSAEWOULDBLOCK || k.nonblocking) return Fail(err);
-            Wait(k.s, false, 50);
+            WaitToRead(a[0], k, 50);
             continue;
         }
         int n = ::recv(k.s, static_cast<char*>(HostPtr(a[1])), int(a[2]), int(a[3]));
@@ -1266,7 +1328,7 @@ uint32_t RecvOverlapped(uint32_t sock, uint32_t bufs, uint32_t count, uint32_t r
         }
         if (k.nonblocking) return Fail(err);
         lock.unlock();
-        Wait(k.s, false, 50);
+        WaitToRead(sock, k, 50);
     }
 }
 

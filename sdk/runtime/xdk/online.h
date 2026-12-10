@@ -54,4 +54,6 @@ namespace xnet {
 // Online Play's datagram from address:port (network order address, host order port) to the title's UDP port `port`
 // (its own number): handed to the title's socket on that port (xnet.cpp)
 void Inject(uint16_t port, uint32_t address, uint16_t from_port, const uint8_t* data, int size);
+// the game Online Play carried ended or was left: datagrams of its players the title has not read are dropped
+void ClearOnline();
 }  // namespace xnet
