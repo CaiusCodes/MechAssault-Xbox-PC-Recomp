@@ -212,3 +212,22 @@ call = "MechAssaultProfileLoaded"
 [[hook]]
 at = 0x8B7C9
 call = "MechAssaultProfileSaving"
+
+# The game's debug output (its OutputDebugString, 0x28D40), its failed Verify reports, goes to the log before the game
+# stops at the kernel debug service's int3 as before (src/game/debug_output.cpp). 2002: not looked for.
+[[hook]]
+at = 0x28D40
+call = "MechAssaultDebugOutput"
+on_true = "ret"
+
+# XNetCleanup and WSACleanup answer success, so the game's network layer shuts down and a games list can start it
+# again (src/game/net_cleanup.cpp). 2002: not looked for.
+[[hook]]
+at = 0x2717D1
+call = "MechAssaultNetCleanup"
+on_true = "ret"
+
+[[hook]]
+at = 0x2717DE
+call = "MechAssaultNetCleanup"
+on_true = "ret"
