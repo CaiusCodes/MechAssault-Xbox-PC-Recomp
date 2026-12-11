@@ -535,6 +535,12 @@ bool OwnNetwork(uint32_t peer) {
     return false;
 }
 
+// with g_lock held: one of this PC's own addresses (its broadcasts come back from them)
+bool OwnAddress(uint32_t a) {
+    if (a == g_local) return true;
+    return std::any_of(g_nets.begin(), g_nets.end(), [&](const OwnNet& n) { return n.address == a; });
+}
+
 // with g_lock held: a datagram from this address may reach the title. The Xbox trusted its LAN, and so does this: this
 // PC's own networks; past them only the join address (F1 > Network), or anyone once the player turns on Players from
 // the internet (F1 > Network). Online Play's players come another way (Inject)
@@ -708,7 +714,9 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
     if (NetLog()) LOGR("xnet: %X got %d from %s", sock, n, Addr(src).c_str());
     uint32_t peer = src.sin_addr.s_addr;
     LearnXnAddr(peer, buf.data(), n);
-    if (!from_online && peer != g_local && (!Private(peer) || NoLan())) {
+    // mechassault-recomp patch (j, 2026-12-11): not this PC's own broadcasts coming back from another of its adapters
+    // (a Radmin VPN or Hamachi address is not a private one), which made it a remote peer of its own
+    if (!from_online && !OwnAddress(peer) && (!Private(peer) || NoLan())) {
         if (g_remote.exchange(peer) != peer) LOGI("xnet: peer %s", Addr(src).c_str());
         auto it = g_sockets.find(sock);
         std::lock_guard<std::mutex> lock(g_nat_lock);
@@ -993,11 +1001,25 @@ HLE_STDCALL(XNetXnAddrToInAddr, 3) {
     uint32_t ina = R32(a[0]);
     if (!ina) return WSAEINVAL;
     // mechassault-recomp patch: in Online Play every address is a stand-in one, kept as it is (online.h)
+    // Otherwise a private address that is not this PC's is a player behind a router elsewhere (internet co-op): the join
+    // address, or the public one its packets came from. mechassault-recomp patch (j, 2026-12-11): unless it is on one
+    // of this PC's own networks (the LAN, ZeroTier's private range) and players from the internet are off: a LAN game
+    // took a LAN player for the last virtual LAN player seen
     if (online::Enabled()) {
     } else if (ina != g_local && Private(ina) && !g_instance) {
         uint32_t join = JoinAddress(), remote = g_remote;
+        bool own;
+        {
+            std::lock_guard<std::mutex> lock(g_lock);
+            own = OwnNetwork(ina);
+        }
+        bool internet;
+        {
+            std::lock_guard<std::recursive_mutex> ui(app::UiLock());
+            internet = app::Get().internet_peers;
+        }
         if (join && !Private(join)) ina = join;
-        else if (remote) ina = remote;
+        else if (remote && (internet || !own)) ina = remote;
     }
     {
         std::lock_guard<std::mutex> lock(g_lock);
