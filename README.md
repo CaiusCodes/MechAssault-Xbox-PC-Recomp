@@ -43,7 +43,7 @@ Free and open-source.
 - **Split-screen:** two players on one PC, the second with a controller
 - **LAN / Virtual LAN** (the Xbox's System Link): over a home network, or online with a virtual LAN or direct address ([how to play online](docs/multiplayer.md)), each 'Mech's movement sent 20 times a second instead of 5
 - **Grinder online:** the co-op mode against waves of enemy 'Mechs, now also over LAN / Virtual LAN and Online Play, for up to 4 players
-- **Unlock the whole campaign:** every mission and movie playable from Select Mission
+- **Cheats (F1 > Cheats):** unlock the whole campaign, every mission and movie playable from Select Mission; any 'Mech in campaign missions, all 21 in Select 'Mech (Rev 1)
 - **Three languages:** text and speech in English, Français and Deutsch
 - **Downloadable content:** import the multiplayer maps, 'Mechs and game types you downloaded on your own Xbox, from setup or F1 > Game (none is included)
 

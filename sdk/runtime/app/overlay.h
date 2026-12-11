@@ -26,8 +26,8 @@ bool Pick(const char* id, int& index, const char* const* names, int count);
 // a muted line of text under the row before it
 bool Button(const char* id, const char* label, bool enabled = true);
 void Note(const char* text);
-// the game's page: true on that page ("Display", "Graphics", "Game" or "Gameplay", "Controls", "Network"), its rows
-// open; EndMenuPage closes nothing now and is kept for the game's code
+// the game's page: true on that page ("Display", "Graphics", "Game" or "Gameplay", "Controls", "Network", "Cheats"),
+// its rows open; EndMenuPage closes nothing now and is kept for the game's code
 bool MenuPage(const char* name);
 void EndMenuPage();
 void MenuRow(const char* label);  // Row

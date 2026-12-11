@@ -99,11 +99,29 @@ call = "MechAssaultWidenCullTops"
 at = 0x3A5C0  # 2002: 0x392B0
 call = "MechAssaultWidenCullDone"
 
-# Unlock the whole campaign (setup extra, F1 > Gameplay): fill in the profile's campaign progress as the campaign menu
+# Unlock the whole campaign (setup extra, F1 > Cheats): fill in the profile's campaign progress as the campaign menu
 # opens, right after it loads the profile (0x895B0) (src/game/campaign.cpp)
 [[hook]]
 at = 0x8D6D3  # 2002: 0x8B0A3
 call = "MechAssaultUnlockCampaign"
+
+# Any 'Mech in the campaign (setup extra, F1 > Cheats; issue #9) (src/game/any_mech.cpp): every 'Mech the arenas offer
+# added to a campaign level's Select 'Mech after its settings load (0xD9620) copies the level's own into the level setup,
+# where its success and failure paths meet; the level load (0x12E30) mounting GRI_Colosseum.mgf, as for a downloaded
+# map, when the 'Mech picked is not one of the mission's own; and such a 'Mech given the multiplayer skin MP01, which
+# that archive has, in place of the skin of the 'Mech the level placed (0x14B70). 2002: not looked for (no such mount).
+[[hook]]
+at = 0xD97CF
+call = "MechAssaultCampaignMechs"
+
+[[hook]]
+at = 0x12EB6
+call = "MechAssaultMechArchive"
+on_true = 0x12EC0
+
+[[hook]]
+at = 0x14C5E
+call = "MechAssaultMechSkin"
 
 # Voice lines finish: a radio line whose time is up keeps what it is saying up to its next pause, as
 # the sound emitter update deletes its entry and so flushes the voice stream (src/game/voice.cpp)
