@@ -18,6 +18,7 @@ void LoadBindings(const void* table);
 void SaveBindings(void* table);
 void BindingsMenu();
 void ScriptPad(int port, input::Pad& pad);
+void GrinderBot(input::Pad& pad);  // research/grinder-net, src/game/grinder_net.cpp
 void MouseAimPad(int port, input::Pad& pad);
 void MouseWindow(void* hwnd);
 bool MouseMessage(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result);
@@ -105,6 +106,7 @@ void GameMenu() {
 void Pad(int port, input::Pad& pad) {
     if (port == 0) mechassault::UpdatePrompts();
     mechassault::ScriptPad(port, pad);  // a test script stands in for a controller
+    if (port == 0) mechassault::GrinderBot(pad);  // research/grinder-net: XBE_TEST_BOT
     // a controller's right stick up looks up through the game's own Invert Y Axis, Off for a new profile
     // (src/game/invert_y.cpp)
     mechassault::KeyboardPad(port, pad);

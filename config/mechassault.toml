@@ -319,3 +319,8 @@ on_true = 0x1CF6F1
 [[hook]]
 at = 0x1D0F14
 call = "MechAssaultGrinderSpawnPaint"
+
+# Research (temporary): a 'Mech's destructor (vtable +4, 0x102770), to see on each PC what removes an enemy
+[[hook]]
+at = 0x102770
+call = "MechAssaultGrinderTraceGone"
