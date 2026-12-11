@@ -295,6 +295,24 @@ void Verify(Package& pkg, const std::vector<uint8_t>& m, const Header& h, gameim
 }
 
 // a package's own folder name: the one it came in when that is an offering ID, else the header's
+// Package.ini's [PackageInfo] PackageNumber, 0 when it has none (the game reads it at 0x21F0D0)
+int PackageNumber(const fs::path& dir) {
+    fs::path ini = Child(dir, "Package.ini");
+    if (ini.empty()) return 0;
+    std::vector<uint8_t> b = ReadAll(ini);
+    std::string text(b.begin(), b.end());
+    for (char& c : text) c = char(std::tolower(static_cast<unsigned char>(c)));
+    size_t at = text.find("packagenumber");
+    if (at == std::string::npos) return 0;
+    at = text.find_first_not_of(" \t", at + 13);
+    if (at == std::string::npos || text[at] != '=') return 0;
+    at = text.find_first_not_of(" \t", at + 1);
+    int n = 0;
+    while (at != std::string::npos && at < text.size() && std::isdigit(static_cast<unsigned char>(text[at])) && n < 1000)
+        n = n * 10 + (text[at++] - '0');
+    return n;
+}
+
 std::string FolderFor(const fs::path& dir, const Header& h) {
     std::string name = Name(dir);
     if (Hex16(name)) {
@@ -466,6 +484,13 @@ Found Find(const fs::path& source, uint32_t title_id, gameimport::Progress* prog
             found.other_titles++;
             continue;
         }
+        // a title update under another name than $U (the "u" folder of a community installer's content folder): no
+        // offering ID, or an executable of its own
+        if ((h.offer_lo == 0 && h.offer_hi == 0) || !Child(dir, "default.xbe").empty()) {
+            found.updates++;
+            continue;
+        }
+        p.number = PackageNumber(dir);
         p.folder = FolderFor(dir, h);
         p.name = PackageName(m, h);
         if (p.name.empty()) p.name = p.folder;
@@ -496,6 +521,18 @@ Found Find(const fs::path& source, uint32_t title_id, gameimport::Progress* prog
     }
     std::sort(found.packages.begin(), found.packages.end(),
               [](const Package& a, const Package& b) { return a.folder < b.folder; });
+    // one copy of each pack: the North American and European offerings of a pack (the same PackageNumber) are the
+    // same maps and 'Mechs to the game, which lists them once (it reads both); the first good one by offering ID,
+    // the North American one when both are there, is kept and the others left out
+    std::vector<Package> kept;
+    for (Package& p : found.packages) {
+        bool copy = p.ok && p.number > 0 && std::any_of(kept.begin(), kept.end(), [&](const Package& q) {
+                        return q.ok && q.number == p.number;
+                    });
+        if (copy) found.copies++;
+        else kept.push_back(std::move(p));
+    }
+    found.packages = std::move(kept);
     return found;
 }
 

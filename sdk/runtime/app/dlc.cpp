@@ -124,8 +124,9 @@ void Run(fs::path source, fs::path content, void* owner) {
              (unsigned long long)p.bytes, p.ok ? "ok" : p.problem.c_str());
         (p.ok ? good : bad).push_back(p);
     }
-    LOGR("DLC import: %zu good, %zu damaged, %u of other games, %u title updates left out%s", good.size(), bad.size(),
-         found.other_titles, found.updates, found.truncated ? ", search stopped at its limit" : "");
+    LOGR("DLC import: %zu good, %zu damaged, %u of other games, %u title updates, %u second region copies left out%s",
+         good.size(), bad.size(), found.other_titles, found.updates, found.copies,
+         found.truncated ? ", search stopped at its limit" : "");
     std::string line;
     bool ok = false;
     if (j.progress.cancel) {

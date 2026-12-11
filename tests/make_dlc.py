@@ -9,6 +9,8 @@ the port's. It holds no game content.
   --package N    Package.ini's PackageNumber (default 60)
   --region N     the region flags (default 1, North America; 4 is Europe)
   --damage       one file no longer matches its hash
+  --update       a title update as a community installer lays one out: a folder named u, no offering ID, and a
+                 made-up default.xbe
 """
 import argparse, hashlib, hmac, os, struct
 
@@ -21,16 +23,20 @@ p.add_argument("--name", default="Test Pack")
 p.add_argument("--package", type=int, default=60)
 p.add_argument("--region", type=lambda s: int(s, 0), default=1)
 p.add_argument("--damage", action="store_true")
+p.add_argument("--update", action="store_true")
 a = p.parse_args()
 
 title = int(a.title, 16)
 key = bytes.fromhex(a.key)
-folder = os.path.join(a.out, "%08X%08X" % (title, a.offer))
+folder = os.path.join(a.out, "u" if a.update else "%08X%08X" % (title, a.offer))
+offer_lo, offer_hi = (0, 0) if a.update else (a.offer, title)
 files = {
     "Package.ini": ("[PackageInfo]\r\nVersionNumber=1\r\nPackageNumber=%d\r\n" % a.package).encode(),
     "Test\\Notes.txt": b"made-up content for a test: not from any game\r\n" * 40,
     "Test\\Data.bin": bytes((i * 7 + 3) & 0xFF for i in range(70000)),
 }
+if a.update:
+    files = {"default.xbe": b"made-up stand-in for a title update's executable: not from any game\r\n" * 20}
 for name, data in files.items():
     path = os.path.join(folder, *name.split("\\"))
     os.makedirs(os.path.dirname(path), exist_ok=True)
@@ -70,7 +76,7 @@ text = ("﻿[Default]\r\nName=%s\r\n[EN]\r\nName=%s\r\n" % (a.name, a.name)).enc
 size = 0x88
 names_at, toc_at = size, size + len(text)
 head = bytearray(size)
-struct.pack_into("<IIIIIIII", head, 0x14, 0x46534358, size, 1, 1, title, a.offer, title, a.region)
+struct.pack_into("<IIIIIIII", head, 0x14, 0x46534358, size, 1, 1, title, offer_lo, offer_hi, a.region)
 struct.pack_into("<II", head, 0x34, names_at, len(text))
 head[0x3C:0x50] = hashlib.sha1(text).digest()
 struct.pack_into("<II", head, 0x50, toc_at, len(toc))

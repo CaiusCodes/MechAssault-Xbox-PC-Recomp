@@ -9,6 +9,8 @@ T=$(mktemp -d)
 C="$T/src/E/TDATA/4D530017/\$C"
 python3 tests/make_dlc.py "$C" >/dev/null
 python3 tests/make_dlc.py "$C" --offer 0xF1 --damage >/dev/null
+python3 tests/make_dlc.py "$C" --offer 0xF4 --region 4 >/dev/null
+python3 tests/make_dlc.py "$T/src/content" --update >/dev/null
 python3 tests/make_dlc.py "$T/src/E/TDATA/4D530004/\$C" --title 4D530004 >/dev/null
 mkdir -p "$T/src/E/TDATA/4D530017/\$U/0001"
 c++ -std=c++20 -O1 -Isdk/runtime tests/dlc_import_test.cpp sdk/runtime/core/dlc_import.cpp sdk/runtime/kernel/crypto.cpp -o "$T/dlc_import_test"

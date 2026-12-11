@@ -708,7 +708,11 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
         LOG_FIRST(8, "NtQueryDirectoryFile: class %u", cls);
         return kInvalidParameter;
     }
+    // mechassault-recomp patch: an empty pattern is every file, as no pattern is: the XAPI's FindFirstFile passes one
+    // for "*.*" (Rev 1's content check lists a package's files with "%s\*.*" (0x21EC9A), and counts them against
+    // its table of contents; matching none made every downloaded pack "damaged")
     std::string pat = mask ? ReadAnsiString(mask) : "*";
+    if (pat.empty()) pat = "*";
     if (!f->listed || (restart & 0xFF)) {
         f->entries.clear();
         f->disc_entries.clear();
