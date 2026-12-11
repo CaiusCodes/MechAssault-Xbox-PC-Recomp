@@ -19,7 +19,9 @@
 //     (Invalid pass code, no longer available, already started, ...) and goes back to the keyboard, code kept.
 // The game's message boxes (0x88B60) are modal: they run their own frames until answered.
 #include <algorithm>
+#include <chrono>
 #include <cstdint>
+#include <cstdlib>
 #include <cstdio>
 #include <cstring>
 #include <initializer_list>
@@ -606,6 +608,27 @@ void MechAssaultGamesListStatus(X86Context& ctx, uint8_t*) {
     if (ListCount(R32(ctx.esi + 0x128)) == 0) W32(ctx.esp, GameText(ctx, kAnswering));
 }
 
+// developers' test only (XBE_TEST_STAGING_BOX=seconds; host approval, investigated 2026-12-11): once, that long after
+// the host's Staging first came up, a yes/no box over it, as a host's answer to a player asking to come in would be;
+// the log says how long it stayed up and the answer, and the players' logs whether anyone dropped meanwhile
+void StagingBoxTest(X86Context& ctx, uint32_t self) {
+    using Clock = std::chrono::steady_clock;
+    static const char* const after = std::getenv("XBE_TEST_STAGING_BOX");
+    static Clock::time_point since{};
+    static bool done = false;
+    if (!after || done || g_boxes) return;
+    const Clock::time_point now = Clock::now();
+    if (since == Clock::time_point{}) since = now;
+    if (now - since < std::chrono::seconds(std::atoi(after))) return;
+    done = true;
+    LOGI("online: (test) a yes/no box over Staging");
+    const uint32_t answer = Box(ctx, self, Wide(0, "Test: a player asks to join your game. Let them in?"),
+                                Wide(1, "STAGING"), 0x12);
+    LOGI("online: (test) the box was up %lld ms; answer %u",
+         static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - now).count()),
+         answer);
+}
+
 // Staging, each frame (0xA6360, plain ret): the host's free line shows its game's code
 bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
     static bool inside = false;
@@ -628,6 +651,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
                                                                       : kAnswering);
         }
         SetText(ctx, CallThis(ctx, tree, kFindWidget, {kStagingLine}), text);
+        StagingBoxTest(ctx, self);
     }
     ctx.eax = r;
     return true;
