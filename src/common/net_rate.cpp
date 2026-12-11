@@ -40,7 +40,12 @@ constexpr uint32_t kUpdates = 20;  // a second, for each 'Mech this PC sends (5 
 constexpr uint32_t kPeers = 16, kPeerStride = 0x14, kIntervalAt = 0x10, kMaxHolders = 512;
 constexpr float kGameInterval = 0.2f;
 // the intervals this may have written (the rate, or a test's)
-constexpr float kIntervals[] = {1.0f / 5, 1.0f / 10, 1.0f / 20, 1.0f / 30};
+constexpr float kIntervals[] = {1.0f / 5, 1.0f / 10, 1.0f / 20, 1.0f / 30, 10.0f};
+
+// research/grinder-net (XBE_TEST_GRINDER_NET): Grinder's host also sends its enemies. Its 60 templates (flag 0x10,
+// switched off: the spawners clone them and they never move) go every 10 s instead of 20 times a second, and the
+// enemies the spawners made (local ids, from 0x80000000) 10 times a second, twice the game's own beat
+constexpr float kIdleInterval = 10.0f, kEnemyInterval = 1.0f / 10;
 
 float F32(uint32_t va) {
     uint32_t bits = kernel::R32(va);
@@ -147,14 +152,21 @@ void NetRate() {
     const uint32_t hz = Rate();
     const float want = 1.0f / float(hz);
     static const bool log_pos = std::getenv("XBE_NETPOS") != nullptr;
+    static const bool grinder = std::getenv("XBE_TEST_GRINDER_NET") != nullptr;
     static uint32_t logged_hz = 0;
     for (uint32_t at = begin; at < end; at += 4) {
         const uint32_t holder = kernel::R32(at);
         if (!holder) continue;
+        float wanted = want;
+        if (grinder) {
+            const uint32_t obj = kernel::R32(holder + 4);
+            if (obj && (kernel::R32(obj + 4) & 0x10)) wanted = kIdleInterval;
+            else if (kernel::R32(holder) >= 0x80000000u) wanted = kEnemyInterval;
+        }
         for (uint32_t peer = 0; peer < kPeers; peer++) {
             const uint32_t va = holder + kIntervalAt + peer * kPeerStride;
             const float v = F32(va);
-            if (v != want && Ours(v)) WF32(va, want);
+            if (v != wanted && Ours(v)) WF32(va, wanted);
         }
         if (log_pos) Seen(kernel::R32(holder + 4));
     }
