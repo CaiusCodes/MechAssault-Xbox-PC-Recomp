@@ -79,18 +79,31 @@ bool Position(uint32_t obj, float* xyz) {
 struct Followed {
     uint32_t obj, vtable;
 };
-Followed g_followed[16];
+// research/grinder-net: 128 (Grinder's enemies are networked objects too), logged every XBE_NETPOS_EVERY ms of game
+// time when set
+constexpr int kMaxFollowed = 128;
+Followed g_followed[kMaxFollowed];
 int g_follow_count = 0;
 
 void Seen(uint32_t obj) {
     if (!obj) return;
     for (int i = 0; i < g_follow_count; i++)
         if (g_followed[i].obj == obj) return;
-    if (g_follow_count < 16) g_followed[g_follow_count++] = {obj, kernel::R32(obj)};
+    if (g_follow_count < kMaxFollowed) g_followed[g_follow_count++] = {obj, kernel::R32(obj)};
 }
 
 // each followed object still of its class: its id, its flags (bit 17: another PC's), its position, the game's ms
 void LogPositions(const GameRelease& r) {
+    static const uint32_t every = [] {
+        const char* e = std::getenv("XBE_NETPOS_EVERY");
+        return e ? uint32_t(std::strtoul(e, nullptr, 10)) : 0u;
+    }();
+    static uint32_t last_slot = 0xFFFFFFFF;
+    if (every) {
+        const uint32_t slot = kernel::R32(r.clock_ms) / every;
+        if (slot == last_slot) return;
+        last_slot = slot;
+    }
     for (int i = 0; i < g_follow_count; i++) {
         const Followed& f = g_followed[i];
         float p[3];
@@ -122,8 +135,11 @@ uint32_t Rate() {
 
 }  // namespace
 
+void GrinderCensus(uint32_t clock_ms);  // research/grinder-net, src/game/grinder_net.cpp
+
 void NetRate() {
     const GameRelease& r = Current();
+    GrinderCensus(kernel::R32(r.clock_ms));
     const uint32_t session = kernel::R32(r.net_session);
     if (!session || kernel::R32(session) != r.net_session_vtable) return;
     const uint32_t begin = kernel::R32(session + r.net_holders), end = kernel::R32(session + r.net_holders + 4);

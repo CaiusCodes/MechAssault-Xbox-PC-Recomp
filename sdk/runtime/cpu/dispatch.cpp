@@ -25,6 +25,7 @@
 #include "core/log.h"
 #include "cpu/x86_ops.h"
 #include "kernel/kernel.h"
+#include "kernel/memory.h"  // research/grinder-net: the icall trace reads its argument only where committed
 
 #ifdef _WIN32
 #include <intrin.h>
@@ -192,9 +193,19 @@ static IcallTrace g_icall_trace;
 
 void x86_icall(X86Context& ctx, uint8_t* base, uint32_t target) {
     ctx.last_icall = target;
+    // research/grinder-net: XBE_ICALL_TRACE_MAX raises the 40, and each line gains the first two stack arguments and
+    // the first one's first word (an object's vtable)
+    static const int trace_max = [] {
+        const char* e = std::getenv("XBE_ICALL_TRACE_MAX");
+        return e ? std::atoi(e) : 40;
+    }();
     for (int i = 0; i < g_icall_trace.n; i++)
-        if (target == g_icall_trace.target[i] && g_icall_trace.count[i]++ < 40)
-            LOGR("icall %08X from %08X (ecx %08X)", target, kernel::R32(ctx.esp), ctx.ecx);
+        if (target == g_icall_trace.target[i] && g_icall_trace.count[i]++ < trace_max) {
+            const uint32_t a1 = kernel::R32(ctx.esp + 4), a2 = kernel::R32(ctx.esp + 8);
+            const uint32_t vt = a1 >= 0x10000 && mem::IsCommitted(a1) ? kernel::R32(a1) : 0;
+            LOGR("icall %08X from %08X (ecx %08X) args %08X %08X vt %08X", target, kernel::R32(ctx.esp), ctx.ecx, a1, a2,
+                 vt);
+        }
     if (target >= g_lo && target < g_hi && g_continuation[target - g_lo]) throw X86Resume{target, ctx.esp};
     if (X86Func* f = dispatch::Find(target)) {
         // mechassault-recomp patch: the return address the caller pushed, for the callee's ret to check (an indirect

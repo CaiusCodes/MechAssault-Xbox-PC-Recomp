@@ -283,3 +283,20 @@ call = "MechAssaultProfileLoaded"
 [[hook]]
 at = 0x8B7C9
 call = "MechAssaultProfileSaving"
+
+# Research, test only (research/grinder-net): Grinder (game type 6) in System Link's and Online Play's New Game list
+# with XBE_TEST_GRINDER_NET=1. The list (0x93A30) leaves type 6 out unless the session mode (0x1CB280() +0x35C) is 2,
+# Local Xbox; on_true goes past the check (src/game/grinder_net.cpp)
+[[hook]]
+at = 0x93A4D
+call = "MechAssaultGrinderNetGate"
+on_true = 0x93A52
+
+# Research, test only: the AI behaviours' shared update (0x1A57D0, slot 6 of seven behaviour vtables at 0x33510C...)
+# reads its 'Mech at +0x20 without a check; on a joining PC a 'Mech the host's spawner made (message 21, handled at
+# 0x1D0E70) has behaviours with none, and the joiner crashed there (2026-12-11). With XBE_TEST_GRINDER_NET set, a
+# behaviour without its 'Mech leaves at once, as the update does for a 'Mech it skips (0x1A58C1)
+[[hook]]
+at = 0x1A57E0
+call = "MechAssaultGrinderAiGuard"
+on_true = 0x1A58C1
