@@ -9,53 +9,9 @@ namespace online {
 
 namespace {
 
-constexpr size_t kMaxWaitingSignals = 64;
 constexpr size_t kMaxQueuedDatagrams = 4096; // beyond this, received data waiting for Tick is dropped
-constexpr auto kRenewRetry = std::chrono::seconds(60);
-constexpr auto kRenewLead = std::chrono::minutes(8); // inside the server's 10-minute renew window
 
 int MemberNumber(const std::string &id) { return id.size() > 1 ? std::atoi(id.c_str() + 1) : 0; }
-
-// TURN over UDP from the server's ice server list ("turn:host:port[?transport=udp]"); nothing else.
-std::vector<rtc::IceServer> TurnServers(const Json &list) {
-	std::vector<rtc::IceServer> servers;
-	if (!list.is_array())
-		return servers;
-	for (const auto &entry : list) {
-		if (!entry.is_object() || !entry.contains("urls") || !entry["username"].is_string() ||
-		    !entry["credential"].is_string())
-			continue;
-		std::vector<std::string> urls;
-		if (entry["urls"].is_string())
-			urls.push_back(entry["urls"]);
-		else if (entry["urls"].is_array())
-			for (const auto &u : entry["urls"])
-				if (u.is_string())
-					urls.push_back(u);
-		for (std::string url : urls) {
-			if (url.rfind("turn:", 0) != 0)
-				continue;
-			url = url.substr(5);
-			if (auto query = url.find('?'); query != std::string::npos) {
-				if (url.substr(query) != "?transport=udp")
-					continue;
-				url = url.substr(0, query);
-			}
-			auto colon = url.rfind(':');
-			if (colon == std::string::npos || url.find(']') > colon && url.find('[') != std::string::npos)
-				continue;
-			std::string host = url.substr(0, colon);
-			if (host.size() > 2 && host.front() == '[' && host.back() == ']')
-				host = host.substr(1, host.size() - 2);
-			int port = std::atoi(url.c_str() + colon + 1);
-			if (host.empty() || port <= 0 || port > 65535)
-				continue;
-			servers.emplace_back(host, static_cast<uint16_t>(port), entry["username"].get<std::string>(),
-			                     entry["credential"].get<std::string>(), rtc::IceServer::RelayType::TurnUdp);
-		}
-	}
-	return servers;
-}
 
 const char *TypeName(rtc::Candidate::Type type) {
 	switch (type) {
@@ -90,13 +46,8 @@ struct Session::Peer {
 	std::string id;
 	std::string name;
 	std::string addr;
-	// Reached through the room's relay: no WebRTC, datagrams sealed with `seal` (empty: no usable key).
-	bool relayed = false;
-	int number = 0;
-	std::shared_ptr<SealedPair> seal;
 	std::shared_ptr<Link> link;     // the newest connection
 	std::shared_ptr<Link> previous; // the open one the game uses while `link` connects
-	std::vector<Json> waiting;      // signals that came before this member's relay credentials
 	uint64_t messagesSent = 0, messagesReceived = 0;
 	int redials = 0;
 };
@@ -173,106 +124,12 @@ std::string Session::Failure() {
 	return mFailure;
 }
 
-bool Session::Ready() const {
-	if (mStopped)
-		return false;
-	return mConfig.privacy == Privacy::Direct || !mRelayServers.empty();
-}
-
-namespace {
-
-
-// The room's relay frame format (signal/src/wsrelay.ts).
-constexpr uint8_t kFrameVersion = 1;
-constexpr size_t kFrameMaxEntries = 16;
-
-} // namespace
-
-void Session::RelayPeer(Peer &peer, const Json &member) {
-	peer.relayed = true;
-	peer.number = MemberNumber(peer.id);
-	peer.seal.reset();
-	const auto pub = ParseSealPublic(member.value("key", ""));
-	auto pair = mConfig.sealKey && pub ? SealedPair::Make(*mConfig.sealKey, *pub, mRoom, MemberNumber(mMe), peer.number)
-	                                   : std::nullopt;
-	if (pair)
-		peer.seal = std::make_shared<SealedPair>(std::move(*pair));
-	Log("member " + peer.id + " is reached through the room" + (peer.seal ? "" : ", but has no usable key: not reached"));
-}
-
-bool Session::QueueRelayed(Peer &peer, const std::byte *data, size_t size) {
-	if (!peer.seal || mRelayFull)
-		return false;
-	mRelayOut.emplace_back(peer.number, peer.seal->Seal(reinterpret_cast<const uint8_t *>(data), size));
-	++peer.messagesSent;
-	// One update of the game sends to every member: a frame goes once each relayed member has its datagram
-	// (the rest go at the next Tick, a few milliseconds later at most).
-	size_t relayedPeers = 0;
-	for (auto &[id, p] : mPeers)
-		relayedPeers += p.relayed && p.seal;
-	size_t distinct = 0;
-	for (size_t i = 0; i < mRelayOut.size(); ++i) {
-		bool seen = false;
-		for (size_t j = 0; j < i && !seen; ++j)
-			seen = mRelayOut[j].first == mRelayOut[i].first;
-		distinct += !seen;
-	}
-	if (distinct >= relayedPeers || mRelayOut.size() >= kFrameMaxEntries)
-		FlushRelayed();
-	return true;
-}
-
-void Session::FlushRelayed() {
-	if (mRelayOut.empty())
-		return;
-	std::vector<std::byte> frame{std::byte(kFrameVersion)};
-	for (auto &[number, sealed] : mRelayOut) {
-		const uint8_t head[4] = {uint8_t(number >> 8), uint8_t(number), uint8_t(sealed.size() >> 8), uint8_t(sealed.size())};
-		for (uint8_t b : head)
-			frame.push_back(std::byte(b));
-		for (uint8_t b : sealed)
-			frame.push_back(std::byte(b));
-	}
-	mRelayOut.clear();
-	mSignal.SendBinary(frame.data(), frame.size());
-}
-
-void Session::TakeRelayed(std::vector<std::pair<std::string, std::vector<std::byte>>> &out) {
-	while (auto frame = mSignal.NextFrame()) {
-		const auto *p = reinterpret_cast<const uint8_t *>(frame->data());
-		const size_t n = frame->size();
-		if (n < 1 || p[0] != kFrameVersion)
-			continue;
-		size_t at = 1;
-		while (at + 4 <= n) {
-			const int number = p[at] << 8 | p[at + 1];
-			const size_t length = size_t(p[at + 2]) << 8 | p[at + 3];
-			if (at + 4 + length > n)
-				break;
-			const std::string from = "m" + std::to_string(number);
-			auto it = mPeers.find(from);
-			if (it != mPeers.end() && it->second.relayed && it->second.seal) {
-				if (auto opened = it->second.seal->Open(p + at + 4, length); opened && opened->size() <= kMaxGameMessage) {
-					++it->second.messagesReceived;
-					out.emplace_back(from, std::vector<std::byte>(reinterpret_cast<const std::byte *>(opened->data()),
-					                                              reinterpret_cast<const std::byte *>(opened->data()) + opened->size()));
-				}
-			}
-			at += 4 + length;
-		}
-	}
-}
+bool Session::Ready() const { return !mStopped; }
 
 void Session::Welcome(const Json &welcome) {
 	std::lock_guard lock(mMutex);
 	mMe = welcome.value("you", "");
 	mRoom = welcome.value("room", "");
-	if (mConfig.privacy == Privacy::Private && !kRelayPolicyBuilt && !mConfig.unsafeAllowStockPrivate) {
-		mStopped = true;
-		mFailure = "privacy: this build's ICE library has no relay-only mode";
-		Log(mFailure);
-		return;
-	}
 	if (welcome.value("type", "") != "welcome" || !welcome["members"].is_array())
 		return;
 	for (const auto &member : welcome["members"]) {
@@ -283,10 +140,7 @@ void Session::Welcome(const Json &welcome) {
 		peer.id = id;
 		peer.name = member.value("name", "");
 		peer.addr = member.value("addr", "");
-		if (member.value("via", "") == "relay")
-			RelayPeer(peer, member);
-		else
-			mOwedOffers.push_back(id);
+		mOwedOffers.push_back(id);
 	}
 	if (Ready())
 		for (auto id : std::exchange(mOwedOffers, {}))
@@ -316,8 +170,6 @@ bool Session::Handle(const Json &message) {
 				peer.name = message.value("name", "");
 				peer.addr = message.value("addr", "");
 				Log("member " + id + " (" + peer.name + ") joined");
-				if (message.value("via", "") == "relay")
-					RelayPeer(peer, message);
 			}
 		} else if (type == "left") {
 			auto it = mPeers.find(message.value("id", ""));
@@ -327,24 +179,11 @@ bool Session::Handle(const Json &message) {
 				CloseLater(it->second.previous);
 				mPeers.erase(it);
 			}
-		} else if (type == "relay" && message.value("state", "") == "full") {
-			// the day's relay budget is spent: nothing more goes through the room
-			mRelayFull = true;
-			mRelayOut.clear();
-			Log("the room's relay is full for today: members reached through it are not");
-		} else if (type == "relay") {
-			Relay(message);
 		} else if (type == "signal") {
 			const std::string from = message.value("from", "");
 			auto it = mPeers.find(from);
-			if (it != mPeers.end() && message.contains("data") && message["data"].is_object()) {
-				if (!Ready()) {
-					if (!mStopped && it->second.waiting.size() < kMaxWaitingSignals)
-						it->second.waiting.push_back(message["data"]);
-				} else {
-					Signal(from, message["data"]);
-				}
-			}
+			if (it != mPeers.end() && message.contains("data") && message["data"].is_object() && Ready())
+				Signal(from, message["data"]);
 		} else if (type == "error") {
 			mFailure = "closed: " + message.value("reason", "unknown");
 			Log(mFailure);
@@ -363,74 +202,8 @@ bool Session::Handle(const Json &message) {
 	return alive;
 }
 
-void Session::Relay(const Json &message) {
-	if (mConfig.privacy != Privacy::Private) {
-		Log("relay credentials offered to a Direct member: ignored");
-		return;
-	}
-	if (message.contains("error")) {
-		const std::string error = message.value("error", "");
-		mRenewAsked = false;
-		if (mRelayServers.empty()) {
-			mFailure = "relay: " + error;
-			Log("no relay for this member (" + error + "): Private Connection cannot connect");
-		} else {
-			mRenewAt = Clock::now() + kRenewRetry;
-			Log("relay renewal refused (" + error + "); the current credentials stay");
-		}
-		return;
-	}
-	auto servers = TurnServers(message.value("iceServers", Json::array()));
-	if (servers.empty()) {
-		Log("relay message without a usable TURN server: ignored");
-		return;
-	}
-	const bool renewal = !mRelayServers.empty();
-	mRelayServers = std::move(servers);
-	mRenewAsked = false;
-	const auto expiresAt = std::chrono::milliseconds(message.value("expiresAt", int64_t(0)));
-	const auto left = expiresAt - std::chrono::duration_cast<std::chrono::milliseconds>(
-	                                  std::chrono::system_clock::now().time_since_epoch());
-	const auto lead = std::min<std::chrono::milliseconds>(kRenewLead, left / 2);
-	mRenewAt = Clock::now() + std::max<std::chrono::milliseconds>(left - lead, std::chrono::seconds(30));
-	mFailure.clear();
-	Log(std::string(renewal ? "relay credentials renewed" : "relay credentials received") + ", " +
-	    std::to_string(std::chrono::duration_cast<std::chrono::seconds>(left).count()) + " s left");
-	if (renewal) {
-		Redial();
-		return;
-	}
-	for (auto id : std::exchange(mOwedOffers, {}))
-		if (auto it = mPeers.find(id); it != mPeers.end())
-			Offer(it->second, 0);
-	for (auto &[id, peer] : mPeers)
-		for (auto &data : std::exchange(peer.waiting, {}))
-			Signal(id, data);
-}
-
 void Session::Tick() {
 	Pump();
-	std::vector<std::pair<std::string, std::vector<std::byte>>> relayed;
-	DataCallback callback;
-	{
-		std::lock_guard lock(mMutex);
-		FlushRelayed();
-		TakeRelayed(relayed);
-		callback = mOnData;
-	}
-	if (callback)
-		for (auto &[from, data] : relayed)
-			callback(from, data.data(), data.size());
-	{
-		std::lock_guard lock(mMutex);
-		if (mConfig.privacy == Privacy::Private && !mRelayServers.empty() && !mStopped && !mRenewAsked &&
-		    Clock::now() >= mRenewAt) {
-			mRenewAsked = true;
-			mRenewAt = Clock::now() + kRenewRetry;
-			mSignal.Send({{"type", "relay"}});
-			Log("asking for new relay credentials");
-		}
-	}
 	CloseWaiting();
 }
 
@@ -462,13 +235,8 @@ std::shared_ptr<Session::Link> Session::MakeLink(Peer &peer, int gen, bool offer
 	if (!Ready())
 		return nullptr;
 	rtc::Configuration config;
-	if (mConfig.privacy == Privacy::Private) {
-		config.iceTransportPolicy = rtc::TransportPolicy::Relay;
-		config.iceServers = mRelayServers;
-	} else {
-		for (const auto &url : mConfig.stunServers)
-			config.iceServers.emplace_back(url);
-	}
+	for (const auto &url : mConfig.stunServers)
+		config.iceServers.emplace_back(url);
 	if (!mConfig.bindAddress.empty())
 		config.bindAddress = mConfig.bindAddress;
 	if (mConfig.portBegin) {
@@ -638,11 +406,6 @@ void Session::LocalDescription(const std::string &id, int gen, const std::string
 	std::lock_guard lock(mMutex);
 	if (mStopped)
 		return;
-	if (mConfig.privacy == Privacy::Private) {
-		if (!SdpRelayOnly(sdp))
-			return Violation("a description to " + id + " had a candidate that is not the relay's");
-		sdp = RelayOnlySdp(sdp);
-	}
 	mSignal.Send({{"type", "signal"},
 	              {"to", id},
 	              {"data", {{"kind", "description"}, {"type", type}, {"sdp", sdp}, {"gen", gen}}}});
@@ -652,12 +415,6 @@ void Session::LocalCandidate(const std::string &id, int gen, std::string candida
 	std::lock_guard lock(mMutex);
 	if (mStopped)
 		return;
-	if (mConfig.privacy == Privacy::Private) {
-		auto relay = RelayCandidate(candidate);
-		if (!relay)
-			return Violation("a " + CandidateType(candidate) + " candidate was about to go to " + id);
-		candidate = *relay;
-	}
 	mSignal.Send({{"type", "signal"},
 	              {"to", id},
 	              {"data", {{"kind", "candidate"}, {"candidate", candidate}, {"mid", mid}, {"gen", gen}}}});
@@ -680,8 +437,6 @@ void Session::Connected(const std::string &id, int gen) {
 	// the types only: a log goes into bug reports, and a Direct member's address is theirs to keep
 	// (Report() still has both addresses, for the tests)
 	Log("connected to " + id + " (gen " + std::to_string(gen) + "): " + link->localType + " -> " + link->remoteType);
-	if (mConfig.privacy == Privacy::Private && local.type() != rtc::Candidate::Type::Relayed)
-		Violation("the connection to " + id + " does not go through the relay");
 }
 
 void Session::ChannelOpen(const std::string &id, int gen) {
@@ -717,10 +472,6 @@ size_t Session::Broadcast(const std::byte *data, size_t size) {
 	if (mStopped || size == 0 || size > kMaxGameMessage)
 		return 0;
 	for (auto &[id, peer] : mPeers) {
-		if (peer.relayed) {
-			sent += QueueRelayed(peer, data, size);
-			continue;
-		}
 		Link *link = peer.link && peer.link->open ? peer.link.get() : peer.previous && peer.previous->open ? peer.previous.get() : nullptr;
 		if (!link || !link->channel)
 			continue;
@@ -743,8 +494,6 @@ bool Session::Send(const std::string &to, const std::byte *data, size_t size) {
 	if (it == mPeers.end())
 		return false;
 	Peer &peer = it->second;
-	if (peer.relayed)
-		return QueueRelayed(peer, data, size);
 	Link *link = peer.link && peer.link->open ? peer.link.get() : peer.previous && peer.previous->open ? peer.previous.get() : nullptr;
 	if (!link || !link->channel)
 		return false;
@@ -762,9 +511,7 @@ std::vector<Member> Session::Members() {
 	std::lock_guard lock(mMutex);
 	std::vector<Member> members;
 	for (auto &[id, peer] : mPeers)
-		members.push_back({id, peer.name, peer.addr,
-		                   (peer.relayed && peer.seal && !mRelayFull) || (peer.link && peer.link->open) ||
-		                       (peer.previous && peer.previous->open)});
+		members.push_back({id, peer.name, peer.addr, (peer.link && peer.link->open) || (peer.previous && peer.previous->open)});
 	return members;
 }
 
@@ -777,8 +524,7 @@ size_t Session::OpenPeers() {
 	std::lock_guard lock(mMutex);
 	size_t open = 0;
 	for (auto &[id, peer] : mPeers)
-		if ((peer.relayed && peer.seal && !mRelayFull) || (peer.link && peer.link->open) ||
-		    (peer.previous && peer.previous->open))
+		if ((peer.link && peer.link->open) || (peer.previous && peer.previous->open))
 			++open;
 	return open;
 }
@@ -793,12 +539,6 @@ std::vector<PeerReport> Session::Report() {
 		r.messagesSent = peer.messagesSent;
 		r.messagesReceived = peer.messagesReceived;
 		r.redials = peer.redials;
-		if (peer.relayed) {
-			r.open = peer.seal && !mRelayFull;
-			r.localType = r.remoteType = "room";
-			report.push_back(r);
-			continue;
-		}
 		Link *link = peer.link && peer.link->open ? peer.link.get() : peer.previous ? peer.previous.get() : peer.link.get();
 		if (link) {
 			r.gen = link->gen;

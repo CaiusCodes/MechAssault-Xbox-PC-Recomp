@@ -2,9 +2,8 @@
 //
 // Every member connects to every other: a newcomer offers to each member already in, and members
 // answer. Each connection carries one data channel, unordered with no retransmits, so it behaves
-// like the game's own UDP. Private members connect through the relay only (libjuice's relay policy,
-// checked again here at run time); Direct members connect peer to peer. A Private member with no
-// relay credentials does not connect: it is never moved to Direct.
+// like the game's own UDP. Members connect peer to peer, to each other's own addresses (there is no
+// relay: j, 2026-12-10; the relay research is on the archive/online-public-list-relay branch).
 //
 // Threads: libdatachannel's callbacks only queue what happened. Everything else, connections made
 // and closed, signals sent and received data handed over, happens on the thread that calls Handle
@@ -12,7 +11,6 @@
 #pragma once
 
 #include "privacy.h"
-#include "relay_seal.h"
 #include "signal_client.h"
 
 #include <chrono>
@@ -37,8 +35,7 @@ namespace online {
 inline constexpr size_t kMaxGameMessage = 1200;
 
 struct SessionConfig {
-	Privacy privacy = Privacy::Private;
-	std::vector<std::string> stunServers; // Direct only, "stun:host:port"
+	std::vector<std::string> stunServers; // "stun:host:port"
 	std::string bindAddress;              // the address the transport's sockets bind to (empty: any)
 	uint16_t portBegin = 0;               // this PC's UDP ports for the transport (0: any)
 	uint16_t portEnd = 0;
@@ -46,13 +43,8 @@ struct SessionConfig {
 	// Called from libdatachannel's threads whenever something waits for Tick (data in, a connection
 	// opened): a game's network thread can sleep until then. Quick, and it calls nothing here.
 	std::function<void()> wake;
-	// This member's key for the room's relay (relay_seal.h), whose public half went with host or join.
-	// Members the room says to reach "via relay" get no WebRTC connection: their datagrams are sealed
-	// and go through the room's socket. Without a key, such a member cannot be reached.
-	std::shared_ptr<const SealKey> sealKey;
 
-	// The leak test's negative controls only. A game never sets these.
-	bool unsafeAllowStockPrivate = false;   // Private on a build without the relay policy
+	// Local tests only. A game never sets these.
 	bool unsafeAllowNamedCandidates = false; // let peers' candidate names be looked up
 	bool unsafeAllowLoopbackCandidates = false; // every test player on 127.0.0.1
 };
@@ -89,7 +81,7 @@ public:
 	// One message from the server. False once the session is over (the room closed, or this member
 	// was removed).
 	bool Handle(const Json &message);
-	// What the connections did since the last call, received data included, and relay renewal.
+	// What the connections did since the last call, received data included.
 	// Call often: received data is handed to the OnData callback from here.
 	void Tick();
 	// New connections to every peer; the old ones carry the game until the new ones open.
@@ -106,7 +98,7 @@ public:
 	const std::string &Me() const { return mMe; }
 	size_t OpenPeers();
 	std::vector<PeerReport> Report();
-	// Why this member stopped connecting, if it did: "privacy: ...", "relay: ...", "closed: ...".
+	// Why this member stopped connecting, if it did: "privacy: ...", "closed: ...".
 	std::string Failure();
 	std::vector<std::string> TakeLog();
 
@@ -117,8 +109,7 @@ private:
 
 	Session(SignalClient &signal, SessionConfig config);
 	void Welcome(const Json &welcome);
-	bool Ready() const; // can make connections (Direct, or Private with relay credentials)
-	void Relay(const Json &message);
+	bool Ready() const; // can make connections
 	void Signal(const std::string &from, const Json &data);
 	void Offer(Peer &peer, int gen);
 	std::shared_ptr<Link> MakeLink(Peer &peer, int gen, bool offerer);
@@ -136,12 +127,6 @@ private:
 	void CloseWaiting();
 	void Log(std::string line);
 	static bool ValidTag(const std::string &id);
-	// The room's relay: a member to reach through it, a sealed datagram queued for it, the frame sent,
-	// and the frames that came in handed to OnData.
-	void RelayPeer(Peer &peer, const Json &member);
-	bool QueueRelayed(Peer &peer, const std::byte *data, size_t size);
-	void FlushRelayed();
-	void TakeRelayed(std::vector<std::pair<std::string, std::vector<std::byte>>> &out);
 
 	SignalClient &mSignal;
 	SessionConfig mConfig;
@@ -149,14 +134,8 @@ private:
 	std::string mMe;
 	std::map<std::string, Peer> mPeers;
 	std::vector<std::string> mOwedOffers;
-	std::vector<rtc::IceServer> mRelayServers;
-	Clock::time_point mRenewAt{};
-	bool mRenewAsked = false;
 	bool mStopped = false;
 	std::string mRoom;
-	bool mRelayFull = false;
-	// Sealed datagrams for members reached through the room, waiting to go as one frame.
-	std::vector<std::pair<int, std::vector<uint8_t>>> mRelayOut;
 	std::string mFailure;
 	std::vector<std::string> mLog;
 	DataCallback mOnData;

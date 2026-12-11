@@ -4,18 +4,16 @@
 #
 #   cmake -S online -B out/online -G Ninja -DCMAKE_BUILD_TYPE=Release
 #         -DCMAKE_C_COMPILER=clang-cl -DCMAKE_CXX_COMPILER=clang-cl -DCMAKE_LINKER=lld-link
-#   cmake --build out/online --target online_tests online_peer online_probe local_turn
+#   cmake --build out/online --target online_tests
 #
-# ONLINE_STOCK_LIBJUICE=ON builds against libjuice without the relay-only patch: only the leak
-# test's negative control uses that build.
+# Players connect directly; the relay of the research (TURN and the room relay, with their patches
+# and tools) is on the archive/online-public-list-relay branch (j, 2026-12-10: removed here).
 cmake_minimum_required(VERSION 3.25)
 project(recomp_online C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_POSITION_INDEPENDENT_CODE ON)
-
-option(ONLINE_STOCK_LIBJUICE "Build without the relay-only libjuice patch (negative control)" OFF)
 
 include(FetchContent)
 set(FETCHCONTENT_QUIET OFF)
@@ -55,16 +53,11 @@ set(NO_MEDIA ON CACHE BOOL "" FORCE)
 set(NO_EXAMPLES ON CACHE BOOL "" FORCE)
 set(NO_TESTS ON CACHE BOOL "" FORCE)
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
-set(NO_SERVER OFF CACHE BOOL "" FORCE) # libjuice's TURN server: tools/local_turn.cpp
+set(NO_SERVER ON CACHE BOOL "" FORCE) # no TURN server in libjuice
 set(PATCH_SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/cmake/apply_patch.cmake)
 # Every build checks the signalling server's certificate on Windows too (net/trust_store.cpp).
 set(LDC_PATCH
 	${CMAKE_COMMAND} -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/libdatachannel-windows-tls-verify.patch -P ${PATCH_SCRIPT})
-if(NOT ONLINE_STOCK_LIBJUICE)
-	list(APPEND LDC_PATCH
-		COMMAND ${CMAKE_COMMAND} -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/libjuice-relay-policy.patch -P ${PATCH_SCRIPT}
-		COMMAND ${CMAKE_COMMAND} -DPATCH=${CMAKE_CURRENT_SOURCE_DIR}/patches/libdatachannel-relay-policy.patch -P ${PATCH_SCRIPT})
-endif()
 FetchContent_Declare(libdatachannel
 	GIT_REPOSITORY https://github.com/paullouisageneau/libdatachannel.git
 	GIT_TAG v0.25.0
@@ -75,47 +68,20 @@ FetchContent_Declare(libdatachannel
 	UPDATE_DISCONNECTED TRUE)
 FetchContent_MakeAvailable(libdatachannel)
 set(CMAKE_C_SIMULATE_ID "${ONLINE_C_SIMULATE_ID}")
-if(ONLINE_STOCK_LIBJUICE)
-	set(ONLINE_RELAY_POLICY 0)
-else()
-	set(ONLINE_RELAY_POLICY 1)
-endif()
 
-# The shared library: signalling client, mesh session, privacy checks.
+# The shared library: signalling client, mesh session, the checks of what peers send.
 add_library(recomp_online STATIC
 	net/privacy.cpp
-	net/relay_seal.cpp
 	net/signal_client.cpp
 	net/session.cpp
 	net/trust_store.cpp)
 target_include_directories(recomp_online PUBLIC net
 	${libdatachannel_SOURCE_DIR}/deps/json/single_include)
-target_compile_definitions(recomp_online PUBLIC ONLINE_RELAY_POLICY=${ONLINE_RELAY_POLICY})
 target_link_libraries(recomp_online PUBLIC LibDataChannel::LibDataChannelStatic MbedTLS::MbedTLS)
 if(WIN32)
 	target_link_libraries(recomp_online PRIVATE crypt32)
 endif()
 
-# Tools (tools/README.md).
-add_executable(online_peer tools/online_peer.cpp)
-target_link_libraries(online_peer PRIVATE recomp_online)
-
-add_executable(online_probe tools/online_probe.cpp)
-target_link_libraries(online_probe PRIVATE recomp_online)
-if(WIN32)
-	target_link_libraries(online_probe PRIVATE ws2_32)
-endif()
-
-add_executable(local_turn tools/local_turn.cpp)
-target_include_directories(local_turn PRIVATE ${libdatachannel_SOURCE_DIR}/deps/libjuice/include
-	${libdatachannel_SOURCE_DIR}/deps/json/single_include)
-target_link_libraries(local_turn PRIVATE LibJuice::LibJuiceStatic)
-if(WIN32)
-	target_link_libraries(local_turn PRIVATE ws2_32)
-endif()
-
 # Unit tests of the privacy checks (no network).
 add_executable(online_tests tests/privacy_test.cpp)
 target_link_libraries(online_tests PRIVATE recomp_online)
-add_executable(relay_seal_tests tests/relay_seal_test.cpp)
-target_link_libraries(relay_seal_tests PRIVATE recomp_online)

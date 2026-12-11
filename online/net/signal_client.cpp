@@ -121,19 +121,7 @@ SignalClient::SignalClient(const std::string &url, const ClientIdentity &identit
 			mWake();
 	});
 	mSocket->onMessage([this](rtc::message_variant data) {
-		if (auto *frame = std::get_if<rtc::binary>(&data)) {
-			// the room's relay; anything else the server says is text
-			{
-				std::lock_guard lock(mMutex);
-				if (mFrames.size() >= kMaxWaitingFrames || frame->empty())
-					return;
-				mFrames.push_back(std::move(*frame));
-			}
-			if (mWake)
-				mWake();
-			return;
-		}
-		if (!std::holds_alternative<std::string>(data))
+		if (!std::holds_alternative<std::string>(data)) // the server says everything as text
 			return;
 		auto message = Json::parse(std::get<std::string>(data), nullptr, false);
 		if (message.is_discarded() || !message.is_object() || !message.contains("type") || !message["type"].is_string())
@@ -173,25 +161,6 @@ std::optional<Json> SignalClient::Next(Millis timeout) {
 	Json message = std::move(mQueue.front());
 	mQueue.pop_front();
 	return message;
-}
-
-bool SignalClient::SendBinary(const std::byte *data, size_t size) {
-	if (!Open())
-		return false;
-	try {
-		return mSocket->send(data, size);
-	} catch (const std::exception &) {
-		return false;
-	}
-}
-
-std::optional<std::vector<std::byte>> SignalClient::NextFrame() {
-	std::lock_guard lock(mMutex);
-	if (mFrames.empty())
-		return std::nullopt;
-	auto frame = std::move(mFrames.front());
-	mFrames.pop_front();
-	return frame;
 }
 
 bool SignalClient::Send(const Json &message) {

@@ -490,7 +490,6 @@ bool Service(Room& room, const Info& info) {
             }
             if (type != "hosted" && type != "welcome") continue;
             SessionConfig config;
-            config.privacy = Privacy::Direct;  // no relay (j, 2026-12-10): the players reach each other directly
             config.stunServers = info.stun;
             config.wake = Wake;
             room.session = Session::Create(*room.signal, config, *m);
@@ -920,8 +919,7 @@ void MenuRows() {
         app::Save();
     }
     app::Hint("On: Online Play connects you straight to the players of each game you host or join, and they can see "
-              "your IP address (you can see theirs). Off: Online Play makes no connections. A Private Connection "
-              "that hides your address is not available yet.");
+              "your IP address (you can see theirs). Off: Online Play makes no connections.");
 #if XBE_ONLINE
     std::string status;
     {

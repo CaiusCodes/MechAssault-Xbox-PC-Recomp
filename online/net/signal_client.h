@@ -25,8 +25,6 @@ using Millis = std::chrono::milliseconds;
 // The server's protocol and limits the client keeps to (signal/src/limits.ts).
 inline constexpr const char *kProtocol = "v1";
 inline constexpr size_t kMaxServerMessage = 64 * 1024;
-// Binary frames from the room's relay (signal/src/wsrelay.ts) waiting for the session: beyond this, new ones drop.
-inline constexpr size_t kMaxWaitingFrames = 1024;
 
 std::string UrlEncode(const std::string &text);
 
@@ -67,9 +65,6 @@ public:
 	// none left.
 	std::optional<Json> Next(Millis timeout);
 	bool Send(const Json &message);
-	// The room's relay (signal/src/wsrelay.ts): a binary frame out, and the next one in (never waits).
-	bool SendBinary(const std::byte *data, size_t size);
-	std::optional<std::vector<std::byte>> NextFrame();
 	bool Open() const;
 	bool Closed() const;
 	void Close();
@@ -80,7 +75,6 @@ private:
 	mutable std::mutex mMutex;
 	std::condition_variable mChanged;
 	std::deque<Json> mQueue;
-	std::deque<std::vector<std::byte>> mFrames;
 	bool mOpen = false;
 	bool mClosed = false;
 };

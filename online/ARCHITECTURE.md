@@ -51,9 +51,9 @@ except what Online Play hands it.
   addresses, per-address limits, the switches below. No public list, no relay.
 
 The relay designs (TURN, and datagrams sealed end to end over the room's WebSocket) and the public
-list are kept, unused, on the local branch `archive/online-public-list-relay`. The client still
-carries the relay's code paths (`net/relay_seal.*`, parts of `net/session.cpp`); it never asks for
-them and the server never offers them. Taking them out is a follow-up.
+list are kept, unused, on the local branch `archive/online-public-list-relay`. The client carries
+none of the relay's code (taken out 2026-12-11, with the relay patches to libjuice and
+libdatachannel, the TURN test server and the relay tools).
 
 ## Limits and budgets
 

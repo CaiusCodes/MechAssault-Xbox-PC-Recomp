@@ -8,8 +8,6 @@
 
 namespace online {
 
-const char *PrivacyName(Privacy privacy) { return privacy == Privacy::Private ? "private" : "direct"; }
-
 namespace {
 
 std::vector<std::string> Fields(const std::string &text) {
@@ -157,61 +155,6 @@ std::string CandidateType(const std::string &line) {
 	return fields.empty() ? std::string() : fields[7];
 }
 
-std::optional<std::string> RelayCandidate(const std::string &line) {
-	std::string prefix;
-	auto f = CandidateFields(line, &prefix);
-	if (f.empty())
-		return std::nullopt;
-	std::string foundation = f[0].substr(std::string("candidate:").size());
-	if (foundation.empty() || foundation.size() > 32)
-		return std::nullopt;
-	for (char c : foundation)
-		if (!std::isalnum(static_cast<unsigned char>(c)) && c != '+' && c != '/')
-			return std::nullopt;
-	std::string transport = f[2];
-	for (char &c : transport)
-		c = static_cast<char>(std::toupper(static_cast<unsigned char>(c)));
-	if ((f[1] != "1" && f[1] != "2") || transport != "UDP")
-		return std::nullopt;
-	if (!AllDigits(f[3], 10) || !AllDigits(f[5], 5) || std::atoi(f[5].c_str()) > 65535)
-		return std::nullopt;
-	if (f[7] != "relay" || !(Ipv4(f[4]) || Ipv6(f[4])))
-		return std::nullopt;
-	return prefix + "candidate:" + foundation + " " + f[1] + " UDP " + f[3] + " " + f[4] + " " + f[5] +
-	       " typ relay raddr 0.0.0.0 rport 0";
-}
-
-std::string RelayOnlySdp(const std::string &sdp) {
-	const std::string eol = sdp.find("\r\n") != std::string::npos ? "\r\n" : "\n";
-	std::vector<std::string> lines;
-	std::istringstream in(sdp);
-	std::string line;
-	while (std::getline(in, line)) {
-		while (!line.empty() && (line.back() == '\r' || line.back() == ' '))
-			line.pop_back();
-		if (line.rfind("a=candidate:", 0) == 0) {
-			if (auto relay = RelayCandidate(line))
-				lines.push_back(*relay);
-		} else if (line.rfind("c=", 0) == 0) {
-			lines.push_back("c=IN IP4 0.0.0.0");
-		} else if (line.rfind("o=", 0) == 0) {
-			auto f = Fields(line);
-			lines.push_back(f.size() >= 6 ? f[0] + " " + f[1] + " " + f[2] + " IN IP4 127.0.0.1"
-			                              : "o=- 0 0 IN IP4 127.0.0.1");
-		} else if (line.rfind("a=rtcp:", 0) == 0) {
-			continue;
-		} else {
-			lines.push_back(line);
-		}
-	}
-	while (!lines.empty() && lines.back().empty())
-		lines.pop_back();
-	std::string out;
-	for (auto &l : lines)
-		out += l + eol;
-	return out;
-}
-
 bool NeverAPeer(const std::string &address, bool allowLoopback) {
 	uint8_t a[16] = {};
 	if (ParseV4(address, a))
@@ -264,18 +207,6 @@ std::string UsableRemoteSdp(const std::string &sdp, size_t maxCandidates, bool a
 			out += line + eol;
 	}
 	return out;
-}
-
-bool SdpRelayOnly(const std::string &sdp) {
-	std::istringstream in(sdp);
-	std::string line;
-	while (std::getline(in, line)) {
-		while (!line.empty() && line.back() == '\r')
-			line.pop_back();
-		if (line.rfind("a=candidate:", 0) == 0 && CandidateType(line) != "relay")
-			return false;
-	}
-	return true;
 }
 
 } // namespace online
