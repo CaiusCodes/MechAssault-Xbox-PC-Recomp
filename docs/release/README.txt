@@ -16,9 +16,10 @@ First start
    supports (the original 2002 disc, MechAssault (USA, Europe), is not yet). A copy patched by a mod
    pack or dump tool (region-free, HDD-ready, re-signed) is fine as long as its game code is unchanged. Your own
    image or folder is only read, never changed.
-4. Tick the extras you want (fullscreen, a desktop shortcut, unlocking the whole campaign, online games, the game's
-   language; most can be changed later in F1). Saved games and profiles go in resources\saves unless you browse for
-   another folder under Game save location. Mouse aim is on; F1 > Controls turns it off. Then press Play.
+4. Tick the extras you want (fullscreen, a desktop shortcut, unlocking the whole campaign, any 'Mech in missions,
+   online games, the game's language; most can be changed later in F1). Saved games and profiles go in
+   resources\saves unless you browse for another folder under Game save location. Mouse aim is on; F1 > Controls
+   turns it off. Then press Play.
 5. The Prepare tab copies the game into resources\game and builds the game code for your PC from your copy (about a
    minute; this happens once). Then the Play tab shows your setup and the controls: press Play.
 
@@ -33,7 +34,8 @@ Render scale 1x is the Xbox's own 640x480; 2x, 3x and 4x draw at 2, 3 or 4 times
 as many pixels as the picture gets on your screen (at most 2x on integrated graphics). When the picture is shown
 larger than it is rendered, FSR 1 upscales it (or plain bilinear, your choice). Anti-aliasing (FXAA or SMAA),
 anisotropic filtering, sharpening, texture sharpness, upscaling, FSR sharpening and draw distance are in F1 > Graphics;
-brightness in F1 > Display; field of view and language in F1 > Game. Every setting applies at once, without a restart.
+brightness in F1 > Display; field of view and language in F1 > Game; the campaign unlock and any 'Mech in F1 > Cheats.
+Every setting applies at once, without a restart.
 Widescreen (16:9, 21:9 and wider): the game shows more at the sides, nothing stretched or missing; the radar and weapon gauges
 move out to the screen's edges, menus and movies stay 4:3 in the middle. F1 > Display > Aspect ratio can switch back
 to the Xbox's 4:3 picture.

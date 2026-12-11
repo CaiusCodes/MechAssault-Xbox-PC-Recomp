@@ -1,4 +1,4 @@
-// Unlock the whole campaign (setup extra / F1 > Gameplay). MechAssault keeps the profile's campaign progress in one
+// Unlock the whole campaign (setup extra / F1 > Cheats). MechAssault keeps the profile's campaign progress in one
 // block at 0x386260 (0x186C bytes, saved as MASave.sav after a 4-byte size and a 20-byte signature, the game signing it
 // itself): the node being played at +0x14 (name, 64 bytes), +0x54 (file, 64), +0x94 (done: byte), +0x98 (a count of
 // nodes completed so far), and the nodes played before it, oldest first, at +0x178, 0xC4 bytes each (name, file, the

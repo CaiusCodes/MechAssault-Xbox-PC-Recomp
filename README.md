@@ -42,7 +42,7 @@ Free and open-source.
 
 - **Split-screen:** two players on one PC, the second with a controller
 - **System Link:** over a home network, or online with a virtual LAN or direct address ([how to play online](docs/multiplayer.md))
-- **Unlock the whole campaign:** every mission and movie playable from Select Mission
+- **Cheats (F1 > Cheats):** unlock the whole campaign, every mission and movie playable from Select Mission; any 'Mech in campaign missions, all 21 in Select 'Mech (Rev 1)
 - **Three languages:** text and speech in English, Français and Deutsch
 
 ## Screenshots

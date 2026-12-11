@@ -386,7 +386,8 @@ void FeedControllers(const input::MenuPad& m) {
 // the open one with a glowing red line; each page a two-column table of names and controls (a < value > picker, a red
 // switch, a thin red slider), the pointed-at or chosen row lit by a red-to-purple bar; its description under the table;
 // a foot strip with the buttons' uses, Reset, Check for updates and the version. Pages: Display, Graphics, Game,
-// Controls (the game's, GameInfo::menu through MenuPage) and Network.
+// Controls (the game's, GameInfo::menu through MenuPage), Network and Cheats (the game's: the campaign unlock, any
+// 'Mech; j 2026-12-11).
 
 // ---- the menu's rows (overlay.h): a page is a table of names and controls; Hint fills the foot area ----
 bool g_rows = false;     // a rows table is open
@@ -815,16 +816,16 @@ void ResetVideo(Settings& s) {
     Changed(true);
 }
 
-constexpr int kPages = 5;
-constexpr const char* kPageNames[kPages] = {"DISPLAY", "GRAPHICS", "GAME", "CONTROLS", "NETWORK"};
-constexpr int kDisplay = 0, kGraphics = 1, kGamePage = 2, kControls = 3, kNetwork = 4;
+constexpr int kPages = 6;
+constexpr const char* kPageNames[kPages] = {"DISPLAY", "GRAPHICS", "GAME", "CONTROLS", "NETWORK", "CHEATS"};
+constexpr int kDisplay = 0, kGraphics = 1, kGamePage = 2, kControls = 3, kNetwork = 4, kCheats = 5;
 
 void Page(Settings& s, const Settings& before, int i) {
     Rows(true);
     if (i == kDisplay) DisplayPage(s, before);
     if (i == kGraphics) GraphicsPage(s);
     if (i == kNetwork) NetworkPage(s);
-    if ((i == kGamePage || i == kControls) && kGame.menu) kGame.menu();  // the game's pages (MenuPage)
+    if ((i == kGamePage || i == kControls || i == kCheats) && kGame.menu) kGame.menu();  // the game's pages (MenuPage)
     Rows(false);
 }
 

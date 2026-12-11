@@ -30,6 +30,7 @@ extern bool g_stick_up_looks_up;  // src/common/mouse_aim.cpp
 extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
 extern uint32_t g_draw_distance;
 extern bool g_unlock_campaign;  // src/game/campaign.cpp
+extern bool g_any_mech;         // src/game/any_mech.cpp
 void UpdatePrompts();          // src/game/prompts.cpp
 void RecordPad(const input::Pad& pad);  // src/common/bug_state.cpp
 std::vector<std::string> BugState();
@@ -37,7 +38,10 @@ std::vector<std::string> BugState();
 
 namespace {
 
-// the F1 menu's game tabs: Controls, then Gameplay (field of view, language, the campaign unlock)
+void GamePage();
+void CheatsPage();
+
+// the F1 menu's game tabs: Controls, Gameplay (field of view, language), then Cheats (the campaign unlock, any 'Mech)
 void GameMenu() {
     mechassault::MouseMenu();
     if (app::MenuPage("Graphics")) {
@@ -46,7 +50,11 @@ void GameMenu() {
         app::Hint("How far the world is drawn, and the fog with it: 100% is the original. Farther costs a little "
                   "speed.");
     }
-    if (!app::MenuPage("Game")) return;
+    if (app::MenuPage("Game")) GamePage();
+    if (app::MenuPage("Cheats")) CheatsPage();
+}
+
+void GamePage() {
     app::Row("Field of view");
     if (app::Slider("##fov", mechassault::g_fov_percent, 80, 130, "%d%%")) app::Save();
     app::Hint("Of the game's own view, for every camera including cutscenes; 100% is the original.");
@@ -62,10 +70,18 @@ void GameMenu() {
         app::Save();
     }
     app::Hint("Text and speech, from the next time the game starts.");
+}
+
+// j 2026-12-11: the campaign unlock and any 'Mech on a page of their own
+void CheatsPage() {
     app::Row("Unlock whole campaign");
     if (app::Toggle("##unlock", mechassault::g_unlock_campaign)) app::Save();
     app::Hint("Every mission and movie in the campaign's Select Mission, from the next visit to it. It is saved in your "
               "profile as you play on.");
+    app::Row("Any 'Mech in missions");
+    if (app::Toggle("##anymech", mechassault::g_any_mech)) app::Save();
+    app::Hint("Select 'Mech before a mission offers every 'Mech, after the mission's own, from the next time it opens. "
+              "One from outside the mission wears its multiplayer colours and loads a little longer.");
 }
 
 // keyboard and mouse buttons (rebindable), then a test script's presses when XBE_PAD_SCRIPT is set
@@ -113,7 +129,8 @@ const app::GameInfo app::kGame = {
                 {"stick_up_looks_up", &mechassault::g_stick_up_looks_up, nullptr},
                 {"fov_percent", nullptr, &mechassault::g_fov_percent},  // field of view, 80-130
                 {"draw_distance", nullptr, &mechassault::g_draw_distance},  // percent of the game's, 100-300
-                {"unlock_campaign", &mechassault::g_unlock_campaign, nullptr}},
+                {"unlock_campaign", &mechassault::g_unlock_campaign, nullptr},
+                {"any_mech", &mechassault::g_any_mech, nullptr}},  // every 'Mech in Select 'Mech (src/game/any_mech.cpp)
     .load = mechassault::LoadBindings,  // [bindings]: keys and mouse buttons (src/common/keyboard_pad.cpp)
     .save = mechassault::SaveBindings,
     .init = nullptr,
@@ -128,6 +145,8 @@ const app::GameInfo app::kGame = {
     // the setup's extras (mouse aim is on by default and lives in F1 > Controls, j 2026-11-09)
     .extras = {{L"Unlock the whole campaign", L"Every mission and movie playable from the mission select at once.",
                 &mechassault::g_unlock_campaign},
+               {L"Any 'Mech in missions", L"Pick any 'Mech before a campaign mission, not only the mission's own.",
+                &mechassault::g_any_mech},
                {L"Online games", L"Host and join System Link games over the internet, in the game's own menu.",
                 &app::Get().online_games}},
     .languages = {{L"English", 1}, {L"Français", 4}, {L"Deutsch", 3}},  // the disc's (En, Fr, De)
