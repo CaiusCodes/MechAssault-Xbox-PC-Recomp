@@ -14,6 +14,9 @@
 //
 // Without online games the Xbox Live button is greyed out (state 5: the cursor passes it by, as without a network) and
 // moved far below the screen (+0x5C, its top), so the list shows two entries (j 2026-11-26: its service is gone).
+//
+// Local Xbox reads LOCAL (j 2026-12-11: "Remove the word Xbox so it should just read Local"), with or without online
+// games: German LOKAL (the game's LOKALE XBOX), French LOCAL (its CONSOLE XBOX LOCALE).
 #include <cstdint>
 
 #include "app/app.h"
@@ -27,18 +30,28 @@ namespace {
 
 constexpr uint32_t kLocal = 0x124, kSystemLink = 0x128, kLive = 0x12C, kFocus = 0x10, kLink = 0x90;
 
-// the label in the game's language (Settings::language: 1 English, 3 German, 4 French), in guest memory: only the
+// a label in the game's language (Settings::language: 1 English, 3 German, 4 French), in guest memory: only the
 // source of SetText's copy, never the widget's own text
-uint32_t Label() {
-    static uint32_t text = 0;
-    if (!text) text = mem::AllocSystem(64);
-    if (!text) return 0;
+uint32_t Label(int slot, const char* en, const char* de, const char* fr) {
+    static uint32_t base = 0;
+    if (!base) base = mem::AllocSystem(2 * 64);
+    if (!base) return 0;
+    const uint32_t text = base + 64 * uint32_t(slot & 1);
     const uint32_t lang = app::Get().language;
-    const char* s = lang == 3 ? "ONLINE-SPIEL" : lang == 4 ? "JEU EN LIGNE" : "ONLINE PLAY";  // as LOCAL XBOX
+    const char* s = lang == 3 ? de : lang == 4 ? fr : en;
     uint32_t i = 0;
-    for (; s[i]; i++) kernel::W16(text + 2 * i, uint16_t(s[i]));
+    for (; s[i] && i < 31; i++) kernel::W16(text + 2 * i, uint16_t(s[i]));
     kernel::W16(text + 2 * i, 0);
     return text;
+}
+
+// a button's text, through the game's own setter (copied into the game's heap)
+void SetLabel(X86Context& ctx, uint32_t button, uint32_t text) {
+    if (!button || !text) return;
+    const uint32_t ecx = ctx.ecx;
+    ctx.ecx = button;
+    kernel::CallGuest(ctx, mechassault::Current().set_widget_text, {text});
+    ctx.ecx = ecx;
 }
 
 }  // namespace
@@ -46,6 +59,11 @@ uint32_t Label() {
 void MechAssaultMultiMenuShown(X86Context& ctx, uint8_t*) {
     const uint32_t menu = ctx.esi, live = kernel::R32(menu + kLive), link = kernel::R32(menu + kSystemLink);
     if (!live || !link) return;
+    // the menu is made anew each visit: its labels once for each
+    static uint32_t labelled = 0;
+    const bool fresh = labelled != live;
+    labelled = live;
+    if (fresh) SetLabel(ctx, kernel::R32(menu + kLocal), Label(0, "LOCAL", "LOKAL", "LOCAL"));
     if (!online::Offered()) {
         online::Choose(false);
         if (kernel::R32(live + 0x48) != 5) {
@@ -57,17 +75,7 @@ void MechAssaultMultiMenuShown(X86Context& ctx, uint8_t*) {
         kernel::W32(live + 0x5C, 2000);
         return;
     }
-    // the menu is made anew each visit: its Online Play label once for each
-    static uint32_t labelled = 0;
-    if (labelled != live) {
-        labelled = live;
-        if (const uint32_t text = Label()) {
-            const uint32_t ecx = ctx.ecx;
-            ctx.ecx = live;
-            kernel::CallGuest(ctx, mechassault::Current().set_widget_text, {text});  // copied into the game's heap
-            ctx.ecx = ecx;
-        }
-    }
+    if (fresh) SetLabel(ctx, live, Label(1, "ONLINE PLAY", "ONLINE-SPIEL", "JEU EN LIGNE"));
     kernel::W32(live + kLink, kernel::R32(link + kLink));
     const uint32_t focus = kernel::R32(menu + kFocus);
     if (focus == live) online::Choose(true);
