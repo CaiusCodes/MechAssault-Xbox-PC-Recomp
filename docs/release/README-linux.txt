@@ -45,7 +45,9 @@ other 'Mechs and their shots show up about 150 ms sooner.
 Downloaded content: the multiplayer maps, 'Mechs and game types released over Xbox Live are not included, but you
 can import the ones you downloaded on your own Xbox. Copy the packs (its E:\TDATA\4D530017 folder, or the folders
 inside $C) into a folder named dlc beside ./MechAssault, then press F1 > Game > Downloadable content > Import....
-Damaged packs are left out. Multiplayer lists them from the next time you open it.
+Damaged packs are left out. Multiplayer lists them from the next time you open it. A host with packs offers their
+'Mechs too, so only players with the same packs can join. If someone has none, they host, or the host turns off
+F1 > Game > Use downloaded content (the packs stay imported). F1 > Game > Remove downloaded content deletes them.
 
 Updates: F1 > Check for updates downloads the new version and installs it over this folder (curl and tar, which
 SteamOS and most desktops have); your game, saves, settings and logs stay. The first start after it builds the

@@ -1,6 +1,8 @@
 // unit test for sdk/runtime/core/dlc_import: run by tests/run.sh with a folder of made-up packages (make_dlc.py):
 //   <src>/E/TDATA/4D530017/$C/4D530017000000F0   good, signed for a console's key
 //   <src>/E/TDATA/4D530017/$C/4D530017000000F1   one file damaged
+//   <src>/E/TDATA/4D530017/$C/4D530017000000F4   F0's European copy (the same PackageNumber)
+//   <src>/content/u                              a title update laid out as a community installer does
 //   <src>/E/TDATA/4D530004/$C/4D530004000000F0   another game's
 //   <src>/E/TDATA/4D530017/$U/<anything>          a title update
 #include "core/dlc_import.h"
@@ -36,9 +38,10 @@ int main(int argc, char** argv) {
     for (const Package& p : f.packages)
         std::printf("found %s '%s' %u files %llu bytes ok=%d %s\n", p.folder.c_str(), p.name.c_str(), p.files,
                     (unsigned long long)p.bytes, p.ok, p.problem.c_str());
-    std::printf("other titles %u, updates %u, hashed %llu of %llu\n", f.other_titles, f.updates,
+    std::printf("other titles %u, updates %u, copies %u, hashed %llu of %llu\n", f.other_titles, f.updates, f.copies,
                 (unsigned long long)progress.done, (unsigned long long)progress.total);
-    assert(f.packages.size() == 2 && f.other_titles == 1 && f.updates == 1 && !f.truncated);
+    assert(f.packages.size() == 2 && f.other_titles == 1 && f.updates == 2 && f.copies == 1 && !f.truncated);
+    assert(f.packages[0].number == 60);
     assert(f.packages[0].folder == "4D530017000000F0" && f.packages[0].ok && f.packages[0].name == "Test Pack");
     assert(f.packages[0].files == 4);
     assert(f.packages[1].folder == "4D530017000000F1" && !f.packages[1].ok);

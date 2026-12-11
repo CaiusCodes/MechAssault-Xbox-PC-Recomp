@@ -76,6 +76,7 @@ void Load() {
     s.texture_detail = std::min(t["texture_detail"].value_or(s.texture_detail), 15u);
     s.online_games = t["online_games"].value_or(s.online_games);
     s.lobby_url = t["lobby_url"].value_or(s.lobby_url);
+    s.use_dlc = t["use_downloaded_content"].value_or(s.use_dlc);  // mechassault-recomp patch
     s.upscaler = std::min(t["upscaler"].value_or(s.upscaler), 1u);  // mechassault-recomp patch: FSR
     s.fsr_sharpness = std::min(t["fsr_sharpness"].value_or(s.fsr_sharpness), 20u);
     s.brightness = std::clamp(t["brightness"].value_or(s.brightness), 50u, 200u);
@@ -121,7 +122,8 @@ toml::table Table() {
                   {"sharpening", int64_t(s.sharpen)},
                   {"texture_detail", int64_t(s.texture_detail)},
                   {"online_games", s.online_games},
-                  {"lobby_url", s.lobby_url}};
+                  {"lobby_url", s.lobby_url},
+                  {"use_downloaded_content", s.use_dlc}};
     for (const Option& o : kGame.options) {
         if (o.flag) t.insert(o.key, *o.flag);
         else t.insert(o.key, int64_t(*o.value));

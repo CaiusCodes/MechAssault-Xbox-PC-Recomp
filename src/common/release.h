@@ -25,6 +25,9 @@ struct GameRelease {
     uint32_t net_session;         // the network session singleton's pointer (src/common/net_rate.cpp)
     uint32_t net_session_vtable;  // its first vtable
     uint32_t net_holders;         // its networked objects' holders: a vector, begin and end
+    // the text of the box saying a game needs downloaded content the player lacks: a table of three wide strings
+    // (English, German, French) the game picks from by language (src/common/game_info.cpp); 0: none to change
+    uint32_t missing_content = 0;
 };
 
 // the release in memory, from the image's own header (0x10000); Rev 1 until the image is loaded

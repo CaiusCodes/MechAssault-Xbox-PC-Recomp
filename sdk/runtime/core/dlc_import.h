@@ -32,12 +32,15 @@ struct Package {
     uint64_t bytes = 0;
     bool ok = false;            // every file it lists matches its hash
     std::string problem;        // when not ok, for the player
+    int number = 0;             // Package.ini's PackageNumber (the game's pack 1 to 14), 0 when it has none
 };
 
 struct Found {
     std::vector<Package> packages;  // this title's, ok or not, one per offering ID
     uint32_t other_titles = 0;      // packages of other games, left out
-    uint32_t updates = 0;           // title updates ($U): left out, Rev 1 needs none
+    uint32_t updates = 0;           // title updates ($U, or no offering ID): left out, Rev 1 needs none
+    uint32_t copies = 0;            // a pack's other region copies (same PackageNumber, ok): left out, the game
+                                    // lists a pack once and the port shows either region's
     bool truncated = false;         // the search stopped at its limit (a whole drive chosen)
 };
 

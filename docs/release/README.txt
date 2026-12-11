@@ -68,8 +68,10 @@ Downloaded content
 The multiplayer maps, 'Mechs and game types released over Xbox Live are not included, but you can import the ones
 you downloaded on your own Xbox: copy its E:\TDATA\4D530017 folder to your PC (an FTP dashboard or a hard disk
 tool), then in setup or F1 > Game > Downloadable content press Import... and choose it. Each pack is checked, and
-damaged ones are left out; your copy is only read. Multiplayer lists them from the next time you open it, and every
-player in a LAN / Virtual LAN game needs a pack to play its maps.
+damaged ones are left out; your copy is only read. Multiplayer lists them from the next time you open it.
+A host with packs offers their 'Mechs too, so only players with the same packs can join. If someone has none, they
+host, or the host turns off F1 > Game > Use downloaded content (from the next time Multiplayer opens; the packs stay
+imported). F1 > Game > Remove downloaded content deletes the imported packs, not your copy.
 A new display mode or resolution asks to be kept and goes back by itself after 15 seconds.
 
 Keys

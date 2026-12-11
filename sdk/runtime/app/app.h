@@ -68,6 +68,9 @@ struct Settings {
     // mechassault-recomp patch: the player read Direct Connection's warning and connects to Online Play's players
     // directly, their IP address shown to them (xdk/online.h; F1 > Network). Last, as internet_peers
     bool online_direct = false;
+    // mechassault-recomp patch: the imported downloadable content in use (app/dlc.cpp). Off, the game finds no packs
+    // the next time it looks (kernel/files.cpp), so a host's games need none and anyone can join them. Last, as internet_peers
+    bool use_dlc = true;
 };
 // mechassault-recomp patch: the displays to choose from (Settings::monitor), and the chosen one (an HMONITOR: the
 // setting's display if it is connected, else the window's)
@@ -162,6 +165,9 @@ void StopDlcImport();  // cancels a running one and waits a little for it
 // what ContentDir(saves) holds, for the player ("2 packs: ..."), empty for none; read again after an import or when
 // reread
 std::string DlcInstalledLine(const std::filesystem::path& saves, bool reread = false);
+// takes every imported pack out of ContentDir(saves), or none of them while the game has one of their files open;
+// the outcome shows in DlcImportStatus. The source they came from is not touched, so Import brings them back
+void RemoveDlc(const std::filesystem::path& saves);
 struct GameFiles;
 // first-run setup (setup.cpp), an installer window: imports the game into Paths().game, finds it (FindGame) into game
 // unless have_game, builds the game code, applies the extras the player ticked; false when the player quit
