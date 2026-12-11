@@ -1,6 +1,6 @@
 // node --test: invitation rooms by code and the mesh's messages, over the fake runtime
 // (support/workers.ts). The shape of DW Engine's protocol tests (MIT, LICENSE-DW-ENGINE), for a mesh
-// of up to eight found by a six-character code and never listed.
+// of up to eight found by a seven-character code and never listed.
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker.ts";
@@ -34,7 +34,7 @@ async function game(s: ReturnType<typeof server>, extra: Record<string, string> 
   return { host, code: hosted.room as string };
 }
 
-test("room codes: six characters from 30 that cannot be mixed up, every one equally likely", () => {
+test("room codes: seven characters from 30 that cannot be mixed up, every one equally likely", () => {
   assert.equal(CODE_ALPHABET.length, 30);
   for (const c of "01ILOU") assert.ok(!CODE_ALPHABET.includes(c), c);
   const counts = new Map<string, number>();
@@ -43,15 +43,15 @@ test("room codes: six characters from 30 that cannot be mixed up, every one equa
     assert.ok(validRoomCode(code), code);
     for (const c of code) counts.set(c, (counts.get(c) ?? 0) + 1);
   }
-  // 18,000 characters: 600 each expected; a biased generator would be far off
+  // 21,000 characters: 700 each expected; a biased generator would be far off
   assert.equal(counts.size, 30);
-  for (const [c, n] of counts) assert.ok(n > 450 && n < 750, `${c}: ${n}`);
+  for (const [c, n] of counts) assert.ok(n > 550 && n < 850, `${c}: ${n}`);
   // bytes 240 to 255 are dropped, not folded onto the first characters
   let calls = 0;
   const highThenLow = (values: Uint8Array) => values.fill(calls++ === 0 ? 255 : 1);
-  assert.equal(newRoomCode(highThenLow), "333333");
-  assert.equal(roomCodeOf(" k7q2xm "), "K7Q2XM");
-  for (const bad of ["K7Q2X", "K7Q2XMM", "K7Q2X0", "K7Q2XI", "K7Q2XO", "K7Q2XU", "K7Q2-X", ""]) {
+  assert.equal(newRoomCode(highThenLow), "3333333");
+  assert.equal(roomCodeOf(" k7q2xmw "), "K7Q2XMW");
+  for (const bad of ["K7Q2XM", "K7Q2XMWW", "K7Q2XM0", "K7Q2XMI", "K7Q2XMO", "K7Q2XMU", "K7Q2-XM", ""]) {
     assert.equal(roomCodeOf(bad), null, bad);
   }
 });
@@ -60,7 +60,7 @@ test("/v1/info says what the server can do, and which STUN servers players use",
   const s = server({ STUN: "stun:stun.cloudflare.com:3478, turn:evil.example:3478, stun:Bad Host:1" });
   const answer = await worker.fetch(new Request("https://signal.test/v1/info"), s.env);
   assert.deepEqual(await answer.json(), {
-    type: "info", protocol: "v1", features: ["codes", "mesh"], code_length: 6, stun: ["stun:stun.cloudflare.com:3478"],
+    type: "info", protocol: "v1", features: ["codes", "mesh"], code_length: 7, stun: ["stun:stun.cloudflare.com:3478"],
     status: "on",
   });
 });
@@ -93,8 +93,8 @@ test("the host gets a code; a player with it sees the room's seats and the host'
 
 test("a wrong code, another version, a full room or a started game: each says why", async () => {
   const s = server();
-  assert.deepEqual((await lookUp(s.env, "K7Q2XM")).body, { type: "error", reason: "no-room" });
-  assert.equal((await lookUp(s.env, "K7Q2XM")).status, 404);
+  assert.deepEqual((await lookUp(s.env, "K7Q2XMW")).body, { type: "error", reason: "no-room" });
+  assert.equal((await lookUp(s.env, "K7Q2XMW")).status, 404);
   assert.deepEqual((await lookUp(s.env, "K7Q")).body, { type: "error", reason: "no-room" });
   assert.deepEqual((await lookUp(s.env, "../../x")).body, { type: "error", reason: "no-room" });
   const { host, code } = await game(s, { seats: "2" });
@@ -156,7 +156,7 @@ test("a build older than the minimum is turned away before anything else", async
   const s = server({ MIN_BUILD: "2" });
   const info = await (await worker.fetch(new Request("https://signal.test/v1/info"), s.env)).json();
   assert.equal(info.min_build, 2);
-  assert.deepEqual((await lookUp(s.env, "K7Q2XM")).body, { type: "error", reason: "update" });
+  assert.deepEqual((await lookUp(s.env, "K7Q2XMW")).body, { type: "error", reason: "update" });
   assert.deepEqual((await connect(s.env, hostPath())).heard(), [{ type: "error", reason: "update" }]);
 });
 
@@ -165,8 +165,8 @@ test("without its hashing secret the server refuses everything", async () => {
   const answer = await worker.fetch(new Request("https://signal.test/v1/info"), s.env);
   assert.deepEqual((await answer.json()).features, []);
   assert.deepEqual((await connect(s.env, hostPath())).heard(), [{ type: "error", reason: "unavailable" }]);
-  assert.deepEqual((await connect(s.env, joinPath("K7Q2XM"))).heard(), [{ type: "error", reason: "unavailable" }]);
-  assert.equal((await lookUp(s.env, "K7Q2XM")).status, 503);
+  assert.deepEqual((await connect(s.env, joinPath("K7Q2XMW"))).heard(), [{ type: "error", reason: "unavailable" }]);
+  assert.equal((await lookUp(s.env, "K7Q2XMW")).status, 503);
 });
 
 test("hosting and joining need a guest key", async () => {
@@ -348,8 +348,8 @@ test("rate limits refuse hosting, joining and lookups", async () => {
   const no = { limit: async () => ({ success: false }) };
   const s = server({ HOST_LIMIT: no, JOIN_LIMIT: no, LOOKUP_LIMIT: no });
   assert.deepEqual((await connect(s.env, hostPath())).heard(), [{ type: "error", reason: "limit" }]);
-  assert.deepEqual((await connect(s.env, joinPath("K7Q2XM"))).heard(), [{ type: "error", reason: "limit" }]);
-  assert.equal((await lookUp(s.env, "K7Q2XM")).status, 429);
+  assert.deepEqual((await connect(s.env, joinPath("K7Q2XMW"))).heard(), [{ type: "error", reason: "limit" }]);
+  assert.equal((await lookUp(s.env, "K7Q2XMW")).status, 429);
 });
 
 test("a member who floods signals is cut off for the rest of its window", async () => {

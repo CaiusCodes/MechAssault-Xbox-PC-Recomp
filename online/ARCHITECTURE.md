@@ -46,7 +46,7 @@ except what Online Play hands it.
   peer can be at (no names, no loopback, multicast, broadcast or unspecified addresses). The game
   asks once, before anything is sent, whether the player accepts that the others see their
   address.
-* **Signalling server** (`signal/`): rooms found by a six-character code (an invitation, not a
+* **Signalling server** (`signal/`): rooms found by a seven-character code (an invitation, not a
   password), guest keys instead of accounts (a keyed hash is all the server keeps), stand-in
   addresses, per-address limits, the switches below. No public list, no relay.
 

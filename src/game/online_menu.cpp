@@ -11,9 +11,9 @@
 //     (0x92EF0), and its Staging screen (MAMenuNetLanLobby), whose free line (widget 306) shows the room's code once
 //     the server gave one (online::HostCode).
 //   JOIN GAME: the game's own name keyboard (MAKeyboardNameEntry) asks for the code: titled JOIN GAME, "Enter pass
-//     code", upper case, the keys a code never has (0 1 I L O U, space, accents, shift, caps) greyed out, six
-//     characters at most. A pad, the mouse or typed keys fill it (keyboard_pad.cpp: letters, digits, Backspace,
-//     Enter). Done looks the code up (online::LookUp) and goes on to System Link's games list, titled JOIN GAME, which
+//     code", upper case, the keys a code never has (I L O U, space, accents, shift, caps) greyed out (0 and 1
+//     stay lit but type nothing, so the D-pad reaches the digit row), seven characters at most. A pad, the mouse or
+//     typed keys fill it (keyboard_pad.cpp: letters, digits, Backspace, Enter). Done looks the code up (online::LookUp) and goes on to System Link's games list, titled JOIN GAME, which
 //     shows "Connecting. . ." until the code's one game answers the title's search, then joins it as if A were pressed
 //     on it; the game's own join and Staging follow. A code that finds no game shows the game's own message for why
 //     (Invalid pass code, no longer available, already started, ...) and goes back to the keyboard, code kept.
@@ -76,7 +76,7 @@ enum : uint32_t {
     kStarted = 32111, kTooMany = 31902, kUpdateNeeded = 31876, kUnavailable = 31882, kJoinGame = 32134,
     kHostGame = 32294,
 };
-constexpr size_t kCodeLength = 6;
+constexpr size_t kCodeLength = 7;  // online/signal/src/ids.ts CODE_LENGTH
 constexpr char kAlphabet[] = "23456789ABCDEFGHJKMNPQRSTVWXYZ";  // online/signal/src/ids.ts
 
 // a widget: name (char*) +0x24, state +0x48 (1 normal, 5 greyed out), id +0x68, flags +0x70 (2 shown), link +0x90
@@ -164,6 +164,60 @@ std::string VersionText() {
                "Cette partie utilise une autre version de MechAssault ou un autre contenu téléchargeable.");
 }
 std::string CodeLabel() { return Say("Pass code: ", "Code: ", "Code : "); }
+
+// mechassault-recomp patch (j, 2026-12-10): in Online Play, the game's "Unable to connect to all players in this
+// game." (its error 0x80000012, shown while a match loads when a player cannot be reached) also suggests System Link
+// over a virtual LAN. The error's English, German and French texts (Rev 1 0x377680, in its table of errors) point at
+// ours in Online Play and at the game's own otherwise; nothing else changes. The game's German and French also say
+// try again, and their names for System Link are its own menus' (SYSTEM LINK, LIAISON MULTICONSOLE)
+// (the game's own text for it, 0x1CCFF6: by language, 4 French, 3 German, else English)
+constexpr uint32_t kConnectError = 0x377670, kConnectErrorCode = 0x80000012, kConnectErrorTexts = kConnectError + 0x10;
+constexpr uint32_t kConnectErrorOwn[3] = {0x3372A8, 0x337208, 0x337168};
+uint32_t GuestWide(const char16_t* s) {
+    size_t n = 0;
+    while (s[n]) n++;
+    const uint32_t out = mem::AllocSystem(uint32_t(2 * (n + 1)));
+    if (!out) return 0;
+    for (size_t i = 0; i <= n; i++) kernel::W16(out + 2 * uint32_t(i), uint16_t(s[i]));
+    return out;
+}
+void ConnectFailureText(bool online) {
+    static uint32_t original[3] = {}, ours[3] = {};
+    static bool ready = false, failed = false;
+    if (failed || !mechassault::Rev1()) return;
+    if (!ready) {
+        if (R32(kConnectError) != kConnectErrorCode) {
+            failed = true;
+            LOGW("online: the connection error's table entry is not where it was looked for");
+            return;
+        }
+        for (int i = 0; i < 3; i++) {
+            original[i] = R32(kConnectErrorTexts + 4 * uint32_t(i));
+            if (original[i] != kConnectErrorOwn[i]) failed = true;
+        }
+        if (failed) {
+            LOGW("online: the connection error's texts are not the game's own; left as they are");
+            return;
+        }
+        ours[0] = GuestWide(u"Unable to connect to all players in this game. If this keeps happening, try System Link "
+                            u"over a virtual LAN.");
+        ours[1] = GuestWide(u"Keine Verbindung mit allen Spielern in diesem Spiel. Versuchen Sie es erneut oder, wenn "
+                            u"das Problem bleibt, über SYSTEM LINK in einem virtuellen LAN.");
+        ours[2] = GuestWide(u"Impossible de se connecter avec tous les joueurs de cette partie. Réessayez ou, si le "
+                            u"problème persiste, utilisez la LIAISON MULTICONSOLE sur un réseau local virtuel.");
+        if (!ours[0] || !ours[1] || !ours[2]) {
+            failed = true;
+            return;
+        }
+        ready = true;
+    }
+    static bool shown = false;
+    if (online == shown) return;
+    const uint32_t* want = online ? ours : original;
+    for (int i = 0; i < 3; i++) W32(kConnectErrorTexts + 4 * uint32_t(i), want[i]);
+    shown = online;
+    LOGI("online: the connection error %s", online ? "suggests System Link over a virtual LAN" : "is the game's own");
+}
 
 // the game's message box: OK (flags 1) or yes/no (0x12); 1 for yes. Over a menu (drawn behind it each frame) in the
 // menu's own style (+0x7C), as its menus call it; with no menu, as the keyboard calls it.
@@ -474,6 +528,7 @@ bool MechAssaultKeyboardPress(X86Context& ctx, uint8_t*) {
 // every menu's base update (0x85250, thiscall, plain ret): the code keyboard takes typed keys
 bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
     const uint32_t self = ctx.ecx;
+    ConnectFailureText(Active());
     if (!g_kb_coded || g_boxes || !self || R32(self) != kKeyboardVtable || !Coding()) return false;
     mechassault::TypingFrame();
     const std::string typed = mechassault::TakeTyped();

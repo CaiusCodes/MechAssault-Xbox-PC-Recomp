@@ -11,7 +11,7 @@ export const PROTOCOL = "v1";
 /** A code's characters: 2 to 9 and the capital letters but I, L, O and U, so nothing reads as 0, 1, I, L, O or V. */
 export const CODE_ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
 /** A code's length: 30^6, about 729 million codes, against lookups limited per address (worker.ts). */
-export const CODE_LENGTH = 6;
+export const CODE_LENGTH = 7;
 
 type Random = (values: Uint8Array) => Uint8Array;
 const systemRandom: Random = (values) => crypto.getRandomValues(values);

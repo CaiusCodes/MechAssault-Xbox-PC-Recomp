@@ -22,7 +22,7 @@ licence is in [LICENSE-DW-ENGINE](LICENSE-DW-ENGINE)), at commit `eb3a1c4`. Kept
 
 Changed for these games:
 
-- a room is found by a six-character code, named by the room's Durable Object, instead of a list;
+- a room is found by a seven-character code, named by the room's Durable Object, instead of a list;
 - a mesh of up to eight members, instead of two: a newcomer offers to every member already in;
 - the game's own announcement (its System Link search answer) is kept by the room, so a player with
   the code sees that one game in the game's own games list.
@@ -41,16 +41,16 @@ candidates (refused otherwise), and no public STUN server is asked.
 
 ## Room codes
 
-Six characters from `23456789ABCDEFGHJKMNPQRSTVWXYZ`: digits and capitals without 0, 1, I, L, O
-and U, which are easy to misread or mistype. That is 30^6, about 729 million codes, drawn from
+Seven characters from `23456789ABCDEFGHJKMNPQRSTVWXYZ`: digits and capitals without 0, 1, I, L, O
+and U, which are easy to misread or mistype. That is 30^7, about 21.9 billion codes, drawn from
 `crypto.getRandomValues` without bias (`src/ids.ts`). A host's request tries up to four codes;
 one already in use, or closed less than 6 hours ago, is skipped.
 
 A code is an invitation, not a password. It lets its holder ask to join; it does not replace the
 encrypted, authenticated connection the players then make, or the game's own checks of what arrives
 on it. Guessing: with a thousand rooms open at once and 10 lookups a minute from an address, a
-script finds a room about once in 50 days per address. Many addresses find one sooner, in
-proportion.
+script finds a room about once in 1,500 days (about four years) per address; with six characters
+it was once in 50 days (j, 2026-12-10: seven). Many addresses find one sooner, in proportion.
 
 A code stops working when its host leaves Staging, the host's game ends its session, or the room
 runs out of time (3 hours in the lobby, 8 hours playing). For 6 hours after, the code answers
