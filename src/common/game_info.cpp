@@ -1,11 +1,15 @@
 #include "app/app.h"
 #include "app/overlay.h"
 #include "build_info.h"  // MECHASSAULT_DESCRIBE, written at every build (cmake/build_info.cmake)
+#include "common/release.h"
 #include "core/game_import.h"
 #include "core/input.h"
 #include "core/log.h"
 #include "gpu/backend.h"  // SetPipelineStage
+#include "kernel/kernel.h"
+#include "kernel/memory.h"
 
+#include <chrono>
 #include <cctype>
 #include <cstdlib>
 #include <string>
@@ -62,6 +66,56 @@ void DlcRow() {
                                                         : app::DlcInstalledLine(app::SavesDir(), ImGui::IsWindowAppearing());
     if (line.empty()) line = "None imported yet";
     app::Note(line.c_str());
+
+    // a host's game asks each joiner for the packs of its map and of every 'Mech it offers, so a player without them
+    // can join only a host with none in use (j 2026-12-11: the host turns them off, or the player without them hosts)
+    app::Row("Use downloaded content");
+    if (app::Toggle("##usedlc", app::Get().use_dlc)) app::Save();
+    app::Hint("Off: Multiplayer leaves your packs out from the next time you open it, so players without them can join "
+              "your games. They stay imported; turn this back on to use them.");
+
+    // two presses: the first asks, the second removes; the question goes with the menu, or after a few seconds
+    using Clock = std::chrono::steady_clock;
+    static Clock::time_point asked{};
+    const Clock::time_point now = Clock::now();
+    if (ImGui::IsWindowAppearing() || now - asked > std::chrono::seconds(6)) asked = {};
+    const bool asking = asked != Clock::time_point{};
+    const bool any = !app::DlcInstalledLine(app::SavesDir()).empty();
+    app::Row("Remove downloaded content");
+    if (app::Button("##dlcremove", asking ? "Press again to remove" : "Remove...", any && !busy)) {
+        if (asking) {
+            asked = {};
+            app::RemoveDlc(app::SavesDir());
+        } else {
+            asked = now;
+        }
+    }
+    app::Hint("Deletes the imported packs from your saves. The folder you imported them from is not touched, so Import "
+              "brings them back.");
+}
+
+// The box a player gets on choosing a game that uses downloaded content they don't have also says what to do about
+// it (j 2026-12-11). Rev 1 builds it at 0x92920: string 0x20000 (read at 0x84DB6 from a table of three, English,
+// German and French: GameRelease::missing_content), a line break, then the missing packs' numbers. Before the game
+// starts, the table is pointed at the port's own words, in system memory.
+void Loaded() {
+    const uint32_t table = mechassault::Current().missing_content;
+    if (!table) return;
+    static const char16_t* const kText[3] = {
+        u"You don't have all the downloaded content this game uses. Host the game yourself, or ask the host to turn off "
+        u"downloaded content in the F1 menu. Packages needed:",
+        u"Ihnen fehlen Download-Inhalte, die dieses Spiel verwendet. Hosten Sie das Spiel selbst oder bitten Sie den "
+        u"Host, Download-Inhalte im F1-Menü auszuschalten. Benötigte Pakete:",
+        u"Il vous manque du contenu téléchargé utilisé par ce jeu. Hébergez vous-même la partie ou demandez à l'hôte de "
+        u"désactiver le contenu téléchargé dans le menu F1. Paquets requis:",
+    };
+    for (uint32_t i = 0; i < 3; i++) {
+        const std::u16string s = kText[i];
+        const uint32_t va = mem::AllocSystem(uint32_t(s.size() + 1) * 2);
+        if (!va) return;
+        for (size_t c = 0; c <= s.size(); c++) kernel::W16(va + uint32_t(c) * 2, c < s.size() ? uint16_t(s[c]) : 0);
+        kernel::W32(table + i * 4, va);
+    }
 }
 
 // the F1 menu's game tabs: Controls, then Gameplay (field of view, language, the campaign unlock, downloadable content)
@@ -145,7 +199,7 @@ const app::GameInfo app::kGame = {
     .load = mechassault::LoadBindings,  // [bindings]: keys and mouse buttons (src/common/keyboard_pad.cpp)
     .save = mechassault::SaveBindings,
     .init = nullptr,
-    .loaded = nullptr,
+    .loaded = Loaded,  // the missing downloaded content box's text
     .window = mechassault::MouseWindow,  // raw mouse input (src/common/mouse_aim.cpp)
     .message = mechassault::MouseMessage,
     .ui = nullptr,

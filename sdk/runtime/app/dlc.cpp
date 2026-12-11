@@ -230,4 +230,43 @@ std::string DlcInstalledLine(const fs::path& saves, bool reread) {
     return line;
 }
 
+// the folder is renamed out of the game's way first: Windows refuses that while a file in it is open (the game reads
+// a pack's map as a match loads), so a pack is never left half deleted; then what was renamed is deleted
+void RemoveDlc(const fs::path& saves) {
+    Job& j = J();
+    {
+        std::lock_guard<std::mutex> l(j.lock);
+        if (j.running) return;
+        j.running = true;
+    }
+    const fs::path dir = ContentDir(saves);
+    const size_t n = dlcimport::Installed(dir, TitleId()).size();
+    std::error_code ec;
+    bool ok = true;
+    std::string line;
+    if (fs::exists(dir, ec)) {
+        fs::path gone = dir.parent_path() / "removing downloaded content";
+        fs::remove_all(gone, ec);  // one an earlier removal could not finish
+        fs::rename(dir, gone, ec);
+        if (ec) {
+            ok = false;
+            line = "Not removed: the game is using them. Leave the match, then remove them.";
+            LOGW("DLC remove: cannot move %s aside: %s", gameimport::Utf8(dir).c_str(), ec.message().c_str());
+        } else {
+            fs::remove_all(gone, ec);
+            if (ec) LOGW("DLC remove: %s is left: %s", gameimport::Utf8(gone).c_str(), ec.message().c_str());
+            LOGR("DLC remove: %zu packs from %s", n, gameimport::Utf8(dir).c_str());
+        }
+    }
+    if (ok)
+        line = "Removed " + std::to_string(n) + (n == 1 ? " pack" : " packs") +
+               ". Import brings them back. Multiplayer leaves them out from the next time you open it.";
+    std::lock_guard<std::mutex> l(j.lock);
+    j.status = {};
+    j.status.state = ok ? DlcStatus::Done : DlcStatus::Failed;
+    j.status.line = line;
+    j.running = false;
+    j.generation++;
+}
+
 }  // namespace app

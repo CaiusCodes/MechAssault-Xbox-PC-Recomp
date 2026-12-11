@@ -133,21 +133,48 @@ in both regions, `content\u` a title update; read only, imported into a test fol
   game type's own check (0x1099E0: types 13 and 15 both need a pack numbered 14 or more) passes, so something else
   in the New Game list leaves it out. Not found yet.
 
-Not yet tested: System Link with one side missing a pack, a whole match to its end on a downloaded map, and the Linux
-build.
+Not yet tested: a whole match to its end on a downloaded map, and the Linux build.
 
 ## System Link with mismatched content
 
-- Each player has an installed-packages property (`user1`); the host's session `user1` is the packages its chosen
-  mission needs (0xF11C0 -> 0xCFC00, published at 0x946A2 through 0x1CC620). A disc map needs none.
+- Each player has an installed-packages property (`user1`); the host's session `user1` is the packages its game
+  needs (0xF11C0 -> 0xCFC00, published at 0x946A2 through 0x1CC620): the mission's pack, the game type's
+  (`IniFilePackageNumber`) and the pack of every 'Mech in the host's lists (0xCF610 on each).
 - The games list flags or leaves out a game that needs packages this player lacks (0x92DC8, 0xA5607). Joining one
-  says "you do not have the required downloaded content... you need the following packages:" with their names
-  (0x92920). In the lobby, a player without the host's packages gets "You do not have the required downloaded content
-  to join this game" (0xA3BC5, 0xA228B).
+  shows a box naming the packages (0x92920). In the lobby, a player without the host's packages is turned away too
+  (0xA3BC5, 0xA228B).
 - The lobby's map and 'Mech choices are cut down to the packages everyone has (0xA5E7E, 0xD5430).
 
-So players without content can play the disc's maps with players who have it; only downloaded maps and modes need
-everyone to have the pack. The port's own rule (same port version to see a game) is separate and unchanged.
+Measured (2026-12-11, two copies over System Link, one with all 13 packs and one with none):
+
+- Host with the packs, on Hell's Kitchen: the other player is turned away; the box asks for packs 01, 02, 04, 07 and
+  08 (the map and the four 'Mechs). Continue goes back to the games list. No crash.
+- Host with the packs, on Colosseum (a disc map): still turned away, asked for 02, 04, 07 and 08. The host offers the
+  downloaded 'Mechs, so its game needs them, whatever the map.
+- Host without packs, on Colosseum: the player with them joins, is offered the disc 'Mechs only, and the match plays.
+
+So a group where someone has no packs plays when that player hosts, or when the host turns its packs off (below).
+The port's own rule (same port version to see a game) is separate and unchanged.
+
+## Mixed groups: the box's advice, turning packs off, removing them (j 2026-12-11)
+
+- The missing-content box says what to do: host the game yourself, or ask the host to turn off downloaded content in
+  the F1 menu, then the packs needed. Rev 1 builds the box from string 0x20000 (0x84DB6 reads it from a table of
+  three at 0x3709E4: English, German, French), a line break and the numbers; before the game starts, the port points
+  that table at its own text (`src/common/game_info.cpp`, `GameRelease::missing_content`), so the game code is not
+  rebuilt. The game's font has no no-break space (U+00A0 draws as a box), so the text avoids needing one. Tested in
+  English and German: it fits the box.
+- F1 > Game > Use downloaded content (`use_downloaded_content` in settings.toml, on by default). Off, opening the
+  title's `T:\$C` folder fails (`ContentHidden`, `sdk/runtime/kernel/files.cpp`), so the next time the game looks
+  (entering Multiplayer) it finds no packs. Only the folder: files in it still open, so a pack listed before the
+  switch went off works until then. Tested: a host with all 13 packs and the switch off offered the disc 'Mechs only,
+  the player without packs joined, and the match on Colosseum played.
+- F1 > Game > Remove downloaded content: Remove..., then Press again to remove (the question goes after 6 seconds or
+  with the menu). The `$C` folder is renamed aside, then deleted, so a pack in use is never half removed: during a
+  match on Hell's Kitchen the game holds the map's `.mgf` open, Windows refuses the rename, and the menu says to leave
+  the match first (tested; the match went on). From the main menu all 13 packs went (tested). The folder they were
+  imported from is never touched. Not tested: removing while in Multiplayer's menus and then choosing a removed map
+  before leaving Multiplayer (the game listed it already; its files are gone).
 
 ## Grinder
 
@@ -169,7 +196,7 @@ everyone to have the pack. The port's own rule (same port version to see a game)
 
 ## Plan
 
-1. Import DLC: built (above). Left: test with real packages, then System Link with one side missing one (a second
-   instance uses `hdd2`, so it has none). Maybe a setup row on Linux too. Never bundle content.
+1. Import DLC: built and tested with real packages, mixed groups included (above). Left: why Check It! is not
+   offered, a match to its end on a downloaded map, Linux. Maybe a setup row on Linux too. Never bundle content.
 2. Grinder over System Link: the two-instance test above before promising it. If enemies stay in step, show Grinder
    in System Link's game types (and check its player count, waves and end of game with more players).

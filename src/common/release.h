@@ -22,6 +22,9 @@ struct GameRelease {
     uint32_t set_widget_text;   // a menu text widget's SetText (thiscall, a wide string it copies into the game's heap)
     uint32_t frame_ms;          // the frame clock's whole milliseconds: this frame's step (src/game/frame_clock.cpp)
     uint32_t clock_ms;          // and the game's time
+    // the text of the box saying a game needs downloaded content the player lacks: a table of three wide strings
+    // (English, German, French) the game picks from by language (src/common/game_info.cpp); 0: none to change
+    uint32_t missing_content = 0;
 };
 
 // the release in memory, from the image's own header (0x10000); Rev 1 until the image is loaded

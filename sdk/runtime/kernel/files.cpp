@@ -290,6 +290,17 @@ Target Resolve(const std::string& xbox_path, uint32_t root_handle) {
     return {MatchCase(best->second, parts).string(), false, nullptr, best->first == kCdRom};
 }
 
+// mechassault-recomp patch: downloadable content turned off (app::Settings::use_dlc): a title's T:\$C folder
+// (E:\TDATA\<title ID>\$C), where XFindFirstContent looks for packs, is not there, so the game finds none the next
+// time it looks. Only the folder itself: the files in it still open, so a pack the game listed before the switch
+// went off keeps working until the game looks again
+bool ContentHidden(const std::string& host) {
+    if (host.empty() || app::Get().use_dlc) return false;
+    fs::path p(host);
+    if (!p.has_filename()) p = p.parent_path();
+    return Upper(NameText(p)) == "$C" && Upper(NameText(p.parent_path().parent_path())) == "TDATA";
+}
+
 // the disc image is read only: nothing on it is created, replaced or written
 uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t handle_out, uint32_t iosb, uint32_t disposition,
                     uint32_t options) {
@@ -353,6 +364,10 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     }
     std::error_code ec;
     bool exists = fs::exists(host, ec);
+    if (exists && ContentHidden(host) && (disposition == 1 || disposition == 4)) {  // mechassault-recomp patch
+        IoStatus(iosb, kObjectNameNotFound, 5);
+        return kObjectNameNotFound;
+    }
     bool is_dir = exists && fs::is_directory(host, ec);
     bool want_dir = options & 1;
     uint32_t info = 1;  // FILE_OPENED
@@ -453,7 +468,7 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options);
     const std::string& host = t.host;
     std::error_code ec;
-    if (host.empty() || !fs::exists(host, ec)) {
+    if (host.empty() || !fs::exists(host, ec) || ContentHidden(host)) {  // mechassault-recomp patch: ContentHidden
         LOG_FIRST(200, "missing %s", name.c_str());
         IoStatus(iosb, kObjectNameNotFound, 5);
         return host.empty() ? kObjectPathNotFound : kObjectNameNotFound;
@@ -756,7 +771,7 @@ KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
     std::string name = ReadAnsiString(R32(a[0] + 4));
     Target t = Resolve(name, R32(a[0]));
     std::error_code ec;
-    if (t.disc ? !t.entry : t.host.empty() || !fs::exists(t.host, ec)) {
+    if (t.disc ? !t.entry : t.host.empty() || !fs::exists(t.host, ec) || ContentHidden(t.host)) {
         LOG_FIRST(200, "missing %s", name.c_str());
         return kObjectNameNotFound;
     }
