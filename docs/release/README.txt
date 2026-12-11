@@ -17,7 +17,7 @@ First start
    pack or dump tool (region-free, HDD-ready, re-signed) is fine as long as its game code is unchanged. Your own
    image or folder is only read, never changed.
 4. Tick the extras you want (fullscreen, a desktop shortcut, unlocking the whole campaign, any 'Mech in missions,
-   online games, the game's language; most can be changed later in F1). Saved games and profiles go in
+   the game's language; most can be changed later in F1). Saved games and profiles go in
    resources\saves unless you browse for another folder under Game save location. Mouse aim is on; F1 > Controls
    turns it off. Then press Play.
 5. The Prepare tab copies the game into resources\game and builds the game code for your PC from your copy (about a
@@ -42,28 +42,23 @@ to the Xbox's 4:3 picture.
 
 Multiplayer
 -----------
-LAN / Virtual LAN (the Xbox's System Link) works on a LAN, and over the internet three ways:
+LAN / Virtual LAN (the Xbox's System Link) works on a LAN, and over the internet two ways:
   - a virtual LAN (Radmin VPN, ZeroTier, Hamachi, Tailscale): pick its adapter in F1 > Network, then Multiplayer >
     LAN / Virtual LAN;
   - a direct address: the host's public address in F1 > Network > Join address (the host forwards UDP 21000-21002
     and turns on F1 > Network > Players from the internet; turn it off again after), then Multiplayer > LAN /
-    Virtual LAN;
-  - Online Play (the setup's "Online games"; shown once its server is online): Multiplayer > Online Play lists, in
-    the game's own games list, the games hosted from it by everyone else in Online Play. Games hosted from LAN /
-    Virtual LAN stay on your own network. No forwarded ports on most home networks; the game never opens ports on
-    your router itself. For now Online Play connects you straight to the other players (Direct Connection), so they
-    can see your IP address and you theirs: the first time, F1 > Network asks you to accept that, and nothing
-    connects until you do (turn it off there at any time). A few strict networks (some mobile and office ones) can't
-    connect this way until a Private Connection that hides your address is ready.
+    Virtual LAN.
+Online Play (playing over the internet by a code, without a virtual LAN) shows greyed out in the Multiplayer menu
+for now: it comes in a later update.
 The game only hears LAN / Virtual LAN data from your own networks (LAN, virtual LAN) and your join address, or anyone
-while Players from the internet is on, and in Online Play only the players of your game; anything else, or anything
-not shaped like the game's own data, is dropped. Play online only with people you trust.
+while Players from the internet is on; anything else, or anything not shaped like the game's own data, is dropped.
+Play online only with people you trust.
 Each 'Mech's movement goes to the other players 20 times a second instead of the Xbox's 5, so other 'Mechs and their
 shots show up about 150 ms sooner.
-Grinder (fighting waves of enemy 'Mechs together) can now be hosted from LAN / Virtual LAN and Online Play too, for
-up to 4 players; it is the first game type in New Game. The host's PC runs the waves and every enemy. Everyone needs
+Grinder (fighting waves of enemy 'Mechs together) can now be hosted from LAN / Virtual LAN too, for up to 4
+players; it is the first game type in New Game. The host's PC runs the waves and every enemy. Everyone needs
 this version: an older copy that joins a Grinder game stops with an error.
-Xbox Live itself is gone: its button is Online Play when online games are on, else greyed out.
+Xbox Live itself is gone; Online Play takes its place in the menu, greyed out until a later update.
 
 Downloaded content
 ------------------

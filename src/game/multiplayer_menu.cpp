@@ -12,8 +12,10 @@
 // played over the internet (Online Play) or stay on this network (System Link, Local Xbox). After the profile screen,
 // Online Play goes to its own screen (Host Game, Join Game) instead of the games list: src/game/online_menu.cpp.
 //
-// Without online games the Xbox Live button is greyed out (state 5: the cursor passes it by, as without a network) and
-// moved far below the screen (+0x5C, its top), so the list shows two entries (j 2026-11-26: its service is gone).
+// Without Online Play (no server: online::kServer, the build's switch, or the player turned online games off) the
+// Xbox Live button still reads ONLINE PLAY, greyed out (state 5: the cursor passes it by, as without a network), so
+// the menu shows LOCAL, LAN / VIRTUAL LAN and a greyed ONLINE PLAY (j 2026-12-11: "gray out the online option for
+// now"). It was moved off the screen before (+0x5C, its top: j 2026-11-26, Xbox Live's service is gone).
 //
 // Local Xbox reads LOCAL (j 2026-12-11: "Remove the word Xbox so it should just read Local"), with or without online
 // games: German LOKAL (the game's LOKALE XBOX), French LOCAL (its CONSOLE XBOX LOCALE). System Link reads LAN / VIRTUAL
@@ -67,6 +69,7 @@ void MechAssaultMultiMenuShown(X86Context& ctx, uint8_t*) {
     if (fresh) {
         SetLabel(ctx, kernel::R32(menu + kLocal), Label(0, "LOCAL", "LOKAL", "LOCAL"));
         SetLabel(ctx, link, Label(2, "LAN / VIRTUAL LAN", "LAN / VIRTUELLES LAN", "LAN / LAN VIRTUEL"));
+        SetLabel(ctx, live, Label(1, "ONLINE PLAY", "ONLINE-SPIEL", "JEU EN LIGNE"));
     }
     if (!online::Offered()) {
         online::Choose(false);
@@ -76,10 +79,8 @@ void MechAssaultMultiMenuShown(X86Context& ctx, uint8_t*) {
             kernel::CallGuest(ctx, mechassault::Current().set_widget_state, {5});
             ctx.ecx = ecx;
         }
-        kernel::W32(live + 0x5C, 2000);
         return;
     }
-    if (fresh) SetLabel(ctx, live, Label(1, "ONLINE PLAY", "ONLINE-SPIEL", "JEU EN LIGNE"));
     kernel::W32(live + kLink, kernel::R32(link + kLink));
     const uint32_t focus = kernel::R32(menu + kFocus);
     if (focus == live) online::Choose(true);

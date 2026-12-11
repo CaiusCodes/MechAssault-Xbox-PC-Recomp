@@ -22,6 +22,13 @@
 
 namespace online {
 
+// Online Play's switch: the public signalling server (online/signal) this build uses. Empty, Online Play is off for
+// players: the Multiplayer menu shows it greyed out under LOCAL and LAN / VIRTUAL LAN, and setup and the F1 menu leave
+// it out (j 2026-12-11: ship without it, turn it on later). Set it to the deployed server's wss:// address to turn
+// Online Play on; once it is on, the server's own emergency switch can pause it for every player. A tester's
+// settings.toml lobby_url still turns it on for that PC alone.
+inline constexpr char kServer[] = "";
+
 // what the signalling server said last (GET /v1/info)
 enum class ServiceState { Unknown, Ready, Unreachable, Paused, Update };
 

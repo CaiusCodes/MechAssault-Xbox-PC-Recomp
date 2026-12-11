@@ -46,8 +46,8 @@ namespace {
 
 using Clock = std::chrono::steady_clock;
 
-// the public signalling server (online/signal), empty until it is deployed; Settings::lobby_url replaces it
-constexpr const char* kDefaultServer = "";
+// the public signalling server: kServer (online.h, Online Play's switch); Settings::lobby_url replaces it
+constexpr const char* kDefaultServer = kServer;
 
 std::atomic<bool> g_chosen{false};
 std::atomic<bool> g_direct{false};    // Settings::online_direct, read once and kept by MenuRows

@@ -8,6 +8,7 @@
 #include "gpu/backend.h"  // SetPipelineStage
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
+#include "xdk/online.h"  // kServer, Online Play's switch
 
 #include <chrono>
 #include <cctype>
@@ -234,12 +235,18 @@ const app::GameInfo app::kGame = {
     .rumble = nullptr,
     .profile = &mechassault::Profile(),  // src/common/profile.cpp
     // the setup's extras (mouse aim is on by default and lives in F1 > Controls, j 2026-11-09)
-    .extras = {{L"Unlock the whole campaign", L"Every mission and movie playable from the mission select at once.",
-                &mechassault::g_unlock_campaign},
-               {L"Any 'Mech in missions", L"Pick any 'Mech before a campaign mission, not only the mission's own.",
-                &mechassault::g_any_mech},
-               {L"Online games", L"Online Play in the game's Multiplayer menu: host and join games over the internet.",
-                &app::Get().online_games}},
+    // Online games only while Online Play is on (online::kServer, its switch)
+    .extras = [] {
+        std::vector<app::GameInfo::Extra> e = {
+            {L"Unlock the whole campaign", L"Every mission and movie playable from the mission select at once.",
+             &mechassault::g_unlock_campaign},
+            {L"Any 'Mech in missions", L"Pick any 'Mech before a campaign mission, not only the mission's own.",
+             &mechassault::g_any_mech}};
+        if (online::kServer[0])
+            e.push_back({L"Online games", L"Online Play in the game's Multiplayer menu: host and join games over the "
+                         L"internet.", &app::Get().online_games});
+        return e;
+    }(),
     .languages = {{L"English", 1}, {L"Français", 4}, {L"Deutsch", 3}},  // the disc's (En, Fr, De)
     .controls = L"Mouse aim · WASD move · Left click fire · Right click or Q cycle weapons · "
                 L"1 2 3 energy, ballistic, missile · Space jump jets · Shift defense · Esc pause",
