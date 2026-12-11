@@ -300,3 +300,22 @@ on_true = 0x93A52
 at = 0x1A57E0
 call = "MechAssaultGrinderAiGuard"
 on_true = 0x1A58C1
+
+# Research (research/grinder-net): the state message's handler (0x1CF1D0) takes a 'Mech that is no player's by its id
+# and first drops it from this PC's send list (0x1CF310 -> 0xCE820 -> 0x1C9CA0), so the host, which gets its own
+# state messages back, stopped sending each of Grinder's enemies after their first update and the other PCs never saw
+# them move (2026-12-11). With XBE_TEST_GRINDER_NET set, a state for an object this PC runs itself (neither another
+# PC's, 0x20000, nor a puppet, 0x10000) is left alone
+[[hook]]
+at = 0x1CF309
+call = "MechAssaultGrinderOwnState"
+on_true = 0x1CF6F1
+
+# Research (research/grinder-net): the spawn message's handler clones the host's new enemy from the same template,
+# but skips one step the host's spawner (0x12A4AD) takes: copying the template's paint scheme (+0x9B0, e.g. "MP08")
+# to the clone. Without it the clone looks for a model the level never loaded ("uller.node" for "uller_low_MP08.node"),
+# its init fails, and it stays hidden and half made. With XBE_TEST_GRINDER_NET set, the step is taken here
+# (edi the template, esi the clone, before the clone's init at 0x1D0F14)
+[[hook]]
+at = 0x1D0F14
+call = "MechAssaultGrinderSpawnPaint"
