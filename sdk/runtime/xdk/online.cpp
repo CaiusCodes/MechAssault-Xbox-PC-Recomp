@@ -910,7 +910,7 @@ void MenuRows() {
             NotNow();
             if (app::MenuOpen()) app::ToggleMenu();
         }
-        app::Hint("Online Play makes no connections. Your games stay on this network through System Link.");
+        app::Hint("Online Play makes no connections. Your games stay on this network through LAN / Virtual LAN.");
         return;
     }
     app::Row("Direct Connection");

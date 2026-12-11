@@ -16,7 +16,8 @@
 // moved far below the screen (+0x5C, its top), so the list shows two entries (j 2026-11-26: its service is gone).
 //
 // Local Xbox reads LOCAL (j 2026-12-11: "Remove the word Xbox so it should just read Local"), with or without online
-// games: German LOKAL (the game's LOKALE XBOX), French LOCAL (its CONSOLE XBOX LOCALE).
+// games: German LOKAL (the game's LOKALE XBOX), French LOCAL (its CONSOLE XBOX LOCALE). System Link reads LAN / VIRTUAL
+// LAN (j 2026-12-11: "rename system link to LAN / Virtual LAN"): German LAN / VIRTUELLES LAN, French LAN / LAN VIRTUEL.
 #include <cstdint>
 
 #include "app/app.h"
@@ -34,9 +35,9 @@ constexpr uint32_t kLocal = 0x124, kSystemLink = 0x128, kLive = 0x12C, kFocus = 
 // source of SetText's copy, never the widget's own text
 uint32_t Label(int slot, const char* en, const char* de, const char* fr) {
     static uint32_t base = 0;
-    if (!base) base = mem::AllocSystem(2 * 64);
+    if (!base) base = mem::AllocSystem(3 * 64);
     if (!base) return 0;
-    const uint32_t text = base + 64 * uint32_t(slot & 1);
+    const uint32_t text = base + 64 * uint32_t(slot % 3);
     const uint32_t lang = app::Get().language;
     const char* s = lang == 3 ? de : lang == 4 ? fr : en;
     uint32_t i = 0;
@@ -63,7 +64,10 @@ void MechAssaultMultiMenuShown(X86Context& ctx, uint8_t*) {
     static uint32_t labelled = 0;
     const bool fresh = labelled != live;
     labelled = live;
-    if (fresh) SetLabel(ctx, kernel::R32(menu + kLocal), Label(0, "LOCAL", "LOKAL", "LOCAL"));
+    if (fresh) {
+        SetLabel(ctx, kernel::R32(menu + kLocal), Label(0, "LOCAL", "LOKAL", "LOCAL"));
+        SetLabel(ctx, link, Label(2, "LAN / VIRTUAL LAN", "LAN / VIRTUELLES LAN", "LAN / LAN VIRTUEL"));
+    }
     if (!online::Offered()) {
         online::Choose(false);
         if (kernel::R32(live + 0x48) != 5) {

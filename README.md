@@ -41,8 +41,8 @@ Free and open-source.
 ### Multiplayer & Extras
 
 - **Split-screen:** two players on one PC, the second with a controller
-- **System Link:** over a home network, or online with a virtual LAN or direct address ([how to play online](docs/multiplayer.md)), each 'Mech's movement sent 20 times a second instead of 5
-- **Grinder online:** the co-op mode against waves of enemy 'Mechs, now also over System Link and Online Play, for up to 4 players
+- **LAN / Virtual LAN** (the Xbox's System Link): over a home network, or online with a virtual LAN or direct address ([how to play online](docs/multiplayer.md)), each 'Mech's movement sent 20 times a second instead of 5
+- **Grinder online:** the co-op mode against waves of enemy 'Mechs, now also over LAN / Virtual LAN and Online Play, for up to 4 players
 - **Unlock the whole campaign:** every mission and movie playable from Select Mission
 - **Three languages:** text and speech in English, Français and Deutsch
 - **Downloadable content:** import the multiplayer maps, 'Mechs and game types you downloaded on your own Xbox, from setup or F1 > Game (none is included)
@@ -117,7 +117,7 @@ Use **F1 → Check for updates**. The update installs in a click and keeps your 
 
 - Not every campaign mission has been played through on this version yet.
 - The Linux version has mostly been tested on the Steam Deck, and its menus show controller prompts only.
-- System Link only finds games hosted with the same version of this port.
+- LAN / Virtual LAN only finds games hosted with the same version of this port.
 - Windows SmartScreen or your antivirus may warn about the unsigned executable; `ANTIVIRUS.txt` in the folder explains how to allow it.
 
 ## Reporting Issues

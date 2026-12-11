@@ -39,8 +39,8 @@ and the problem report zip (send the logs folder).
 To host for players outside your network by address, forward UDP 21000-21002 to this PC and turn on F1 > Network >
 Players from the internet (as on Windows, the game opens no router ports itself).
 
-System Link sends each 'Mech's movement 20 times a second instead of the Xbox's 5, so other 'Mechs and their
-shots show up about 150 ms sooner.
+LAN / Virtual LAN (the Xbox's System Link) sends each 'Mech's movement 20 times a second instead of the Xbox's 5, so
+other 'Mechs and their shots show up about 150 ms sooner.
 
 Downloaded content: the multiplayer maps, 'Mechs and game types released over Xbox Live are not included, but you
 can import the ones you downloaded on your own Xbox. Copy the packs (its E:\TDATA\4D530017 folder, or the folders

@@ -201,12 +201,12 @@ void ConnectFailureText(bool online) {
             LOGW("online: the connection error's texts are not the game's own; left as they are");
             return;
         }
-        ours[0] = GuestWide(u"Unable to connect to all players in this game. If this keeps happening, try System Link "
-                            u"over a virtual LAN.");
+        ours[0] = GuestWide(u"Unable to connect to all players in this game. If this keeps happening, try LAN / Virtual "
+                            u"LAN over a virtual LAN.");
         ours[1] = GuestWide(u"Keine Verbindung mit allen Spielern in diesem Spiel. Versuchen Sie es erneut oder, wenn "
-                            u"das Problem bleibt, über SYSTEM LINK in einem virtuellen LAN.");
+                            u"das Problem bleibt, über LAN / VIRTUELLES LAN in einem virtuellen LAN.");
         ours[2] = GuestWide(u"Impossible de se connecter avec tous les joueurs de cette partie. Réessayez ou, si le "
-                            u"problème persiste, utilisez la LIAISON MULTICONSOLE sur un réseau local virtuel.");
+                            u"problème persiste, utilisez LAN / LAN VIRTUEL sur un réseau local virtuel.");
         if (!ours[0] || !ours[1] || !ours[2]) {
             failed = true;
             return;

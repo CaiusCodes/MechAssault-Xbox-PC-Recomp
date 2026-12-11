@@ -779,7 +779,7 @@ void NetworkPage(Settings& s) {
     for (const NetAdapter& n : adapters) list.push_back({n.name + "  (" + n.ip + ")", n.ip});
     if (RowChoice<std::string>("Network", s.lan_adapter, list,
                                "For a virtual LAN (Radmin VPN, ZeroTier, Hamachi, Tailscale) pick its adapter on every "
-                               "PC. Applies the next time you open System Link."))
+                               "PC. Applies the next time you open LAN / Virtual LAN."))
         Changed();
     static char join[128] = {};
     static bool loaded = false;
@@ -793,10 +793,10 @@ void NetworkPage(Settings& s) {
         Changed();
     }
     Hint("To join a host over the internet without a virtual LAN. The host forwards UDP ports 21000 to 21002 and turns "
-         "on Players from the internet. Host and join from the game's own Multiplayer > System Link.");
+         "on Players from the internet. Host and join from the game's own Multiplayer > LAN / Virtual LAN.");
     // mechassault-recomp patch (j, 2026-12-09): xdk/xnet.cpp Allowed
     if (RowCheck("Players from the internet", s.internet_peers,
-                 "Off: System Link only hears this PC's own networks (LAN or virtual LAN) and the join address. On: "
+                 "Off: LAN / Virtual LAN only hears this PC's own networks (LAN or virtual LAN) and the join address. On: "
                  "anyone who can reach your forwarded ports can send the game data. Only for a host whose friends "
                  "join by its address; turn it off afterwards."))
         Changed();

@@ -40,26 +40,27 @@ to the Xbox's 4:3 picture.
 
 Multiplayer
 -----------
-System Link works on a LAN, and over the internet three ways:
+LAN / Virtual LAN (the Xbox's System Link) works on a LAN, and over the internet three ways:
   - a virtual LAN (Radmin VPN, ZeroTier, Hamachi, Tailscale): pick its adapter in F1 > Network, then Multiplayer >
-    System Link;
+    LAN / Virtual LAN;
   - a direct address: the host's public address in F1 > Network > Join address (the host forwards UDP 21000-21002
-    and turns on F1 > Network > Players from the internet; turn it off again after), then Multiplayer > System Link;
+    and turns on F1 > Network > Players from the internet; turn it off again after), then Multiplayer > LAN /
+    Virtual LAN;
   - Online Play (the setup's "Online games"; shown once its server is online): Multiplayer > Online Play lists, in
-    the game's own games list, the games hosted from it by everyone else in Online Play. Games hosted from System
-    Link stay on your own network. No forwarded ports on most home networks; the game never opens ports on your
-    router itself. For now Online Play connects you straight to the other players (Direct Connection), so they can
-    see your IP address and you theirs: the first time, F1 > Network asks you to accept that, and nothing connects
-    until you do (turn it off there at any time). A few strict networks (some mobile and office ones) can't connect
-    this way until a Private Connection that hides your address is ready.
-The game only hears System Link data from your own networks (LAN, virtual LAN) and your join address, or anyone while
-Players from the internet is on, and in Online Play only the players of your game; anything else, or anything not
-shaped like the game's own data, is dropped. Play online only with people you trust.
+    the game's own games list, the games hosted from it by everyone else in Online Play. Games hosted from LAN /
+    Virtual LAN stay on your own network. No forwarded ports on most home networks; the game never opens ports on
+    your router itself. For now Online Play connects you straight to the other players (Direct Connection), so they
+    can see your IP address and you theirs: the first time, F1 > Network asks you to accept that, and nothing
+    connects until you do (turn it off there at any time). A few strict networks (some mobile and office ones) can't
+    connect this way until a Private Connection that hides your address is ready.
+The game only hears LAN / Virtual LAN data from your own networks (LAN, virtual LAN) and your join address, or anyone
+while Players from the internet is on, and in Online Play only the players of your game; anything else, or anything
+not shaped like the game's own data, is dropped. Play online only with people you trust.
 Each 'Mech's movement goes to the other players 20 times a second instead of the Xbox's 5, so other 'Mechs and their
 shots show up about 150 ms sooner.
-Grinder (fighting waves of enemy 'Mechs together) can now be hosted from System Link and Online Play too, for up to
-4 players; it is the first game type in New Game. The host's PC runs the waves and every enemy. Everyone needs this
-version: an older copy that joins a Grinder game stops with an error.
+Grinder (fighting waves of enemy 'Mechs together) can now be hosted from LAN / Virtual LAN and Online Play too, for
+up to 4 players; it is the first game type in New Game. The host's PC runs the waves and every enemy. Everyone needs
+this version: an older copy that joins a Grinder game stops with an error.
 Xbox Live itself is gone: its button is Online Play when online games are on, else greyed out.
 
 Downloaded content
@@ -68,7 +69,7 @@ The multiplayer maps, 'Mechs and game types released over Xbox Live are not incl
 you downloaded on your own Xbox: copy its E:\TDATA\4D530017 folder to your PC (an FTP dashboard or a hard disk
 tool), then in setup or F1 > Game > Downloadable content press Import... and choose it. Each pack is checked, and
 damaged ones are left out; your copy is only read. Multiplayer lists them from the next time you open it, and every
-player in a System Link game needs a pack to play its maps.
+player in a LAN / Virtual LAN game needs a pack to play its maps.
 A new display mode or resolution asks to be kept and goes back by itself after 15 seconds.
 
 Keys
