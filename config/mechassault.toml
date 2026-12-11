@@ -320,6 +320,24 @@ on_true = 0x1CF6F1
 at = 0x1D0F14
 call = "MechAssaultGrinderSpawnPaint"
 
+# Grinder over the network (test-only, XBE_TEST_GRINDER_NET): the kill message's handler (0x1D1660, message 24) does
+# nothing when the one killed isn't a player. One console credits a Grinder enemy's kill to the killer in the kill
+# report itself (0x1CA244, only in session mode 2), so over the network nobody did: this gives the killer the enemy
+# kill (stat 2) on every PC that gets the message (ebp the victim's player, ebx the killer's, edi the message)
+[[hook]]
+at = 0x1D16AB
+call = "MechAssaultGrinderKillCredit"
+
+# Research (temporary): who reports a kill (net interface +0x28, 0x1CA1C0: victim, ?, killer, ?)
+[[hook]]
+at = 0x1CA1C0
+call = "MechAssaultGrinderTraceKill"
+
+# Research (temporary): log stat changes (player stats 0x10EC90: this, index, value)
+[[hook]]
+at = 0x10EC90
+call = "MechAssaultGrinderTraceStat"
+
 # Research (temporary): a 'Mech's destructor (vtable +4, 0x102770), to see on each PC what removes an enemy
 [[hook]]
 at = 0x102770

@@ -85,8 +85,9 @@ void MechAssaultGrinderSpawnPaint(X86Context& ctx, uint8_t*) {
 // research (temporary): a 'Mech's destructor; ecx the 'Mech. Logs its id and the code addresses on the stack (a rough
 // call chain)
 void MechAssaultGrinderTraceGone(X86Context& ctx, uint8_t*) {
+    static const bool on = std::getenv("XBE_TRACE_STAT") != nullptr;
     const uint32_t obj = ctx.ecx;
-    if (!obj || kernel::R32(obj + 4) & 0x10 || kernel::R32(obj + 0x28) < 0x80000000u) return;
+    if (!on || !obj || kernel::R32(obj + 4) & 0x10 || kernel::R32(obj + 0x28) < 0x80000000u) return;
     static int logged = 0;
     if (logged >= 40) return;
     logged++;
@@ -106,6 +107,65 @@ void MechAssaultGrinderTraceGone(X86Context& ctx, uint8_t*) {
          chain.c_str());
 }
 
+// XBE_TEST_GRINDER_NET: at 0x1D16AB in the kill message's handler (esi the net interface, edi the message, ebp the
+// victim's player, ebx the killer's). Session mode at +0x35C (2 Local Xbox, where the kill report credits it itself),
+// game type at +0x354 (6 Grinder); the victim's player slot is the message's word +0x20, 0 for a non-player.
+void MechAssaultGrinderKillCredit(X86Context& ctx, uint8_t*) {
+    static const bool on = std::getenv("XBE_TEST_GRINDER_NET") != nullptr;
+    if (!on || ctx.ebp || !ctx.ebx || !ctx.esi || !ctx.edi) return;
+    if (kernel::R32(ctx.esi + 0x35C) == 2 || kernel::R32(ctx.esi + 0x354) != 6) return;
+    if (kernel::G<uint16_t>(ctx.edi + 0x20) != 0) return;
+    const uint32_t saved = ctx.ecx;
+    ctx.ecx = ctx.ebx;
+    kernel::CallGuest(ctx, 0xF1340, {2, 1});  // the killer's player: stat 2 (enemy kills) += 1
+    ctx.ecx = saved;
+    static int logged = 0;
+    if (logged < 20) {
+        logged++;
+        LOGI("grinder test: a kill of a non-player credited to player slot %u", kernel::G<uint16_t>(ctx.edi + 0x1C));
+    }
+}
+
+// research (temporary): XBE_TRACE_STAT logs each kill report (0x1CA1C0, ecx the net interface + 4)
+void MechAssaultGrinderTraceKill(X86Context& ctx, uint8_t*) {
+    static const bool on = std::getenv("XBE_TRACE_STAT") != nullptr;
+    if (!on) return;
+    static int logged = 0;
+    if (logged >= 40) return;
+    logged++;
+    const uint32_t victim = kernel::R32(ctx.esp + 4), a2 = kernel::R32(ctx.esp + 8), killer = kernel::R32(ctx.esp + 12),
+                   a4 = kernel::R32(ctx.esp + 16);
+    auto id = [](uint32_t o) { return o >= 0x10000 && mem::IsCommitted(o + 0x28) ? kernel::R32(o + 0x28) : 0u; };
+    LOGI("grinder test: kill report: victim %08X (id %u) %08X killer %08X (id %u) %08X; mode %u type %u; ret %X", victim,
+         id(victim), a2, killer, id(killer), a4, kernel::R32(ctx.ecx + 0x358), kernel::R32(ctx.ecx + 0x350),
+         kernel::R32(ctx.esp));
+}
+
+// research (temporary): XBE_TRACE_STAT logs each player stat that is set (kills 0-2, frags 3, deaths 4, score 17)
+void MechAssaultGrinderTraceStat(X86Context& ctx, uint8_t*) {
+    static const bool on = std::getenv("XBE_TRACE_STAT") != nullptr;
+    if (!on) return;
+    const uint32_t idx = kernel::R32(ctx.esp + 4), val = kernel::R32(ctx.esp + 8);
+    if (idx > 24 || (idx >= 6 && idx <= 17)) return;
+    static int logged = 0;
+    if (logged >= 80) return;
+    logged++;
+    std::string chain;
+    char buf[16];
+    int found = 0;
+    for (uint32_t sp = ctx.esp; sp < ctx.esp + 0x300 && found < 12; sp += 4) {
+        if (!mem::IsCommitted(sp)) break;
+        const uint32_t v = kernel::R32(sp);
+        if (v > 0x11000 && v < 0x258000) {
+            std::snprintf(buf, sizeof buf, " %X", v);
+            chain += buf;
+            found++;
+        }
+    }
+    LOGI("grinder test: stat %08X [%u] = %u (was %u); stack%s", ctx.ecx, idx, val, kernel::R32(ctx.ecx + 4 + idx * 4),
+         chain.c_str());
+}
+
 namespace mechassault {
 namespace {
 bool Readable(uint32_t va, uint32_t size) {
@@ -114,11 +174,10 @@ bool Readable(uint32_t va, uint32_t size) {
 }  // namespace
 
 // research: XBE_TEST_BOT=<seconds> makes this PC's player a simple bot from that many seconds after the first poll
-// (the pad script's clock), so test copies fight without anyone at the pad. The aim is the 'Mech's +0x2B0 (degrees,
-// not wrapped; the right stick turns it, and the state message sends it), position its frame's +0x48. The bot first
-// learns how the aim maps to the world: it walks 3 s, turns, walks 3 s again and compares the aim with the way it
-// went. Then it turns toward the nearest live enemy (a 'Mech with a local id, active, not dead at +0x8C0), walks to
-// it while far and fires while roughly facing it.
+// (the pad script's clock), so test copies fight without anyone at the pad. It faces the legs' heading (frame +0x74,
+// degrees) plus the torso twist (+0x2B0, degrees; XBE_TEST_BOT_SIGN=-1 flips it), with the world's angle atan2(dx, dz),
+// and its position is the frame's +0x48. It turns toward the nearest live enemy (a 'Mech with a local id, active, not
+// dead at +0x8C0), walks to it while far and fires while roughly facing it.
 namespace {
 struct MechAt {
     uint32_t obj = 0;
@@ -201,7 +260,7 @@ void GrinderBot(input::Pad& pad) {
     const float turn = std::fmax(-1.0f, std::fmin(1.0f, diff / 0.15f)) * sign;  // the stick turns the twist
     pad.rx = int16_t(turn * 30000);
     if (dist > 60 && std::fabs(diff) < 0.8f) pad.ly = 32767;
-    const bool fire = std::fabs(diff) < 0.35f && dist < 300;
+    const bool fire = std::fabs(diff) < 0.5f && dist < 300;
     if (fire) pad.analog[7] = 0xFF;
     if (now - logged_at >= 1) {
         logged_at = now;
@@ -250,6 +309,16 @@ void GrinderCensus(uint32_t clock_ms) {
             }
             LOGR("mechpos %u %08X %.1f %.1f %.1f v %08X vt %08X ms %u", kernel::R32(obj + 0x28), kernel::R32(obj + 4),
                  xyz[0], xyz[1], xyz[2], kernel::R32(obj + 0x2B0), vt, clock_ms);
+            // a player's 'Mech: its player's stats (owner +8, stats +0xEC, vtable 0x31C630, value i at +4+4i):
+            // 1 friendly kills, 2 enemy kills, 5 deaths, 18 score
+            if (vt == 0x31FCA0 && kernel::R32(obj + 0x28) < 0x80000000u && !(kernel::R32(obj + 4) & 0x10)) {
+                const uint32_t owner = kernel::R32(obj + 8);
+                const uint32_t stats = Readable(owner, 0xF0) ? kernel::R32(owner + 0xEC) : 0;
+                if (Readable(stats, 0x70) && kernel::R32(stats) == 0x31C630)
+                    LOGR("mechstats %u kills %d friendly %d deaths %d score %d ms %u", kernel::R32(obj + 0x28),
+                         kernel::R32(stats + 4 + 2 * 4), kernel::R32(stats + 4 + 1 * 4), kernel::R32(stats + 4 + 5 * 4),
+                         kernel::R32(stats + 4 + 18 * 4), clock_ms);
+            }
             // a spawned enemy (local id): the parts a clone may lack (model +0xA8, +0xAC, ankles +0x4D0/+0x4D4,
             // behaviours +0x5A4, owner +8, team +0x90, spawner +0x148)
             if (vt == 0x31FCA0 && kernel::R32(obj + 0x28) >= 0x80000000u && slot % 4 == 1)

@@ -6,73 +6,102 @@ branch `research/grinder-net`; nothing here is on by default.
 
 ## Short answer
 
-Not yet. One check hides Grinder outside Local Xbox, and opening it starts a networked Grinder match on both PCs,
-but the match isn't shared: each PC runs its own waves, only the host's enemies move, and the host never sends their
-movement. The players' own 'Mechs replicate correctly. A virtual LAN is System Link, and Online Play uses the same
-menus and game messages, so all three get Grinder at once when System Link Grinder works.
+Yes, with a few fixes, and they are on this branch behind `XBE_TEST_GRINDER_NET` (off by default). With them, two
+copies over System Link play one shared Grinder match: the host runs the waves and every enemy, the other PCs see the
+same enemies move, fire and die, anyone's hits count, kills are credited to whoever made them, and the match ends for
+everyone together when every player is down. A virtual LAN is System Link, and Online Play uses the same menus and
+game messages, so all three get Grinder at once.
+
+## What was wrong, and the fixes (Rev 1, all in `config/mechassault.toml` and `src/game/grinder_net.cpp`)
+
+1. Grinder isn't offered outside Local Xbox: the New Game list (0x93A30) skips game type 6 unless the session mode
+   (`[0x1CB280()+0x35C]`) is 2. Hook 0x93A4D `MechAssaultGrinderNetGate` lets it through.
+2. The host stopped sending each enemy after one update. The host gets its own state messages (17) back, and the
+   handler 0x1CF1D0 calls RemoveNetObject (0x1CF309, via 0xCE820 to 0x1C9CA0) for any object that isn't a player's
+   'Mech, so the enemy left the host's send list at once. Hook 0x1CF309 `MechAssaultGrinderOwnState` ignores a state
+   for an object this PC runs itself (neither flag 0x10000 nor 0x20000).
+3. The other PCs' copy of a new enemy was half made. The spawn message's handler (21, 0x1D0E70) clones the template
+   but skips a step the host's spawner does (0x12A4AD): copy the paint scheme (+0x9B0, e.g. "MP08", with 0x14980).
+   Without it the clone asked for the model `uller.node` instead of `uller_low_MP08.node`, the model lookup
+   (0x108420) failed, the 'Mech's init (vtable +0x24) failed, and the clone stayed switched off with no model, so it
+   stood frozen and never showed on the radar. Hook 0x1D0F14 `MechAssaultGrinderSpawnPaint` copies it before the
+   clone's init. (The guard 0x1A57E0 `MechAssaultGrinderAiGuard`, for an AI behaviour without its 'Mech, fixed the
+   crash this caused before; it is kept as a safety net.)
+4. Bandwidth: the host also registers the level's 60 waiting templates. `src/common/net_rate.cpp` sends a switched-off
+   object (flag 0x10) every 10 s and a spawned enemy (local id from 0x80000000) 10 times a second: the host sends
+   about 1.4 KB/s to each player (it was about 36 KB/s), the joiner about 0.7 KB/s.
+5. Enemy kills were never counted. A kill report (net interface +0x28, 0x1CA1C0) credits a Grinder enemy's kill to
+   the killer only in session mode 2 (0x1CA244); in any other mode it only sends the kill message (24), whose handler
+   (0x1D1660) does nothing when the one killed isn't a player. Hook 0x1D16AB `MechAssaultGrinderKillCredit` gives the
+   killer the enemy kill (stat 2, via 0xF1340) on every PC that gets the message, the sender included. The host's
+   score update (message 11, every 10 s: score, deaths, enemy and friendly kills) keeps every PC's copy equal anyway.
+   The Game Over screen's Kills column is frags (stat 4: enemy kills less friendly kills and suicides), as on one
+   console.
+
+What already worked without changes: the players' own 'Mechs; fire (18), powerup drops (22) and pickups (23); the
+host deciding enemy health and death (a joiner's shots reach the host's enemy as replicated fire; the host's death
+reaches the others about 0.1 s later); the next wave arriving on every PC as a spawn message (the joiner's spawners
+never spawn on their own: 0x12A2EB); one life each and the end of the match when every player is down, as on one
+console.
 
 ## What the tests showed
 
-Two copies on loopback (`out/test-grinder/run2g.ps1`, host instance 3, joiner instance 4), Grinder on Colosseum,
-`XBE_TEST_GRINDER_NET=1`, census of every 'Mech every 2 to 5 s of game time (`XBE_MECHPOS`), datagram bytes
-(`XBE_NETLOG=2`); and one copy of Local Xbox Grinder for comparison.
+Copies on one PC over loopback System Link (`out/test-grinder/run2g.ps1`: host instance 3, joiner 4, `-EnvA`/`-EnvB`
+for one copy only; `run_many.ps1 -Count 4 -Env ...` for more), Grinder on Colosseum, a census of every 'Mech
+(`XBE_MECHPOS`) and the datagrams (`XBE_NETLOG=2`), test bots (`XBE_TEST_BOT`) instead of people.
 
-- The gate: the New Game list (0x93A30) skips type 6 unless the session mode (`[0x1CB280()+0x35C]`) is 2, Local
-  Xbox. A `[[hook]]` at 0x93A4D lets it through; Grinder then becomes the first (default) game type in System Link's
-  New Game screen, and Online Play shows the same screen.
-- First run: the joiner crashed about 2 s into the match, right after the host's first spawn message (message 21,
-  handler 0x1D0E70): an AI behaviour's shared update (0x1A57D0) read its 'Mech (+0x20) through 0xF1950 without a
-  check, and the cloned behaviour had none. A test hook at 0x1A57E0 skips such a behaviour; with it both copies play
-  to the end.
-- Players: the host's 'Mech (id 261 on the host, 259 on the joiner) and the joiner's (329 on both) stand in the same
-  places on both copies, so players replicate as in other modes.
-- Enemies: Grinder's waves come from the level's own script (`GRI_Colosseum`), which runs on every PC. Its first
-  enemy is a new 'Mech with a local id, 0x80000001, made on each PC. On the host it is a live AI that hunts the
-  players; on the joiner the same id is a puppet (flags 0x30000, set by the 'Mech's init 0x100B40 when the PC isn't
-  the host), which stands frozen at its spawn point and doesn't show on the radar. The joiner sees the host take
-  damage but not the enemy that deals it.
-- The host never sends that enemy's state: no state datagram carries 0x80000001. It appears only in the 73-byte
-  messages that also carry the host's 'Mech id, the enemy hitting the host about every 2 s.
-- The 60 pooled enemy 'Mechs in the level (four groups, ids 32478 to 32954 and others) stand still on both copies.
-- In one copy of Local Xbox Grinder, 180 s with the player standing still: only that one enemy (0x80000001) came,
-  the next wave seems to wait for it to die.
+Before the fixes: the joiner crashed on the first spawn message; with the crash guard, the joiner's copy of each
+enemy stood frozen at its spawn point (flags 0x30000, not on the radar) while the host's hunted the players, and no
+state datagram ever carried the enemy (only the 73-byte hit messages did).
+
+After them:
+
+| Run | Setup | Result |
+| --- | --- | --- |
+| sl_grinder14 | 2 copies, paint fix | the joiner's enemy initialises (flags 0x30CA8), follows the host's within about 0.5 units, shows red on its radar; no crash |
+| sl_grinder15 | 2 copies, rate policy | host 29.6 datagrams/s and 1386 B/s to the joiner; joiner 20.2/s, 741 B/s; the copies within 0.1 to 4.2 units |
+| sl_grinder16 | host sweeps fire | the host kills enemy 1 at 281 s; "MechWarrior died." on both; enemy 2 spawns on both |
+| sl_grinder22 | host idle, bot on the joiner | the joiner's bot kills enemies 1 and 2; the host decides both deaths, the joiner's copies go about 0.1 s later; enemy 3 comes on both; the enemy's fire damages the joiner |
+| sl_grinder23, 24 | bots on both, or the host only | both PCs show the same Game Over screen once both players are down (one life each, as on one console), but 0 kills |
+| sl_grinder25 | kill credit fix | the host's kill is reported once (session mode 0, type 6) and credited to its player on both PCs |
+| local_bot3 | one copy, Local Xbox, with the fix's env set | Kills 1, Deaths 1: no double credit on one console |
+| sl4_grinder1 | 4 copies (instances 3 to 6), a bot on each, 900 s | no crash; all four players on every copy; five enemies in turn, each spawned and removed on all four within 0.4 s; every kill credited once and the same stats on all four (two players with 2 enemy kills each, one of them also a friendly kill and a suicide); the same Game Over screen on all four when the last player went down at about 415 s |
 
 ## The game's own pieces
 
-The game has more host-run enemy netcode than `docs/MULTIPLAYER_PLAN.md` assumed ("only each player's own 'Mech is
-sent"), but Grinder doesn't use it for its enemies:
+The game has host-run enemy netcode that `docs/MULTIPLAYER_PLAN.md` didn't expect ("only each player's own 'Mech is
+sent"); Grinder needed only the fixes above to use it.
 
-- 'Mech init (0x100B40-0x100B89): a 'Mech that isn't a player's is marked a puppet on a PC that isn't the host;
-  on the host it is registered with the session (AddNetObject, interface slot +8, 0x1CB4D0, via 0xCE7F0).
+- 'Mech init (0x100B40-0x100B89): a 'Mech that isn't a player's is marked a puppet (flags 0x30000) on a PC that isn't
+  the host; on the host it is registered with the session (AddNetObject, interface slot +8, 0x1CB4D0, via 0xCE7F0).
 - State message 17: builder 0x1CD260 (interface slot +0x60; MAMech and MAVehicle; skips another PC's objects, flag
   bit 17), handler 0x1CF1D0 (finds a player's 'Mech by player slot, +0x34, else the object by id, +0x38).
 - Spawn message 21: 0x1C8000, sent from the spawner (0x12A7B9) when `[0xF0F90()+0x91]` is set and the PC is the
-  host; handler 0x1D0E70 clones an MACorporal template on the other PCs (the crash above).
-- Fire 18, powerup drop 22 and pickup 23 messages already reach the joiner in Grinder.
-- Ids: the world (0x6E6xx) hands out network ids from 0x100 and local ids from 0x80000000; Grinder's enemies get
-  local ids, which only match between PCs while both scripts make enemies in the same order.
+  host; handler 0x1D0E70 clones the template on the other PCs with the host's id. Spawners on the other PCs run only
+  their after-steps (0x12A2EB), so enemies exist there only through this message and the ids always match.
+- Kill report: net interface +0x28 (0x1CA1C0: victim, ?, killer, ?) builds message 24 (victim's player slot +0x20,
+  killer's +0x1C); handler 0x1D1660. Player stats: the player's +0xEC (vtable 0x31C630, value i at +4+4i; names at
+  0x375048: 1 friendly kills, 2 enemy kills, 3 kills, 4 frags, 5 deaths, 6 killed self, 18 score); add with 0xF1340.
+  Message 11 (0x1C6130) carries the host's score, deaths and kills for every player every 10 s.
+- 'Mech: legs heading at frame (+0xA0) +0x74 in degrees, torso twist +0x2B0 in degrees (the world's angle is
+  atan2(dx, dz)); dead when +0x8C0 is 1 (time at +0x8AC), removed by the world 2 to 3 s later. Health lives in its
+  damage components, not in the 'Mech.
 
-## What 4-player Grinder over the network would take
+## Still to do
 
-1. Keep the gate hook and the crash guard (done for testing).
-2. Host sends each live enemy's state; the other PCs move their puppets from it (the state message and its handler
-   exist; Grinder's enemies are never registered for sending). Enemies must be matched by something both PCs agree
-   on, not the local id alone.
-3. One authority for enemy health and death: hits from every PC go to the host, the host's deaths reach the other
-   PCs, so every PC's wave script advances together (or only the host runs the waves and spawns on the others).
-4. Waves, score, lives and end of game checked with network players; Grinder was made for 1 or 2 players on one
-   console (Local Xbox), System Link takes up to 8 (2 per PC).
-5. Tests: 2, 3 and 4 copies through several waves, then a real two-PC match over a virtual LAN and over Online Play.
-
-Estimate: a first visible result (the joiner sees the host's enemy move) in a few days; a playable two-PC Grinder in
-about one to two weeks; 4 players and Online Play mostly testing after that. Uncertain: the wave script may keep
-more per-PC state than found so far.
+1. A real match between PCs: two PCs over a LAN or a virtual LAN, then Online Play by pass code (nothing found that
+   would differ: same menus, same messages).
+2. People instead of bots, a few full matches, and the other Grinder arenas.
+3. Then make it a normal option: drop the test switch and the temporary traces, keep the five fixes.
 
 ## Test tools on this branch
 
-- `[[hook]]` 0x93A4D `MechAssaultGrinderNetGate` (XBE_TEST_GRINDER_NET), `[[hook]]` 0x1A57E0
-  `MechAssaultGrinderAiGuard`, both in `src/game/grinder_net.cpp`.
-- `XBE_MECHPOS=<ms>` logs every 'Mech in the world's id table (`XBE_MECHPOS_ALL`: every object, with its vtable;
-  the type name is the string slot 4 of the vtable returns).
+- `XBE_TEST_GRINDER_NET=1` turns every fix on (both or all PCs need it).
+- `XBE_TEST_BOT=<s>`: from that many seconds after the first pad poll this PC's player turns toward the nearest live
+  enemy, walks to it while far and fires while roughly facing it (`XBE_TEST_BOT_SIGN=-1` flips the torso twist).
+- `XBE_MECHPOS=<ms>` logs every 'Mech in the world's id table, with `mechstats` (kills, deaths, score) for players
+  (`XBE_MECHPOS_ALL`: every object); `XBE_MECHDUMP` dumps 0xA00 bytes of each 'Mech in play.
+- Temporary traces, `XBE_TRACE_STAT`: kill reports (0x1CA1C0), stat changes (0x10EC90, not shots) and a spawned
+  enemy's destructor (0x102770), each with the code addresses on the stack.
 - `XBE_ICALL_TRACE_MAX` and the arguments in the indirect-call trace (`sdk/runtime/cpu/dispatch.cpp`).
 - Pad scripts: a stick line is `<seconds> ly <hold ms> <value>`; a small value (4000) is inside the dead zone.
