@@ -57,6 +57,9 @@ Players from the internet is on, and in Online Play only the players of your gam
 shaped like the game's own data, is dropped. Play online only with people you trust.
 Each 'Mech's movement goes to the other players 20 times a second instead of the Xbox's 5, so other 'Mechs and their
 shots show up about 150 ms sooner.
+Grinder (fighting waves of enemy 'Mechs together) can now be hosted from System Link and Online Play too, for up to
+4 players; it is the first game type in New Game. The host's PC runs the waves and every enemy. Everyone needs this
+version: an older copy that joins a Grinder game stops with an error.
 Xbox Live itself is gone: its button is Online Play when online games are on, else greyed out.
 
 Downloaded content

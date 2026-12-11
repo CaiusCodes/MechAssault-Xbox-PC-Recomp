@@ -1,12 +1,14 @@
-# Grinder over System Link and Online Play (research, 2026-12-11)
+# Grinder over System Link and Online Play (2026-12-11)
 
 Question: can Grinder (game type 6, the co-op survival mode) be played by several PCs over System Link, a virtual LAN
-or Online Play, up to 4 players? Rev 1 (`default.xbe` 2003-08-08) addresses throughout. Test-only code on the local
-branch `research/grinder-net`; nothing here is on by default.
+or Online Play, up to 4 players? Rev 1 (`default.xbe` 2003-08-08) addresses throughout. Code in
+`src/game/grinder_net.cpp`, hooks in `config/mechassault.toml`, the enemies' send rates in `src/common/net_rate.cpp`;
+built on the Online Play work (local branch `research/grinder-net`, on top of `online/codes`).
 
 ## Short answer
 
-Yes, with a few fixes, and they are on this branch behind `XBE_TEST_GRINDER_NET` (off by default). With them, two
+Yes, with five fixes, now always on (they were behind a test switch, `XBE_TEST_GRINDER_NET`, while being found;
+what they change happens only in a networked Grinder, except two that take steps the game takes elsewhere). With them, two
 copies over System Link play one shared Grinder match: the host runs the waves and every enemy, the other PCs see the
 same enemies move, fire and die, anyone's hits count, kills are credited to whoever made them, and the match ends for
 everyone together when every player is down. A virtual LAN is System Link, and Online Play uses the same menus and
@@ -66,6 +68,7 @@ After them:
 | sl_grinder25 | kill credit fix | the host's kill is reported once (session mode 0, type 6) and credited to its player on both PCs |
 | local_bot3 | one copy, Local Xbox, with the fix's env set | Kills 1, Deaths 1: no double credit on one console |
 | sl4_grinder1 | 4 copies (instances 3 to 6), a bot on each, 900 s | no crash; all four players on every copy; five enemies in turn, each spawned and removed on all four within 0.4 s; every kill credited once and the same stats on all four (two players with 2 enemy kills each, one of them also a friendly kill and a suicide); the same Game Over screen on all four when the last player went down at about 415 s |
+| sl4_release1 | 4 copies, no test switch (the fixes always on), a bot on each | Grinder offered and started as before; no crash; two enemies spawned and killed on all four; the same stats on all four; the host sends each player about 27 datagrams and 1.4 KB a second |
 
 ## The game's own pieces
 
@@ -92,16 +95,14 @@ sent"); Grinder needed only the fixes above to use it.
 1. A real match between PCs: two PCs over a LAN or a virtual LAN, then Online Play by pass code (nothing found that
    would differ: same menus, same messages).
 2. People instead of bots, a few full matches, and the other Grinder arenas.
-3. Then make it a normal option: drop the test switch and the temporary traces, keep the five fixes.
+3. Done: the test switch and the temporary traces (kill reports, stat changes, an enemy's destructor, the
+   indirect-call trace's arguments) are gone; Grinder is offered in System Link's and Online Play's New Game list,
+   as its first entry.
 
-## Test tools on this branch
+## Test tools
 
-- `XBE_TEST_GRINDER_NET=1` turns every fix on (both or all PCs need it).
 - `XBE_TEST_BOT=<s>`: from that many seconds after the first pad poll this PC's player turns toward the nearest live
   enemy, walks to it while far and fires while roughly facing it (`XBE_TEST_BOT_SIGN=-1` flips the torso twist).
 - `XBE_MECHPOS=<ms>` logs every 'Mech in the world's id table, with `mechstats` (kills, deaths, score) for players
   (`XBE_MECHPOS_ALL`: every object); `XBE_MECHDUMP` dumps 0xA00 bytes of each 'Mech in play.
-- Temporary traces, `XBE_TRACE_STAT`: kill reports (0x1CA1C0), stat changes (0x10EC90, not shots) and a spawned
-  enemy's destructor (0x102770), each with the code addresses on the stack.
-- `XBE_ICALL_TRACE_MAX` and the arguments in the indirect-call trace (`sdk/runtime/cpu/dispatch.cpp`).
 - Pad scripts: a stick line is `<seconds> ly <hold ms> <value>`; a small value (4000) is inside the dead zone.

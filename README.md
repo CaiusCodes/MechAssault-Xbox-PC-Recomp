@@ -42,6 +42,7 @@ Free and open-source.
 
 - **Split-screen:** two players on one PC, the second with a controller
 - **System Link:** over a home network, or online with a virtual LAN or direct address ([how to play online](docs/multiplayer.md)), each 'Mech's movement sent 20 times a second instead of 5
+- **Grinder online:** the co-op mode against waves of enemy 'Mechs, now also over System Link and Online Play, for up to 4 players
 - **Unlock the whole campaign:** every mission and movie playable from Select Mission
 - **Three languages:** text and speech in English, Français and Deutsch
 - **Downloadable content:** import the multiplayer maps, 'Mechs and game types you downloaded on your own Xbox, from setup or F1 > Game (none is included)

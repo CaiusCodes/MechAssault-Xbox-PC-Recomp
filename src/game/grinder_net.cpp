@@ -1,7 +1,10 @@
-// Research, test only (research/grinder-net, 2026-12-11): can Grinder be played over System Link and Online Play?
-// The New Game list (Rev 1 0x93A30) skips game type 6, Grinder, unless the session is Local Xbox (mode 2). With
-// XBE_TEST_GRINDER_NET=1 a [[hook]] at its check (0x93A4D, config/mechassault.toml) lets it through, so two copies
-// can be started on Grinder to see what the game shares between them. Never on by default.
+// mechassault-recomp: Grinder (game type 6, co-op against waves of enemy 'Mechs) over System Link and Online Play,
+// up to 4 players (Rev 1). The game's own netcode almost covers it: the host runs the waves and every enemy, sends
+// each new one to the other PCs (spawn message 21) and its movement (state message 17), and decides hits and deaths.
+// It only offered Grinder on one console (Local Xbox), and five things kept it from working over the network; the
+// hooks below (config/mechassault.toml) put them right, and src/common/net_rate.cpp sends the enemies at their own
+// rates. Tested with 2 and 4 copies on one PC (docs/GRINDER_NETWORK.md). Everything that changes what the game does
+// is for Grinder only, except two fixes that only take steps the game takes elsewhere.
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -17,51 +20,53 @@
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
-// true: Grinder stays in the list (on_true jumps past the "type 6 and not Local Xbox" skip)
+namespace mechassault {
+// a networked Grinder: the network session ([0x3B5770], vtable 0x337100, also the "net interface") is in game type 6
+// (+0x354) in a mode that isn't Local Xbox (+0x35C, 2)
+bool GrinderNetGame() {
+    const uint32_t session = kernel::R32(0x3B5770);
+    if (!session || !mem::IsCommitted(session + 0x35F) || kernel::R32(session) != 0x337100) return false;
+    return kernel::R32(session + 0x354) == 6 && kernel::R32(session + 0x35C) != 2;
+}
+}  // namespace mechassault
+
+// the New Game list (0x93A30) skips Grinder unless the session is Local Xbox (mode 2); true goes past the skip
+// (on_true 0x93A52), so System Link's and Online Play's New Game lists offer it too, as their first entry
 bool MechAssaultGrinderNetGate(X86Context&, uint8_t*) {
-    static const bool on = [] {
-        const bool v = std::getenv("XBE_TEST_GRINDER_NET") != nullptr;
-        if (v) LOGI("grinder test: Grinder offered in System Link's New Game list (XBE_TEST_GRINDER_NET)");
-        return v;
-    }();
-    return on;
+    return true;
 }
 
-// research: an AI behaviour (esi) whose 'Mech (+0x20) is not set skips its update (on_true 0x1A58C1); logged a few
-// times with the behaviour's vtable and its +0x24
+// the AI behaviours' shared update (0x1A57D0) reads its 'Mech (+0x20) without a check: a behaviour (esi) without one
+// skips its update (on_true 0x1A58C1), as the update does for a 'Mech it passes over. A safety net: with the paint
+// fix below every behaviour has its 'Mech, but a half-made clone used to crash the joining PCs here.
 bool MechAssaultGrinderAiGuard(X86Context& ctx, uint8_t*) {
-    static const bool on = std::getenv("XBE_TEST_GRINDER_NET") != nullptr;
-    if (!on || kernel::R32(ctx.esi + 0x20) != 0) return false;
+    if (kernel::R32(ctx.esi + 0x20) != 0) return false;
     static int logged = 0;
-    if (logged < 20) {
+    if (logged < 5) {
         logged++;
-        LOGI("grinder test: AI behaviour %08X (vtable %08X, +0x24 %08X) has no 'Mech: update skipped", ctx.esi,
-             kernel::R32(ctx.esi), kernel::R32(ctx.esi + 0x24));
+        LOGW("grinder: an AI behaviour (vtable %08X) has no 'Mech: its update skipped", kernel::R32(ctx.esi));
     }
     return true;
 }
 
-// research: in the state message's handler, ebp is the object the state is for; one this PC runs (flags without
-// 0x30000) is its own and keeps its place in the send list (on_true 0x1CF6F1 leaves the handler)
+// the state message's handler (0x1CF1D0) takes an object that is no player's 'Mech by its id and first drops it from
+// this PC's send list (0x1CF310 -> 0xCE820). The host gets its own state messages back, so in Grinder it stopped
+// sending each enemy after its first update and the other PCs saw them stand still. In a networked Grinder a state
+// for an object this PC runs (ebp; neither a puppet, 0x10000, nor another PC's, 0x20000) is left alone (on_true
+// 0x1CF6F1 leaves the handler)
 bool MechAssaultGrinderOwnState(X86Context& ctx, uint8_t*) {
-    static const bool on = std::getenv("XBE_TEST_GRINDER_NET") != nullptr;
-    if (!on || !ctx.ebp) return false;
-    if (kernel::R32(ctx.ebp + 4) & 0x30000) return false;
-    static int logged = 0;
-    if (logged < 10) {
-        logged++;
-        LOGI("grinder test: state for this PC's own object %u (flags %08X) ignored", kernel::R32(ctx.ebp + 0x28),
-             kernel::R32(ctx.ebp + 4));
-    }
-    return true;
+    if (!ctx.ebp || (kernel::R32(ctx.ebp + 4) & 0x30000)) return false;
+    return mechassault::GrinderNetGame();
 }
 
-// research: the step of the host's spawner (0x12A4AD) the spawn message's handler skips: a 'Mech clone gets the
-// template's paint scheme, +0x9B0 (0x14980 assigns it), which names the model the level loaded
+// the spawn message's handler clones the host's new enemy from the same template but skips one step of the host's
+// spawner (0x12A4AD): a 'Mech clone (IsExactly 0x6EF90, MAMech [0x3B3C24]) gets the template's paint scheme (+0x9B0,
+// e.g. "MP08", assigned with 0x14980), which names the model the level loaded. Without it the clone asks for a model
+// that isn't there ("uller.node" for "uller_low_MP08.node"), its init fails and it stays hidden and half made. Taken
+// here before the clone's init (0x1D0F14: esi the clone, edi the template)
 void MechAssaultGrinderSpawnPaint(X86Context& ctx, uint8_t*) {
-    static const bool on = std::getenv("XBE_TEST_GRINDER_NET") != nullptr;
     const uint32_t clone = ctx.esi, tmpl = ctx.edi;
-    if (!on || !clone || !tmpl) return;
+    if (!clone || !tmpl) return;
     const uint32_t ecx = ctx.ecx;
     ctx.ecx = clone;
     const bool mech = (kernel::CallGuest(ctx, 0x6EF90, {kernel::R32(0x3B3C24)}) & 0xFF) != 0;
@@ -70,100 +75,22 @@ void MechAssaultGrinderSpawnPaint(X86Context& ctx, uint8_t*) {
         kernel::CallGuest(ctx, 0x14980, {kernel::R32(tmpl + 0x9B0)});
     }
     ctx.ecx = ecx;
-    static int logged = 0;
-    if (logged < 10) {
-        logged++;
-        LOGI("grinder test: spawn %u from template %u: %s", kernel::R32(clone + 0x28), kernel::R32(tmpl + 0x28),
-             mech ? "paint scheme copied" : "not a 'Mech");
-    }
 }
 
-// research: XBE_MECHPOS=<ms> logs every 'Mech (every object with a position: XBE_MECHPOS_ALL) in the world (vtable 0x31FCA0, from the world's id table: the game
-// object [0x3B06F8] +0xA8, buckets at +0x30..+0x34, entries {next, id, object}) every that many ms of game time: its
-// id, flags (bit 17: another PC's), position and +0x2B0 (the value the state message sends next to it), so two
-// copies can be compared 'Mech by 'Mech. Called each frame from NetRate (src/common/net_rate.cpp).
-// research (temporary): a 'Mech's destructor; ecx the 'Mech. Logs its id and the code addresses on the stack (a rough
-// call chain)
-void MechAssaultGrinderTraceGone(X86Context& ctx, uint8_t*) {
-    static const bool on = std::getenv("XBE_TRACE_STAT") != nullptr;
-    const uint32_t obj = ctx.ecx;
-    if (!on || !obj || kernel::R32(obj + 4) & 0x10 || kernel::R32(obj + 0x28) < 0x80000000u) return;
-    static int logged = 0;
-    if (logged >= 40) return;
-    logged++;
-    std::string chain;
-    char buf[16];
-    int found = 0;
-    for (uint32_t sp = ctx.esp; sp < ctx.esp + 0x400 && found < 14; sp += 4) {
-        if (!mem::IsCommitted(sp)) break;
-        const uint32_t v = kernel::R32(sp);
-        if (v > 0x11000 && v < 0x258000) {
-            std::snprintf(buf, sizeof buf, " %X", v);
-            chain += buf;
-            found++;
-        }
-    }
-    LOGI("grinder test: 'Mech %u (flags %08X) destroyed; stack%s", kernel::R32(obj + 0x28), kernel::R32(obj + 4),
-         chain.c_str());
-}
-
-// XBE_TEST_GRINDER_NET: at 0x1D16AB in the kill message's handler (esi the net interface, edi the message, ebp the
-// victim's player, ebx the killer's). Session mode at +0x35C (2 Local Xbox, where the kill report credits it itself),
-// game type at +0x354 (6 Grinder); the victim's player slot is the message's word +0x20, 0 for a non-player.
+// a kill report (net interface +0x28, 0x1CA1C0) credits a Grinder enemy's kill to the killer only on one console
+// (0x1CA244, session mode 2); otherwise it only sends the kill message (24), and its handler (0x1D1660) does nothing
+// when the one killed isn't a player. At 0x1D16AB (esi the session, edi the message, ebp the victim's player, ebx the
+// killer's) the killer gets the enemy kill (stat 2, added with 0xF1340) on every PC the message reaches, the sender
+// included; the host's score message (11) keeps the copies equal every 10 s anyway. The victim's player slot is the
+// message's word +0x20, 0 for an enemy.
 void MechAssaultGrinderKillCredit(X86Context& ctx, uint8_t*) {
-    static const bool on = std::getenv("XBE_TEST_GRINDER_NET") != nullptr;
-    if (!on || ctx.ebp || !ctx.ebx || !ctx.esi || !ctx.edi) return;
+    if (ctx.ebp || !ctx.ebx || !ctx.esi || !ctx.edi) return;
     if (kernel::R32(ctx.esi + 0x35C) == 2 || kernel::R32(ctx.esi + 0x354) != 6) return;
     if (kernel::G<uint16_t>(ctx.edi + 0x20) != 0) return;
     const uint32_t saved = ctx.ecx;
     ctx.ecx = ctx.ebx;
-    kernel::CallGuest(ctx, 0xF1340, {2, 1});  // the killer's player: stat 2 (enemy kills) += 1
+    kernel::CallGuest(ctx, 0xF1340, {2, 1});
     ctx.ecx = saved;
-    static int logged = 0;
-    if (logged < 20) {
-        logged++;
-        LOGI("grinder test: a kill of a non-player credited to player slot %u", kernel::G<uint16_t>(ctx.edi + 0x1C));
-    }
-}
-
-// research (temporary): XBE_TRACE_STAT logs each kill report (0x1CA1C0, ecx the net interface + 4)
-void MechAssaultGrinderTraceKill(X86Context& ctx, uint8_t*) {
-    static const bool on = std::getenv("XBE_TRACE_STAT") != nullptr;
-    if (!on) return;
-    static int logged = 0;
-    if (logged >= 40) return;
-    logged++;
-    const uint32_t victim = kernel::R32(ctx.esp + 4), a2 = kernel::R32(ctx.esp + 8), killer = kernel::R32(ctx.esp + 12),
-                   a4 = kernel::R32(ctx.esp + 16);
-    auto id = [](uint32_t o) { return o >= 0x10000 && mem::IsCommitted(o + 0x28) ? kernel::R32(o + 0x28) : 0u; };
-    LOGI("grinder test: kill report: victim %08X (id %u) %08X killer %08X (id %u) %08X; mode %u type %u; ret %X", victim,
-         id(victim), a2, killer, id(killer), a4, kernel::R32(ctx.ecx + 0x358), kernel::R32(ctx.ecx + 0x350),
-         kernel::R32(ctx.esp));
-}
-
-// research (temporary): XBE_TRACE_STAT logs each player stat that is set (kills 0-2, frags 3, deaths 4, score 17)
-void MechAssaultGrinderTraceStat(X86Context& ctx, uint8_t*) {
-    static const bool on = std::getenv("XBE_TRACE_STAT") != nullptr;
-    if (!on) return;
-    const uint32_t idx = kernel::R32(ctx.esp + 4), val = kernel::R32(ctx.esp + 8);
-    if (idx > 24 || (idx >= 6 && idx <= 17)) return;
-    static int logged = 0;
-    if (logged >= 80) return;
-    logged++;
-    std::string chain;
-    char buf[16];
-    int found = 0;
-    for (uint32_t sp = ctx.esp; sp < ctx.esp + 0x300 && found < 12; sp += 4) {
-        if (!mem::IsCommitted(sp)) break;
-        const uint32_t v = kernel::R32(sp);
-        if (v > 0x11000 && v < 0x258000) {
-            std::snprintf(buf, sizeof buf, " %X", v);
-            chain += buf;
-            found++;
-        }
-    }
-    LOGI("grinder test: stat %08X [%u] = %u (was %u); stack%s", ctx.ecx, idx, val, kernel::R32(ctx.ecx + 4 + idx * 4),
-         chain.c_str());
 }
 
 namespace mechassault {

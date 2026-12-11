@@ -284,61 +284,39 @@ call = "MechAssaultProfileLoaded"
 at = 0x8B7C9
 call = "MechAssaultProfileSaving"
 
-# Research, test only (research/grinder-net): Grinder (game type 6) in System Link's and Online Play's New Game list
-# with XBE_TEST_GRINDER_NET=1. The list (0x93A30) leaves type 6 out unless the session mode (0x1CB280() +0x35C) is 2,
-# Local Xbox; on_true goes past the check (src/game/grinder_net.cpp)
+# Grinder over System Link and Online Play (src/game/grinder_net.cpp). The New Game list (0x93A30) leaves Grinder,
+# game type 6, out unless the session is Local Xbox (mode 2); on_true goes past the check, so it is offered there too
 [[hook]]
 at = 0x93A4D
 call = "MechAssaultGrinderNetGate"
 on_true = 0x93A52
 
-# Research, test only: the AI behaviours' shared update (0x1A57D0, slot 6 of seven behaviour vtables at 0x33510C...)
-# reads its 'Mech at +0x20 without a check; on a joining PC a 'Mech the host's spawner made (message 21, handled at
-# 0x1D0E70) has behaviours with none, and the joiner crashed there (2026-12-11). With XBE_TEST_GRINDER_NET set, a
-# behaviour without its 'Mech leaves at once, as the update does for a 'Mech it skips (0x1A58C1)
+# The AI behaviours' shared update (0x1A57D0) reads its 'Mech (+0x20) without a check: a behaviour without one skips
+# its update (on_true 0x1A58C1), as the update does for a 'Mech it passes over. A safety net for networked Grinder,
+# whose half-made enemy clones crashed the joining PCs here before the paint fix below
 [[hook]]
 at = 0x1A57E0
 call = "MechAssaultGrinderAiGuard"
 on_true = 0x1A58C1
 
-# Research (research/grinder-net): the state message's handler (0x1CF1D0) takes a 'Mech that is no player's by its id
-# and first drops it from this PC's send list (0x1CF310 -> 0xCE820 -> 0x1C9CA0), so the host, which gets its own
-# state messages back, stopped sending each of Grinder's enemies after their first update and the other PCs never saw
-# them move (2026-12-11). With XBE_TEST_GRINDER_NET set, a state for an object this PC runs itself (neither another
-# PC's, 0x20000, nor a puppet, 0x10000) is left alone
+# The state message's handler (0x1CF1D0) drops a non-player object from this PC's send list (0x1CF310 -> 0xCE820);
+# the host gets its own state messages back, so it stopped sending Grinder's enemies after one update. In a networked
+# Grinder a state for an object this PC runs itself is left alone (on_true 0x1CF6F1 leaves the handler)
 [[hook]]
 at = 0x1CF309
 call = "MechAssaultGrinderOwnState"
 on_true = 0x1CF6F1
 
-# Research (research/grinder-net): the spawn message's handler clones the host's new enemy from the same template,
-# but skips one step the host's spawner (0x12A4AD) takes: copying the template's paint scheme (+0x9B0, e.g. "MP08")
-# to the clone. Without it the clone looks for a model the level never loaded ("uller.node" for "uller_low_MP08.node"),
-# its init fails, and it stays hidden and half made. With XBE_TEST_GRINDER_NET set, the step is taken here
-# (edi the template, esi the clone, before the clone's init at 0x1D0F14)
+# The spawn message's handler (0x1D0E70) clones the host's new enemy but skips the host spawner's step at 0x12A4AD:
+# copying the template's paint scheme (+0x9B0), which names the model the level loaded. Taken here before the clone's
+# init (edi the template, esi the clone)
 [[hook]]
 at = 0x1D0F14
 call = "MechAssaultGrinderSpawnPaint"
 
-# Grinder over the network (test-only, XBE_TEST_GRINDER_NET): the kill message's handler (0x1D1660, message 24) does
-# nothing when the one killed isn't a player. One console credits a Grinder enemy's kill to the killer in the kill
-# report itself (0x1CA244, only in session mode 2), so over the network nobody did: this gives the killer the enemy
-# kill (stat 2) on every PC that gets the message (ebp the victim's player, ebx the killer's, edi the message)
+# The kill message's handler (0x1D1660, message 24) does nothing when the one killed isn't a player; only one console
+# credits a Grinder enemy's kill (in the kill report, 0x1CA244). In a networked Grinder the killer gets it here on every
+# PC (ebp the victim's player, ebx the killer's, edi the message)
 [[hook]]
 at = 0x1D16AB
 call = "MechAssaultGrinderKillCredit"
-
-# Research (temporary): who reports a kill (net interface +0x28, 0x1CA1C0: victim, ?, killer, ?)
-[[hook]]
-at = 0x1CA1C0
-call = "MechAssaultGrinderTraceKill"
-
-# Research (temporary): log stat changes (player stats 0x10EC90: this, index, value)
-[[hook]]
-at = 0x10EC90
-call = "MechAssaultGrinderTraceStat"
-
-# Research (temporary): a 'Mech's destructor (vtable +4, 0x102770), to see on each PC what removes an enemy
-[[hook]]
-at = 0x102770
-call = "MechAssaultGrinderTraceGone"

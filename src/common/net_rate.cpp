@@ -42,9 +42,10 @@ constexpr float kGameInterval = 0.2f;
 // the intervals this may have written (the rate, or a test's)
 constexpr float kIntervals[] = {1.0f / 5, 1.0f / 10, 1.0f / 20, 1.0f / 30, 10.0f};
 
-// research/grinder-net (XBE_TEST_GRINDER_NET): Grinder's host also sends its enemies. Its 60 templates (flag 0x10,
-// switched off: the spawners clone them and they never move) go every 10 s instead of 20 times a second, and the
-// enemies the spawners made (local ids, from 0x80000000) 10 times a second, twice the game's own beat
+// a networked Grinder (src/game/grinder_net.cpp): the host also sends its enemies. The level's 60 templates (flag
+// 0x10, switched off: the spawners clone them and they never move) go every 10 s instead of 20 times a second, and the
+// enemies the spawners made (local ids, from 0x80000000) 10 times a second, twice the game's own beat: about 1.4 KB/s
+// to each player instead of 36
 constexpr float kIdleInterval = 10.0f, kEnemyInterval = 1.0f / 10;
 
 float F32(uint32_t va) {
@@ -84,8 +85,7 @@ bool Position(uint32_t obj, float* xyz) {
 struct Followed {
     uint32_t obj, vtable;
 };
-// research/grinder-net: 128 (Grinder's enemies are networked objects too), logged every XBE_NETPOS_EVERY ms of game
-// time when set
+// 128 (Grinder's enemies are networked objects too), logged every XBE_NETPOS_EVERY ms of game time when set
 constexpr int kMaxFollowed = 128;
 Followed g_followed[kMaxFollowed];
 int g_follow_count = 0;
@@ -140,7 +140,8 @@ uint32_t Rate() {
 
 }  // namespace
 
-void GrinderCensus(uint32_t clock_ms);  // research/grinder-net, src/game/grinder_net.cpp
+void GrinderCensus(uint32_t clock_ms);  // XBE_MECHPOS, src/game/grinder_net.cpp
+bool GrinderNetGame();                  // src/game/grinder_net.cpp
 
 void NetRate() {
     const GameRelease& r = Current();
@@ -152,8 +153,8 @@ void NetRate() {
     const uint32_t hz = Rate();
     const float want = 1.0f / float(hz);
     static const bool log_pos = std::getenv("XBE_NETPOS") != nullptr;
-    static const bool grinder = std::getenv("XBE_TEST_GRINDER_NET") != nullptr;
     static uint32_t logged_hz = 0;
+    const bool grinder = Rev1() && GrinderNetGame();
     for (uint32_t at = begin; at < end; at += 4) {
         const uint32_t holder = kernel::R32(at);
         if (!holder) continue;

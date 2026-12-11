@@ -31,6 +31,10 @@ Even so, someone you let in can still send data that makes the game stop with an
 
 Windows Firewall may ask to allow MechAssault the first time you host or join. Xbox Live no longer exists, so it stays greyed out.
 
+## Grinder together
+
+On the Xbox, Grinder (fighting waves of enemy 'Mechs together) could only be played by two players on one console. In this port you can also host it from **System Link** or **Online Play**, for up to 4 players. It is the first game type in the host's New Game list. The host's PC runs the waves and every enemy, and sends them to the others, so the host needs the steadiest connection. Every player needs this version: an older copy that joins a Grinder game will stop with an error.
+
 ## Smoother 'Mechs
 
 The Xbox sent each 'Mech's movement to the other players 5 times a second. This port sends it 20 times a second, so the other 'Mechs and their shots show up about 150 ms sooner. It's always on, and it still plays with older copies of the port that send 5 times a second.
