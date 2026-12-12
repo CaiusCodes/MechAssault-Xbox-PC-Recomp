@@ -41,7 +41,7 @@ bool AnswerSearch(const uint8_t* search, int size, uint32_t host, std::vector<ui
 extern uint32_t g_draw_distance;
 extern bool g_unlock_campaign;  // src/game/campaign.cpp
 extern bool g_any_mech;         // src/game/any_mech.cpp
-extern bool g_infinite_health, g_infinite_ammo, g_upgraded_weapons, g_instant_charge;  // src/game/cheats.cpp
+extern bool g_infinite_health, g_infinite_ammo, g_upgraded_weapons, g_instant_charge, g_no_cooldown;  // src/game/cheats.cpp
 bool CheatsOff();  // a multiplayer game is being played: no cheat acts (src/game/cheats.cpp)
 void UpdatePrompts();          // src/game/prompts.cpp
 void RecordPad(const input::Pad& pad);  // src/common/bug_state.cpp
@@ -132,7 +132,7 @@ void GamePage();
 void CheatsPage();
 
 // the F1 menu's game tabs: Controls, Gameplay (field of view, language, downloadable content), then Cheats (the
-// campaign unlock, any 'Mech, health, ammo, weapons)
+// campaign unlock, any 'Mech, health, ammo, weapons, cooldown)
 void GameMenu() {
     mechassault::MouseMenu();
     if (app::MenuPage("Graphics")) {
@@ -164,8 +164,8 @@ void GamePage() {
     DlcRow();
 }
 
-// j 2026-12-11: the campaign unlock and any 'Mech on a page of their own; j 2026-12-12: four more, and no cheat in a
-// multiplayer game: the page greys out while one is played (the four never act in one, src/game/cheats.cpp; the
+// j 2026-12-11: the campaign unlock and any 'Mech on a page of their own; j 2026-12-12: five more, and no cheat in a
+// multiplayer game: the page greys out while one is played (the five never act in one, src/game/cheats.cpp; the
 // unlock and any 'Mech only touch the campaign's menus)
 void CheatsPage() {
     const bool off = mechassault::CheatsOff();
@@ -195,6 +195,10 @@ void CheatsPage() {
     if (app::Toggle("##charge", mechassault::g_instant_charge)) app::Save();
     app::Hint("A weapon you hold fire to charge is fully charged at once. Campaign missions only, never in "
               "multiplayer.");
+    app::Row("No weapon cooldown");
+    if (app::Toggle("##cooldown", mechassault::g_no_cooldown)) app::Save();
+    app::Hint("Your weapons fire again at once, with no wait between shots, and never overheat. Campaign missions only, "
+              "never in multiplayer.");
     if (off) ImGui::EndDisabled();
 }
 
@@ -251,7 +255,8 @@ const app::GameInfo app::kGame = {
                 {"infinite_health", &mechassault::g_infinite_health, nullptr},
                 {"infinite_ammo", &mechassault::g_infinite_ammo, nullptr},
                 {"upgraded_weapons", &mechassault::g_upgraded_weapons, nullptr},
-                {"instant_charge", &mechassault::g_instant_charge, nullptr}},
+                {"instant_charge", &mechassault::g_instant_charge, nullptr},
+                {"no_cooldown", &mechassault::g_no_cooldown, nullptr}},
     .load = mechassault::LoadBindings,  // [bindings]: keys and mouse buttons (src/common/keyboard_pad.cpp)
     .save = mechassault::SaveBindings,
     .init = nullptr,

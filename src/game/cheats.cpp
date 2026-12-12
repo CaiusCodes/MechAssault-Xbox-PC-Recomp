@@ -1,5 +1,5 @@
-// mechassault-recomp: four more cheats in F1 > Cheats (j 2026-12-12): infinite health, infinite ammo, upgraded weapons
-// and instant weapon charge, for player 1's 'Mech (the pilot's +0x10) in campaign missions only, never in a
+// mechassault-recomp: five more cheats in F1 > Cheats (j 2026-12-12): infinite health, infinite ammo, upgraded weapons,
+// instant weapon charge and no weapon cooldown, for player 1's 'Mech (the pilot's +0x10) in campaign missions only, never in a
 // multiplayer game (j: "no cheats can be enabled in multiplayer"): not in Local, LAN or online games. Rev 1 only: the
 // hooks are in its config (config/mechassault.toml). Each one takes a step the game itself has:
 //
@@ -20,6 +20,13 @@
 // - A chargeable barrel (+0x9D) charges while fire is held (0x116400): elapsed seconds since the charge began (+0xA4)
 //   times its rate (+0xA0, percent a second), at most 100, into +0xA8. Instant weapon charge makes that 100 for a barrel
 //   whose owner (+0x98, an id) is player 1's 'Mech (+0x28).
+// - A barrel fires again only once the game's clock ([0x38D750], milliseconds) is more than its wait (+0x140, or +0x14C
+//   in its other mode, times a factor) past its last shot (+0x144): the fire (0x1175A0, 0x11742D) and the HUD's and
+//   the 'Mech's readiness (0x115A12, 0x11607B, 0x1179CA) all take the difference unsigned. No weapon cooldown puts each
+//   of the 'Mech's barrels' last shot far back (2^30 ms) every update, so the next one goes as soon as fire is pressed
+//   or, for a weapon that fires while held, every frame; turned off, the next shot sets it again. A shot also adds to
+//   the 'Mech's heat (0x115050, +0x59C; the HUD's left bar), and a weapon that heats (barrel +0x9C) can't fire while
+//   it is at its most (+0x594, 0x115FF0), so no weapon cooldown also keeps the heat at 0 with the 'Mech's own setter.
 //
 // The game's level setup ([0x3B3B00], made by 0xF0F90) names the level being played at +0 (a C string): a campaign
 // mission's is \Missions\<name>.wdf, a multiplayer arena's (Local, LAN, online, Grinder) is not. It also has +0x91
@@ -42,11 +49,14 @@ bool g_infinite_health = false;   // settings.toml infinite_health
 bool g_infinite_ammo = false;     // infinite_ammo
 bool g_upgraded_weapons = false;  // upgraded_weapons
 bool g_instant_charge = false;    // instant_charge
+bool g_no_cooldown = false;       // no_cooldown
 bool CheatsOff();
 }  // namespace mechassault
 
 namespace {
 constexpr uint32_t kGameState = 0x3B3B00;  // 0xF0F90's object; +0x91 a networked game
+constexpr uint32_t kClock = 0x38D750;      // the game's clock (ms) the barrels time their shots by
+constexpr uint32_t kSetHeat = 0xFABD0;     // 'Mech: set its heat (thiscall, a float; clamped to its most, +0x594)
 constexpr uint32_t kRefill = 0xCD8D0;      // loadout: refill a fire class's ammo (thiscall, the class)
 constexpr uint32_t kUpgradeTo = 0xF52E0;   // 'Mech: upgrade the three ammo classes to a level (thiscall, 0 to 2)
 constexpr uint32_t kSelectWeapon = 0xF4C70;  // 'Mech: choose a fire class's weapon, +0x104, and tell the HUD (thiscall)
@@ -148,7 +158,7 @@ void LogLoadout(uint32_t mech, uint32_t loadout) {
 // the 'Mech's update (MAMech vtable 0x31FCA0 slot 7, 0xFF580), at its start: ecx the 'Mech
 void MechAssaultCheats(X86Context& ctx, uint8_t*) {
     using namespace mechassault;
-    const bool any = g_infinite_health || g_infinite_ammo || g_upgraded_weapons || g_instant_charge;
+    const bool any = g_infinite_health || g_infinite_ammo || g_upgraded_weapons || g_instant_charge || g_no_cooldown;
     if (!any && !g_invulnerable && !Log()) return;
     const uint32_t mech = ctx.ecx;
     if (!mech || mech != PlayerMech()) return;
@@ -188,12 +198,29 @@ void MechAssaultCheats(X86Context& ctx, uint8_t*) {
                 len += std::snprintf(ammo + len, sizeof ammo - len, " %u:%d/%d", cls, int32_t(kernel::R32(bar + 0x128)),
                                      int32_t(kernel::R32(bar + 0x124)));
             }
-            LOGR("cheats: t %u hp %d/%d invulnerable %u levels %06X off %d ammo%s", now, hp, most,
+            const uint32_t heat = Readable(mech + 0x590, 0x14) ? kernel::R32(mech + 0x5A0) : 0;  // the HUD's percent
+            LOGR("cheats: t %u hp %d/%d heat %u%% invulnerable %u levels %06X off %d ammo%s", now, hp, most, heat,
                  kernel::G<uint8_t>(mech + 0x94), Levels(loadout), off ? 1 : 0, ammo);
         }
     }
     if (off) return;
     const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;
+    if (g_no_cooldown) {
+        // each weapon group's barrel (the list at +0x10, next +0xC, barrel +0x10) that is this 'Mech's (+0x98 its id)
+        const uint32_t long_ago = kernel::R32(kClock) - 0x40000000u, id = kernel::R32(mech + 0x28);
+        int n = 0;
+        for (uint32_t g = kernel::R32(loadout + 0x10); Readable(g, 0xB4) && n < 40; g = kernel::R32(g + 0xC), n++) {
+            const uint32_t bar = kernel::R32(g + 0x10);
+            if (Readable(bar, 0x150) && kernel::R32(bar + 0x98) == id) kernel::W32(bar + 0x144, long_ago);
+        }
+        // and no heat: the 'Mech's own setter, as its cooling calls it each update (+0x59C the heat, a float; +0x5A0
+        // the HUD's percent), then its heat effect (+0x1C8, 0 at the setter's threshold, which it leaves below that)
+        if (Readable(mech + 0x590, 0x14) && kernel::R32(mech + 0x59C) != 0) {
+            ctx.ecx = mech;
+            kernel::CallGuest(ctx, kSetHeat, {0});
+            kernel::W32(mech + 0x1C8, 0);
+        }
+    }
     if (g_upgraded_weapons) {
         const uint32_t before = Levels(loadout);
         bool below = false;

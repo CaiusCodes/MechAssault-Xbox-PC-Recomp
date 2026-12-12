@@ -275,7 +275,7 @@ call = "MechAssaultTwistSnap"
 at = 0xFF49B
 call = "MechAssaultLegTurnDone"
 
-# F1 > Cheats' infinite health, infinite ammo and upgraded weapons for player 1's 'Mech (src/game/cheats.cpp): the start
+# F1 > Cheats' infinite health, infinite ammo, upgraded weapons and no weapon cooldown for player 1's 'Mech (src/game/cheats.cpp): the start
 # of the 'Mech's update (MAMech slot 7), ecx the 'Mech
 [[hook]]
 at = 0xFF580
