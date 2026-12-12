@@ -275,6 +275,18 @@ call = "MechAssaultTwistSnap"
 at = 0xFF49B
 call = "MechAssaultLegTurnDone"
 
+# F1 > Cheats' infinite health, infinite ammo and upgraded weapons for player 1's 'Mech (src/game/cheats.cpp): the start
+# of the 'Mech's update (MAMech slot 7), ecx the 'Mech
+[[hook]]
+at = 0xFF580
+call = "MechAssaultCheats"
+
+# Instant weapon charge (src/game/cheats.cpp): a chargeable barrel's charge percent, after the __ftol that makes it
+# (eax) and before it is stored into the barrel's +0xA8 (esi the barrel)
+[[hook]]
+at = 0x1164C4
+call = "MechAssaultInstantCharge"
+
 # Invert Y Axis starts Off for a new profile, so a controller's right stick up looks up (src/game/invert_y.cpp):
 # just after each of player 1's default stores of 1 to it (0x3B2114)
 [[hook]]

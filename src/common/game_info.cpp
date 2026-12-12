@@ -41,6 +41,7 @@ bool AnswerSearch(const uint8_t* search, int size, uint32_t host, std::vector<ui
 extern uint32_t g_draw_distance;
 extern bool g_unlock_campaign;  // src/game/campaign.cpp
 extern bool g_any_mech;         // src/game/any_mech.cpp
+extern bool g_infinite_health, g_infinite_ammo, g_upgraded_weapons, g_instant_charge;  // src/game/cheats.cpp
 void UpdatePrompts();          // src/game/prompts.cpp
 void RecordPad(const input::Pad& pad);  // src/common/bug_state.cpp
 std::vector<std::string> BugState();
@@ -130,7 +131,7 @@ void GamePage();
 void CheatsPage();
 
 // the F1 menu's game tabs: Controls, Gameplay (field of view, language, downloadable content), then Cheats (the
-// campaign unlock, any 'Mech)
+// campaign unlock, any 'Mech, health, ammo, weapons)
 void GameMenu() {
     mechassault::MouseMenu();
     if (app::MenuPage("Graphics")) {
@@ -172,6 +173,20 @@ void CheatsPage() {
     if (app::Toggle("##anymech", mechassault::g_any_mech)) app::Save();
     app::Hint("Select 'Mech before a mission offers every 'Mech, after the mission's own, from the next time it opens. "
               "One from outside the mission wears its multiplayer colours and loads a little longer.");
+    // j 2026-12-12: four more, for player 1's 'Mech and never in a LAN or online game (src/game/cheats.cpp)
+    app::Row("Infinite health");
+    if (app::Toggle("##health", mechassault::g_infinite_health)) app::Save();
+    app::Hint("Your 'Mech takes no damage. Not in LAN or online games.");
+    app::Row("Infinite ammo");
+    if (app::Toggle("##ammo", mechassault::g_infinite_ammo)) app::Save();
+    app::Hint("Your weapons never run out. Not in LAN or online games.");
+    app::Row("Upgraded weapons");
+    if (app::Toggle("##upgrade", mechassault::g_upgraded_weapons)) app::Save();
+    app::Hint("Your weapons go straight to their top level, as if you had picked up every upgrade. Turning it off keeps "
+              "them until your next 'Mech. Not in LAN or online games.");
+    app::Row("Instant weapon charge");
+    if (app::Toggle("##charge", mechassault::g_instant_charge)) app::Save();
+    app::Hint("A weapon you hold fire to charge is fully charged at once. Not in LAN or online games.");
 }
 
 // keyboard and mouse buttons (rebindable), then a test script's presses when XBE_PAD_SCRIPT is set
@@ -222,7 +237,12 @@ const app::GameInfo app::kGame = {
                 {"fov_percent", nullptr, &mechassault::g_fov_percent},  // field of view, 80-130
                 {"draw_distance", nullptr, &mechassault::g_draw_distance},  // percent of the game's, 100-300
                 {"unlock_campaign", &mechassault::g_unlock_campaign, nullptr},
-                {"any_mech", &mechassault::g_any_mech, nullptr}},  // every 'Mech in Select 'Mech (src/game/any_mech.cpp)
+                {"any_mech", &mechassault::g_any_mech, nullptr},  // every 'Mech in Select 'Mech (src/game/any_mech.cpp)
+                // F1 > Cheats for player 1's 'Mech (src/game/cheats.cpp)
+                {"infinite_health", &mechassault::g_infinite_health, nullptr},
+                {"infinite_ammo", &mechassault::g_infinite_ammo, nullptr},
+                {"upgraded_weapons", &mechassault::g_upgraded_weapons, nullptr},
+                {"instant_charge", &mechassault::g_instant_charge, nullptr}},
     .load = mechassault::LoadBindings,  // [bindings]: keys and mouse buttons (src/common/keyboard_pad.cpp)
     .save = mechassault::SaveBindings,
     .init = nullptr,

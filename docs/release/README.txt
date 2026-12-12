@@ -34,7 +34,9 @@ Render scale 1x is the Xbox's own 640x480; 2x, 3x and 4x draw at 2, 3 or 4 times
 as many pixels as the picture gets on your screen (at most 2x on integrated graphics). When the picture is shown
 larger than it is rendered, FSR 1 upscales it (or plain bilinear, your choice). Anti-aliasing (FXAA or SMAA),
 anisotropic filtering, sharpening, texture sharpness, upscaling, FSR sharpening and draw distance are in F1 > Graphics;
-brightness in F1 > Display; field of view and language in F1 > Game; the campaign unlock and any 'Mech in F1 > Cheats.
+brightness in F1 > Display; field of view and language in F1 > Game; the campaign unlock, any 'Mech, infinite health,
+infinite ammo, upgraded weapons and instant weapon charge in F1 > Cheats (the last four never act in LAN or online
+games).
 Every setting applies at once, without a restart.
 Widescreen (16:9, 21:9 and wider): the game shows more at the sides, nothing stretched or missing; the radar and weapon gauges
 move out to the screen's edges, menus and movies stay 4:3 in the middle. F1 > Display > Aspect ratio can switch back
