@@ -11,6 +11,24 @@ project(game LANGUAGES C CXX)
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 
+# mechassault-recomp: no build machine's folders in the released files. __FILE__, assertion texts and the lambda names in
+# __PRETTY_FUNCTION__ name a source by its place in the source tree, the build tree or a dependency's own folder instead
+# of its full path (libdatachannel's put the builder's user folder into the first v0.8 executable). Set here, before the
+# SDK's and Online Play's dependencies are added, so their folders inherit it.
+if(CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+    set(prefix_maps "${CMAKE_BINARY_DIR}=build" "${CMAKE_SOURCE_DIR}=.")
+    get_cmake_property(cache_vars CACHE_VARIABLES)
+    foreach(var IN LISTS cache_vars)
+        if(var MATCHES "^FETCHCONTENT_SOURCE_DIR_(.+)$" AND ${var})
+            string(TOLOWER "${CMAKE_MATCH_1}" dep)
+            list(APPEND prefix_maps "${${var}}=_deps/${dep}-src")
+        endif()
+    endforeach()
+    foreach(map IN LISTS prefix_maps)
+        add_compile_options("$<$<COMPILE_LANGUAGE:C,CXX>:-ffile-prefix-map=${map}>")
+    endforeach()
+endif()
+
 # the SDK: sdk/ here, two folders up inside the SDK's templates, a checkout beside this repository, else downloaded
 if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/sdk/cmake/XbeRecomp.cmake)
     set(SDK ${CMAKE_CURRENT_SOURCE_DIR}/sdk)

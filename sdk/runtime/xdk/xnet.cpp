@@ -382,7 +382,7 @@ uint32_t LocalFor(uint32_t dest) {
     SOCKET s = ::socket(AF_INET, SOCK_DGRAM, IPPROTO_UDP);
     if (s != INVALID_SOCKET) {
         if (dest == INADDR_BROADCAST) {
-            BOOL on = TRUE;
+            int on = 1;  // BOOL on Windows; the native Linux build has no TRUE
             ::setsockopt(s, SOL_SOCKET, SO_BROADCAST, reinterpret_cast<const char*>(&on), sizeof(on));
         }
         sockaddr_in to{};
