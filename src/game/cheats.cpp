@@ -1,5 +1,6 @@
 // mechassault-recomp: four more cheats in F1 > Cheats (j 2026-12-12): infinite health, infinite ammo, upgraded weapons
-// and instant weapon charge, for player 1's 'Mech (the pilot's +0x10) and never in a networked game. Rev 1 only: the
+// and instant weapon charge, for player 1's 'Mech (the pilot's +0x10) in campaign missions only, never in a
+// multiplayer game (j: "no cheats can be enabled in multiplayer"): not in Local, LAN or online games. Rev 1 only: the
 // hooks are in its config (config/mechassault.toml). Each one takes a step the game itself has:
 //
 // - The level scripts' attribute action (vtable 0x331118, its switch at 0x182680 on the modifier +0x7C) has an
@@ -20,8 +21,12 @@
 //   times its rate (+0xA0, percent a second), at most 100, into +0xA8. Instant weapon charge makes that 100 for a barrel
 //   whose owner (+0x98, an id) is player 1's 'Mech (+0x28).
 //
-// The game's state ([0x3B3B00], made by 0xF0F90) has +0x91 set in a networked game (the spawner and the barrels test it
-// before they send); no cheat acts then, and infinite health's flag comes off. XBE_CHEATLOG=1 logs what each does.
+// The game's level setup ([0x3B3B00], made by 0xF0F90) names the level being played at +0 (a C string): a campaign
+// mission's is \Missions\<name>.wdf, a multiplayer arena's (Local, LAN, online, Grinder) is not. It also has +0x91
+// set in a networked game (the spawner and the barrels test it before they send). No cheat acts unless the level is a
+// campaign mission's and the game is not networked; infinite health's flag comes off then, and F1 > Cheats greys out
+// its rows (CheatsOff). XBE_CHEATLOG=1 logs what each does.
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -37,6 +42,7 @@ bool g_infinite_health = false;   // settings.toml infinite_health
 bool g_infinite_ammo = false;     // infinite_ammo
 bool g_upgraded_weapons = false;  // upgraded_weapons
 bool g_instant_charge = false;    // instant_charge
+bool CheatsOff();
 }  // namespace mechassault
 
 namespace {
@@ -74,6 +80,35 @@ bool Networked() {
     return kernel::G<uint8_t>(state + 0x91) != 0;
 }
 
+// the level's name (the setup's +0), its first n characters at most, or "" before there is one
+void LevelName(char* out, uint32_t n) {
+    out[0] = 0;
+    const uint32_t state = kernel::R32(kGameState);
+    if (!Readable(state, 4)) return;
+    const uint32_t name = kernel::R32(state);
+    uint32_t i = 0;
+    for (; i + 1 < n && Readable(name + i, 1); i++) {
+        const char c = static_cast<char>(kernel::G<uint8_t>(name + i));
+        if (!c) break;
+        out[i] = c;
+    }
+    out[i] = 0;
+}
+
+// a campaign mission's level: \Missions\... (or Missions\...), not a multiplayer arena's
+bool CampaignLevel() {
+    char name[16];
+    LevelName(name, sizeof(name));
+    const char* p = name[0] == '\\' ? name + 1 : name;
+    static const char kMissions[] = "missions\\";
+    for (int i = 0; kMissions[i]; i++)
+        if (std::tolower(static_cast<unsigned char>(p[i])) != kMissions[i]) return false;
+    return true;
+}
+
+// no cheat acts in a multiplayer game (Local, LAN, online, Grinder) or before a campaign mission's level
+bool Off() { return Networked() || !CampaignLevel(); }
+
 uint32_t g_invulnerable = 0;  // the 'Mech this file made invulnerable, to clear when the cheat goes off
 uint32_t g_tried_mech = 0, g_tried_levels = 0;  // the upgrade last asked for: its 'Mech and the levels it left
 
@@ -90,8 +125,10 @@ void LogLoadout(uint32_t mech, uint32_t loadout) {
     static uint32_t logged = 0;
     if (logged == mech) return;
     logged = mech;
-    LOGR("cheats: player 1's 'Mech %08X id %u, loadout %08X levels %06X, networked %d", mech, kernel::R32(mech + 0x28),
-         loadout, Levels(loadout), Networked() ? 1 : 0);
+    char level[96];
+    LevelName(level, sizeof(level));
+    LOGR("cheats: player 1's 'Mech %08X id %u, loadout %08X levels %06X, level \"%s\" (campaign %d), networked %d", mech,
+         kernel::R32(mech + 0x28), loadout, Levels(loadout), level, CampaignLevel() ? 1 : 0, Networked() ? 1 : 0);
     int n = 0;
     for (uint32_t g = kernel::R32(loadout + 0x10); Readable(g, 0xB4) && n < 40; g = kernel::R32(g + 0xC), n++) {
         const uint32_t b = kernel::R32(g + 0x10);
@@ -115,9 +152,9 @@ void MechAssaultCheats(X86Context& ctx, uint8_t*) {
     if (!any && !g_invulnerable && !Log()) return;
     const uint32_t mech = ctx.ecx;
     if (!mech || mech != PlayerMech()) return;
-    const bool net = Networked();
+    const bool off = Off();
 
-    if (g_infinite_health && !net) {
+    if (g_infinite_health && !off) {
         if (g_invulnerable != mech && Log()) LOGR("cheats: infinite health on for %08X", mech);
         kernel::G<uint8_t>(mech + 0x94) = 1;
         g_invulnerable = mech;
@@ -151,11 +188,11 @@ void MechAssaultCheats(X86Context& ctx, uint8_t*) {
                 len += std::snprintf(ammo + len, sizeof ammo - len, " %u:%d/%d", cls, int32_t(kernel::R32(bar + 0x128)),
                                      int32_t(kernel::R32(bar + 0x124)));
             }
-            LOGR("cheats: t %u hp %d/%d invulnerable %u levels %06X networked %d ammo%s", now, hp, most,
-                 kernel::G<uint8_t>(mech + 0x94), Levels(loadout), net ? 1 : 0, ammo);
+            LOGR("cheats: t %u hp %d/%d invulnerable %u levels %06X off %d ammo%s", now, hp, most,
+                 kernel::G<uint8_t>(mech + 0x94), Levels(loadout), off ? 1 : 0, ammo);
         }
     }
-    if (net) return;
+    if (off) return;
     const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;
     if (g_upgraded_weapons) {
         const uint32_t before = Levels(loadout);
@@ -187,11 +224,14 @@ void MechAssaultCheats(X86Context& ctx, uint8_t*) {
     ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx;
 }
 
+// F1 > Cheats greys out while player 1 plays a 'Mech where no cheat acts (a multiplayer game)
+bool mechassault::CheatsOff() { return PlayerMech() && Off(); }
+
 // the charge's percent (0x1164C4, after the __ftol: eax the percent, esi the barrel), stored next into +0xA8
 void MechAssaultInstantCharge(X86Context& ctx, uint8_t*) {
     if (!mechassault::g_instant_charge) return;
     const uint32_t mech = PlayerMech();
-    if (!mech || kernel::R32(ctx.esi + 0x98) != kernel::R32(mech + 0x28) || Networked()) return;
+    if (!mech || kernel::R32(ctx.esi + 0x98) != kernel::R32(mech + 0x28) || Off()) return;
     if (Log() && ctx.eax != 100) {
         static uint32_t logged = 0;
         if (logged != ctx.esi) LOGR("cheats: instant charge, barrel %08X at %u%%", ctx.esi, ctx.eax);

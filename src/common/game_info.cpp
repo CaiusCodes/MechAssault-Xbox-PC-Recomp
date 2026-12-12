@@ -42,6 +42,7 @@ extern uint32_t g_draw_distance;
 extern bool g_unlock_campaign;  // src/game/campaign.cpp
 extern bool g_any_mech;         // src/game/any_mech.cpp
 extern bool g_infinite_health, g_infinite_ammo, g_upgraded_weapons, g_instant_charge;  // src/game/cheats.cpp
+bool CheatsOff();  // a multiplayer game is being played: no cheat acts (src/game/cheats.cpp)
 void UpdatePrompts();          // src/game/prompts.cpp
 void RecordPad(const input::Pad& pad);  // src/common/bug_state.cpp
 std::vector<std::string> BugState();
@@ -163,8 +164,15 @@ void GamePage() {
     DlcRow();
 }
 
-// j 2026-12-11: the campaign unlock and any 'Mech on a page of their own
+// j 2026-12-11: the campaign unlock and any 'Mech on a page of their own; j 2026-12-12: four more, and no cheat in a
+// multiplayer game: the page greys out while one is played (the four never act in one, src/game/cheats.cpp; the
+// unlock and any 'Mech only touch the campaign's menus)
 void CheatsPage() {
+    const bool off = mechassault::CheatsOff();
+    if (off) {
+        app::Heading("Cheats are off in multiplayer games");
+        ImGui::BeginDisabled();
+    }
     app::Row("Unlock whole campaign");
     if (app::Toggle("##unlock", mechassault::g_unlock_campaign)) app::Save();
     app::Hint("Every mission and movie in the campaign's Select Mission, from the next visit to it. It is saved in your "
@@ -173,20 +181,21 @@ void CheatsPage() {
     if (app::Toggle("##anymech", mechassault::g_any_mech)) app::Save();
     app::Hint("Select 'Mech before a mission offers every 'Mech, after the mission's own, from the next time it opens. "
               "One from outside the mission wears its multiplayer colours and loads a little longer.");
-    // j 2026-12-12: four more, for player 1's 'Mech and never in a LAN or online game (src/game/cheats.cpp)
     app::Row("Infinite health");
     if (app::Toggle("##health", mechassault::g_infinite_health)) app::Save();
-    app::Hint("Your 'Mech takes no damage. Not in LAN or online games.");
+    app::Hint("Your 'Mech takes no damage. Campaign missions only, never in multiplayer.");
     app::Row("Infinite ammo");
     if (app::Toggle("##ammo", mechassault::g_infinite_ammo)) app::Save();
-    app::Hint("Your weapons never run out. Not in LAN or online games.");
+    app::Hint("Your weapons never run out. Campaign missions only, never in multiplayer.");
     app::Row("Upgraded weapons");
     if (app::Toggle("##upgrade", mechassault::g_upgraded_weapons)) app::Save();
     app::Hint("Your weapons go straight to their top level, as if you had picked up every upgrade. Turning it off keeps "
-              "them until your next 'Mech. Not in LAN or online games.");
+              "them until your next 'Mech. Campaign missions only, never in multiplayer.");
     app::Row("Instant weapon charge");
     if (app::Toggle("##charge", mechassault::g_instant_charge)) app::Save();
-    app::Hint("A weapon you hold fire to charge is fully charged at once. Not in LAN or online games.");
+    app::Hint("A weapon you hold fire to charge is fully charged at once. Campaign missions only, never in "
+              "multiplayer.");
+    if (off) ImGui::EndDisabled();
 }
 
 // keyboard and mouse buttons (rebindable), then a test script's presses when XBE_PAD_SCRIPT is set
