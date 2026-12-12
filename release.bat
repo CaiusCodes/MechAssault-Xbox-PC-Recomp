@@ -28,6 +28,8 @@ copy /y recomplauncher.json "%PKG%\" >nul || exit /b 1
 copy /y "%SDK%\THIRD_PARTY.txt" "%PKG%\licenses\" >nul
 copy /y "%SDK%\LICENSE" "%PKG%\licenses\XboxXBE-Recomp-LICENSE.txt" >nul
 copy /y "%SDK%\tools\LLVM-LICENSE.txt" "%PKG%\licenses\" >nul
+rem mechassault-recomp: the licences of the libraries Online Play links in (online/CMakeLists.txt writes them)
+if exist "%OUT%\licenses\*.txt" copy /y "%OUT%\licenses\*.txt" "%PKG%\licenses\" >nul
 rem the compiler without its work folder or any built game code: the first start builds the game from the player's copy
 robocopy "%OUT%\compiler" "%PKG%\resources\runtime\compiler" /e /xd work /xf *.dll *.obj *.lib *.pdb /njh /njs /nfl /ndl >nul
 if errorlevel 8 exit /b 1

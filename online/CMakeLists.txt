@@ -69,6 +69,32 @@ FetchContent_Declare(libdatachannel
 FetchContent_MakeAvailable(libdatachannel)
 set(CMAKE_C_SIMULATE_ID "${ONLINE_C_SIMULATE_ID}")
 
+# The licences of what this puts into the executable, for the release's licenses folder (release.bat and
+# tools/make_linux_release.sh copy <build>/licenses): libdatachannel and libjuice (MPL 2.0, with where their source
+# is), usrsctp (BSD), plog and nlohmann/json (MIT), Mbed TLS (Apache 2.0).
+foreach(pair
+		"${libdatachannel_SOURCE_DIR}/LICENSE|libdatachannel-LICENSE.txt"
+		"${libdatachannel_SOURCE_DIR}/deps/libjuice/LICENSE|libjuice-LICENSE.txt"
+		"${libdatachannel_SOURCE_DIR}/deps/usrsctp/LICENSE.md|usrsctp-LICENSE.txt"
+		"${libdatachannel_SOURCE_DIR}/deps/plog/LICENSE|plog-LICENSE.txt"
+		"${libdatachannel_SOURCE_DIR}/deps/json/LICENSE.MIT|nlohmann-json-LICENSE.txt"
+		"${mbedtls_SOURCE_DIR}/LICENSE|mbedtls-LICENSE.txt")
+	string(REPLACE "|" ";" pair "${pair}")
+	list(GET pair 0 from)
+	list(GET pair 1 to)
+	if(EXISTS "${from}")
+		configure_file("${from}" "${CMAKE_BINARY_DIR}/licenses/${to}" COPYONLY)
+	else()
+		message(WARNING "Online Play: ${from} is missing, so a release's licenses folder will lack it")
+	endif()
+endforeach()
+file(WRITE "${CMAKE_BINARY_DIR}/licenses/libdatachannel-SOURCE.txt"
+	"libdatachannel v0.25.0 and libjuice, in this program for Online Play, are under the Mozilla Public License 2.0\n"
+	"(libdatachannel-LICENSE.txt, libjuice-LICENSE.txt). Their source code:\n"
+	"  https://github.com/paullouisageneau/libdatachannel (tag v0.25.0; libjuice is its deps/libjuice)\n"
+	"This program's build changes one of libdatachannel's files with online/patches/libdatachannel-windows-tls-verify.patch,\n"
+	"in this program's own source code: https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp\n")
+
 # The shared library: signalling client, mesh session, the checks of what peers send.
 add_library(recomp_online STATIC
 	net/privacy.cpp

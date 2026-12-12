@@ -46,8 +46,12 @@ cp "$R/sdk/LICENSE" "$P/licenses/XboxXBE-Recomp-LICENSE.txt"
 cp "$R/sdk/tools/LLVM-LICENSE.txt" "$P/licenses/"
 [ -n "$VKD3D_PROTON_LICENSE" ] && cp "$VKD3D_PROTON_LICENSE" "$P/licenses/vkd3d-proton-LICENSE.txt"
 [ -n "$VKD3D_LICENSE" ] && cp "$VKD3D_LICENSE" "$P/licenses/vkd3d-LICENSE.txt"
-[ -f "$B/_deps/sdl3-src/LICENSE.txt" ] && cp "$B/_deps/sdl3-src/LICENSE.txt" "$P/licenses/SDL3-LICENSE.txt"
-[ -f "$B/_deps/imgui-src/LICENSE.txt" ] && cp "$B/_deps/imgui-src/LICENSE.txt" "$P/licenses/imgui-LICENSE.txt"
+# a dependency's sources: its FETCHCONTENT_SOURCE_DIR_<NAME> when the build named one, else the build's own _deps
+src_of() { local d; d=$(cache "FETCHCONTENT_SOURCE_DIR_$1"); echo "${d:-$B/_deps/$2-src}"; }
+cp "$(src_of SDL3 sdl3)/LICENSE.txt" "$P/licenses/SDL3-LICENSE.txt" || { echo "SDL3's licence missing"; exit 1; }
+cp "$(src_of IMGUI imgui)/LICENSE.txt" "$P/licenses/imgui-LICENSE.txt" || { echo "Dear ImGui's licence missing"; exit 1; }
+# Online Play's libraries' licences, when the build has them (online/CMakeLists.txt)
+if compgen -G "$B/licenses/*.txt" > /dev/null; then cp "$B"/licenses/*.txt "$P/licenses/"; fi
 chmod 755 "$P/$NAME" "$P/resources/runtime/compiler/clang" "$P/resources/runtime/compiler/ld.lld" \
     "$P/resources/runtime/compiler/xbe_recomp"
 
