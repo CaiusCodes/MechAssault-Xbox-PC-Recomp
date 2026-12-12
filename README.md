@@ -41,9 +41,9 @@ Free and open-source.
 ### Multiplayer & Extras
 
 - **Split-screen:** two players on one PC, the second with a controller
-- **LAN / Virtual LAN** (the Xbox's System Link): over a home network, or online with a virtual LAN or direct address ([how to play online](docs/multiplayer.md)), each 'Mech's movement sent 20 times a second instead of 5
-- **Grinder online:** the co-op mode against waves of enemy 'Mechs, now also over LAN / Virtual LAN, for up to 4 players
-- **Cheats (F1 > Cheats):** unlock the whole campaign, every mission and movie playable from Select Mission; any 'Mech in campaign missions, all 21 in Select 'Mech (Rev 1); infinite health, infinite ammo, upgraded weapons (every weapon at its top level), instant weapon charge and no weapon cooldown for your 'Mech in campaign missions (Rev 1). No cheat works in multiplayer: the page greys out in a Local, LAN or online game
+- **LAN / Virtual LAN** (the Xbox's System Link): over a home network, or online with a virtual LAN (Radmin VPN, ZeroTier, Hamachi: no settings needed) or direct address ([how to play online](docs/multiplayer.md)); 'Mechs update 20 times a second instead of 5
+- **Grinder for up to 4 players:** the co-op mode against waves of enemy 'Mechs, now over LAN / Virtual LAN too
+- **Cheats (F1 > Cheats):** unlock the whole campaign, any 'Mech in missions, infinite health and ammo, upgraded weapons, instant weapon charge and no weapon cooldown. Campaign only, never in multiplayer
 - **Three languages:** text and speech in English, Français and Deutsch
 - **Downloadable content:** import the multiplayer maps, 'Mechs and game types you downloaded on your own Xbox, from setup or F1 > Game (none is included)
 
@@ -118,6 +118,7 @@ Use **F1 → Check for updates**. The update installs in a click and keeps your 
 - Not every campaign mission has been played through on this version yet.
 - The Linux version has mostly been tested on the Steam Deck, and its menus show controller prompts only.
 - LAN / Virtual LAN only finds games hosted with the same version of this port.
+- Online Play (joining by code, without a virtual LAN) is greyed out until a later update.
 - Windows SmartScreen or your antivirus may warn about the unsigned executable; `ANTIVIRUS.txt` in the folder explains how to allow it.
 
 ## Reporting Issues
