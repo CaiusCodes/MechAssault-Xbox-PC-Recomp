@@ -1,4 +1,4 @@
-MechAssault - native Linux version 0.7.2 (unofficial)
+MechAssault - native Linux version 0.8 (unofficial)
 ==========================================================
 
 This is a native Linux version of MechAssault (original Xbox, 2002), made by static recompilation. It runs without
@@ -40,7 +40,9 @@ To host for players outside your network by address, forward UDP 21000-21002 to 
 Players from the internet (as on Windows, the game opens no router ports itself).
 
 LAN / Virtual LAN (the Xbox's System Link) sends each 'Mech's movement 20 times a second instead of the Xbox's 5, so
-other 'Mechs and their shots show up about 150 ms sooner.
+other 'Mechs and their shots show up about 150 ms sooner. Grinder (fighting waves of enemy 'Mechs together) can be
+hosted from LAN / Virtual LAN too, for up to 4 players; it is the first game type in New Game, and everyone needs this
+version. Online Play shows greyed out in the Multiplayer menu for now: it comes in a later update.
 
 Downloaded content: the multiplayer maps, 'Mechs and game types released over Xbox Live are not included, but you
 can import the ones you downloaded on your own Xbox. Copy the packs (its E:\TDATA\4D530017 folder, or the folders
