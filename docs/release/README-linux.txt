@@ -1,4 +1,4 @@
-MechAssault - native Linux version 0.8 (unofficial)
+MechAssault - native Linux version 0.8.1 (unofficial)
 ==========================================================
 
 This is a native Linux version of MechAssault (original Xbox, 2002), made by static recompilation. It runs without
