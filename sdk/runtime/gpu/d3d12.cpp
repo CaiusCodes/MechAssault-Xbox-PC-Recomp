@@ -1126,8 +1126,10 @@ private:
     // mechassault-recomp patch: HUD at the screen's edges in widescreen (HudShift): last frame's and this frame's
     // draws per texture of flat draws, and 3D draws into a 4:3 target; whether text has been drawn this frame
     std::unordered_map<uint32_t, uint32_t> hud_tex_last_, hud_tex_now_;
+    std::unordered_map<uint32_t, uint8_t> hud_sides_last_, hud_sides_now_;  // 1 left half, 2 right (issue #10)
     uint32_t hud_3d_now_ = 0, hud_moved_ = 0;
     bool hud_text_ = false;
+    uint32_t hud_play_misses_ = 0;  // frames in a row that did not show play (issue #10)
     bool hud_play_ = false;  // in play: a frame drew 150+ 3D draws, and every frame since moved HUD pieces
     std::unordered_set<uint32_t> hud_sticky_;  // textures moved in play: they keep moving under a popup's text
     // the HUD pieces moved this frame and the last: x0 y0 x1 y1 in target pixels, and the shift (text beside one
@@ -3959,22 +3961,11 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
     hud_tex_now_[tex]++;
     // mechassault-recomp patch: the title screen's logo drawn this frame (wide::SetTitlePictures)
     if (tex && !hud_title_now_ && wide::TitlePicture(HudSignature(tex))) hud_title_now_ = true;
-    auto last = hud_tex_last_.find(tex);
-    uint32_t uses = last == hud_tex_last_.end() ? 1 : last->second;
-    // mechassault-recomp patch: a known HUD piece drawn once for each player of a splitscreen game (up to four) is not
-    // text: it is placed in its player's half (below)
-    const bool split = uses >= 2 && uses <= 4 && HudSignatureKnown(tex);
-    const bool many = uses > 1 && !split;
-    if (many) hud_text_ = true;
-    const bool edges = app::Get().hud_edges;
-    if (factor == 1.0f || !hud_play_ || !size.w || (!split && !edges && hud_rects_last_.empty())) return 0;
-    bool text = many || (hud_text_ && !hud_sticky_.count(tex) && !HudSignatureKnown(tex));
-    if (text && hud_rects_last_.empty()) return 0;
     const VertexElement& e = a.elements[0];
     const VertexBuffer& b = a.buffers[e.buffer];
-    if (!b.src || !b.stride || e.format != DXGI_FORMAT_R32G32B32A32_FLOAT) return 0;
+    const bool readable = b.src && b.stride && e.format == DXGI_FORMAT_R32G32B32A32_FLOAT;
     float lo = 1e30f, hi = -1e30f, top = 1e30f, bottom = -1e30f;
-    for (uint32_t off = e.offset; off + 8 <= b.bytes; off += b.stride) {
+    for (uint32_t off = e.offset; readable && off + 8 <= b.bytes; off += b.stride) {
         float p[2];
         std::memcpy(p, b.src + off, 8);
         lo = std::min(lo, p[0]);
@@ -3982,9 +3973,40 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
         top = std::min(top, p[1]);
         bottom = std::max(bottom, p[1]);
     }
+    // mechassault-recomp patch (issue #10): which halves of the picture a texture was drawn in this frame
+    if (readable && size.w) hud_sides_now_[tex] |= lo + hi > float(size.w) ? 2 : 1;
+    auto last = hud_tex_last_.find(tex);
+    uint32_t uses = last == hud_tex_last_.end() ? 1 : last->second;
+    // mechassault-recomp patch: a known HUD piece drawn once for each player of a splitscreen game (up to four) is not
+    // text: it is placed in its player's half (below). Only when last frame's copies were in both halves: a radar
+    // blip is a known piece too, drawn once per 'Mech it shows, all on the one radar (issue #10: two blips took the
+    // splitscreen shift and sat outside the radar)
+    const bool known_many = uses >= 2 && HudSignatureKnown(tex);
+    auto sides = hud_sides_last_.find(tex);
+    const bool split = known_many && uses <= 4 && sides != hud_sides_last_.end() && sides->second == 3;
+    const bool many = uses > 1 && !known_many;
+    if (many) hud_text_ = true;
+    const bool edges = app::Get().hud_edges;
+    if (factor == 1.0f || !hud_play_ || !size.w || (!split && !edges && hud_rects_last_.empty())) return 0;
+    if (!readable) return 0;
+    float w = float(size.w);
+    // mechassault-recomp patch (issue #10): a small draw wholly inside a HUD piece moved this frame or the last (the
+    // radar's blips: an enemy's square, a nav point's triangle) moves with it, whatever it is taken for below: a blip
+    // drawn more than once a frame counts as text, and one not yet learned would otherwise stay in the 4:3 layout,
+    // outside the radar that moved
+    if (edges || !hud_rects_last_.empty()) {
+        for (const auto* rects : {&hud_rects_now_, &hud_rects_last_})
+            for (const auto& r : *rects) {
+                const float rw = r[2] - r[0], rh = r[3] - r[1];
+                if (r[4] != 0 && lo >= r[0] - 1 && hi <= r[2] + 1 && top >= r[1] - 1 && bottom <= r[3] + 1 &&
+                    hi - lo <= 0.5f * rw && bottom - top <= 0.5f * rh && !wide::NotHud(HudSignature(tex)))
+                    return r[4];
+            }
+    }
+    bool text = many || (hud_text_ && !hud_sticky_.count(tex) && !HudSignatureKnown(tex));
+    if (text && hud_rects_last_.empty()) return 0;
     // mechassault-recomp patch: a piece over half the picture high is a popup's side line, never the HUD, even when
     // learned as a popup faded out (j 2026-11-26: Basic Controls' box lost its sides to the screen's edges)
-    float w = float(size.w);
     // mechassault-recomp patch: a popup's box (Basic Controls, the pause menu): wide and tall but not the whole screen.
     // While one is up, its text stays with it (its last line and Continue were taken by the gauge's shift)
     if (hi - lo > 0.4f * w && hi - lo < 0.95f * w && size.h && bottom - top > 0.25f * float(size.h)) hud_box_now_ = true;
@@ -5410,7 +5432,17 @@ void D3D12Backend::Present(const Surface& front) {
     hud_box_now_ = false;
     hud_rects_now_.clear();
     hud_tex_now_.clear();
-    hud_play_ = hud_3d_now_ >= 150 || (hud_play_ && hud_moved_);  // a paused game's popup keeps the HUD where it was
+    hud_sides_last_.swap(hud_sides_now_);
+    hud_sides_now_.clear();
+    // a paused game's popup keeps the HUD where it was. mechassault-recomp patch (issue #10): play ends only after a few
+    // frames in a row without a 3D scene or a moved HUD piece, so one odd frame (a hitch, a frame with no draws) does
+    // not put the whole HUD back in the 4:3 layout for a frame
+    if (hud_3d_now_ >= 150 || (hud_play_ && hud_moved_)) {
+        hud_play_ = true;
+        hud_play_misses_ = 0;
+    } else if (hud_play_ && ++hud_play_misses_ >= 4) {
+        hud_play_ = false;
+    }
     {
         float vw = 0, vh = 0;
         PictureSize(vw, vh);
