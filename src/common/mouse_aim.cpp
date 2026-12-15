@@ -454,6 +454,7 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
             break;
         case WM_KEYDOWN:
             if (wp == VK_F1) Release();  // the settings menu opens: the cursor is the menu's
+            if (wp == VK_DELETE && !app::MenuOpen()) OnChar(0x7F);  // typing a pass code: Delete (keyboard_pad.cpp)
             break;
         case WM_MOUSEWHEEL:
             OnWheel(GET_WHEEL_DELTA_WPARAM(wp));  // d-pad presses (keyboard_pad.cpp); ImGui has had it already

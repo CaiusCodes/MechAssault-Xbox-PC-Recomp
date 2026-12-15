@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import worker from "../src/worker.ts";
 import { CODE_ALPHABET, newRoomCode, roomCodeOf, validRoomCode } from "../src/ids.ts";
-import { CLOSED_KEPT_MS, LOBBY_LIFETIME_MS, ROOM_BEAT_MS } from "../src/room.ts";
+import { CLOSED_KEPT_MS, LOBBY_LIFETIME_MS, REOPEN_MS, ROOM_BEAT_MS } from "../src/room.ts";
 import { SIGNAL_BUDGET } from "../src/limits.ts";
 import { connect, gone, guestKey, hostPath, joinPath, lookUp, say, server } from "./support/workers.ts";
 
@@ -131,6 +131,35 @@ test("a closed room's code says so, stays taken, and is freed later", async () =
   await s.room(code).alarm();
   assert.deepEqual((await lookUp(s.env, code)).body, { type: "error", reason: "no-room" });
   assert.equal(s.storage(code).map.size, 0);
+});
+
+test("a host back after a match opens its room again under the same code; nobody else can", async () => {
+  const c = clock();
+  const s = server({ NOW: c.NOW });
+  const key = guestKey();
+  const first = await connect(s.env, hostPath(), "1.2.3.4", key);
+  const code = first.heard()[0].room as string;
+  await gone(s, code, first.server);
+  // another player asking for that code gets a new one
+  const other = await connect(s.env, hostPath({ reopen: code }), "1.2.3.4");
+  assert.notEqual(other.heard()[0].room, code);
+  // the same host gets it back, and a player with the old invitation finds the new game
+  const again = await connect(s.env, hostPath({ reopen: code }), "1.2.3.4", key);
+  assert.deepEqual(again.heard()[0], { type: "hosted", room: code, you: "m1", seats: 8 });
+  assert.equal((await lookUp(s.env, code)).body.type, "room");
+  // asked while its room is still open (the old game's socket not closed yet): the old room ends first
+  const third = await connect(s.env, hostPath({ reopen: code }), "1.2.3.4", key);
+  assert.equal(third.heard()[0].room, code);
+  assert.deepEqual(again.last(), { type: "error", reason: "closed" });
+  // too late: a new code, and the old one stays closed
+  await gone(s, code, third.server);
+  c.now += REOPEN_MS;
+  const late = await connect(s.env, hostPath({ reopen: code }), "1.2.3.4", key);
+  assert.notEqual(late.heard()[0].room, code);
+  assert.deepEqual((await lookUp(s.env, code)).body, { type: "error", reason: "closed" });
+  // a nonsense code is ignored
+  const odd = await connect(s.env, hostPath({ reopen: "not-a-code" }), "1.2.3.4", key);
+  assert.equal(odd.heard()[0].type, "hosted");
 });
 
 test("the emergency switch: paused, nothing is looked up, hosted or joined, and a running room closes", async () => {

@@ -66,7 +66,7 @@ export interface Env {
 declare const WebSocketPair: { new (): { 0: WebSocketLike; 1: WebSocketLike } };
 declare const WebSocketRequestResponsePair: { new (request: string, response: string): unknown } | undefined;
 
-/** Codes a host's request tries before giving up: with a few thousand open rooms among 729 million
+/** Codes a host's request tries before giving up: with a few thousand open rooms among 22 billion
  * codes, the second is almost never needed. */
 const HOST_ATTEMPTS = 4;
 const NO_STORE = { "Cache-Control": "no-store" };
@@ -189,9 +189,13 @@ async function host(request: Request, url: URL, env: Env): Promise<Response> {
   const addr = url.searchParams.get("addr");
   if (!validName(name)) return refused("bad-name");
   if (!validCompat(compat) || !validMode(mode) || seats === null || !validStandIn(addr)) return refused("bad-request");
-  for (let attempt = 0; attempt < HOST_ATTEMPTS; attempt++) {
-    const code = newRoomCode();
+  // the code this host had last, asked for again (room.ts REOPEN_MS): granted to the same guest only,
+  // else the host gets a new code as ever
+  const again = roomCodeOf(url.searchParams.get("reopen") ?? "");
+  for (let attempt = again ? -1 : 0; attempt < HOST_ATTEMPTS; attempt++) {
+    const code = attempt < 0 && again ? again : newRoomCode();
     const query = new URLSearchParams({ code, name, compat, mode, seats: String(seats), address, guest, addr });
+    if (attempt < 0) query.set("reopen", "1");
     const response = await roomOf(env, code).fetch(new Request(`https://room/host?${query}`, request));
     if (response.status !== 409) return response;
   }
@@ -284,6 +288,7 @@ export class RoomObject {
         address: asked.get("address") ?? "",
         guest: asked.get("guest") ?? "",
         addr: asked.get("addr") ?? "",
+        reopen: asked.get("reopen") === "1",
       });
       if (!opened) return new Response(null, { status: 409 });
     } else {

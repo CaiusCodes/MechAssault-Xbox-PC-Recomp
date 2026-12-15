@@ -81,6 +81,11 @@ void LookUp(const std::string& code);
 Lookup LookupState();
 // what the signalling server said last
 ServiceState ServerState();
+// this process is the game restarting itself (a quick reboot after a match: kernel::Relaunch) out of Online Play:
+// true once, with the code the player last typed ("" if none), so the game's screens can go back to Online Play's
+// instead of System Link's games list, where the restart lands (j 2026-12-15). The host's next game asks the
+// server for its last code again (room.ts REOPEN_MS), so the players it invited keep the same one
+bool Resumed(std::string& code);
 // Direct Connection's warning was accepted (Settings::online_direct); AcceptDirect saves it
 bool DirectAccepted();
 void AcceptDirect();

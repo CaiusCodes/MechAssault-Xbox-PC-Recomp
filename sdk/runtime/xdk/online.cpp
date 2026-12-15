@@ -21,6 +21,7 @@
 #include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <cwchar>
 #include <deque>
 #include <filesystem>
 #include <fstream>
@@ -53,6 +54,33 @@ std::atomic<bool> g_chosen{false};
 std::atomic<bool> g_direct{false};    // Settings::online_direct, read once and kept by MenuRows
 std::atomic<int> g_asking{0};         // the warning's number while it waits for an answer
 std::atomic<bool> g_declined{false};  // "Not now", until the player next chooses Online Play
+
+// what a restart of the game (kernel::Relaunch: a new process, which inherits this one's environment) keeps of
+// Online Play: that it was chosen, the code the player last typed and the code this PC last hosted
+constexpr const char* kEnvChosen = "MECHASSAULT_ONLINE";
+constexpr const char* kEnvCode = "MECHASSAULT_ONLINE_CODE";
+constexpr const char* kEnvHosted = "MECHASSAULT_ONLINE_HOSTED";
+void Keep(const char* name, const std::string& value) {
+#ifdef _WIN32
+    SetEnvironmentVariableA(name, value.empty() ? nullptr : value.c_str());
+#else
+    if (value.empty()) unsetenv(name);
+    else setenv(name, value.c_str(), 1);
+#endif
+}
+std::string Kept(const char* name) {
+#ifdef _WIN32
+    char buf[64] = {};
+    const DWORD n = GetEnvironmentVariableA(name, buf, sizeof(buf));
+    std::string v = n > 0 && n < sizeof(buf) ? std::string(buf, n) : std::string();
+#else
+    const char* e = std::getenv(name);
+    std::string v = e && std::strlen(e) < 64 ? e : "";
+#endif
+    for (char c : v)
+        if (!((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9'))) return {};  // a code, or "1"
+    return v.size() <= 16 ? v : std::string();
+}
 
 std::string Server() {
     std::lock_guard<std::recursive_mutex> ui(app::UiLock());
@@ -134,6 +162,7 @@ Lookup g_lookup = Lookup::None;
 int g_look_tries = 0;
 Clock::time_point g_look_next{}, g_look_asked{};
 std::string g_host_code;       // the code of the room this PC hosts, once the server gave one
+std::string g_last_host_code;  // and the last one it had, asked for again by its next game
 Clock::time_point g_announced_at{};  // the host's game last announced its game (answering a search)
 bool g_hosting = false;  // the title hosts (Hosting)
 bool g_left = false;     // the title left the game it joined (Left)
@@ -455,10 +484,18 @@ void Open(Room& room, bool host, const std::string& id) {
     // developers' tests of a full room
     int seats = 8;
     if (const char* v = std::getenv("XBE_ONLINE_SEATS")) seats = std::clamp(std::atoi(v), 2, 8);
+    // a host asks for the code it had last (this run, or before the game restarted after a match): the server gives
+    // it back to the same player for a while, so the players it invited type the same code
+    std::string again;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        again = g_last_host_code;
+    }
     std::string url = Server() +
                       (host ? "/v1/host?mode=system-link&seats=" + std::to_string(seats) + "&"
                             : "/v1/join/" + UrlEncode(id) + "?") +
-                      "name=Player&compat=" + UrlEncode(compat) + "&addr=" + addr;
+                      "name=Player&compat=" + UrlEncode(compat) + "&addr=" + addr +
+                      (host && !again.empty() ? "&reopen=" + UrlEncode(again) : "");
     room.signal = std::make_unique<SignalClient>(url, Identity(), Wake);
     room.host = host;
     room.id = id;
@@ -500,6 +537,11 @@ bool Service(Room& room, const Info& info) {
             if (type == "hosted") {
                 const std::string code = m->value("room", "");
                 g_host_code = code.size() <= 16 ? code : "";
+                if (!g_last_host_code.empty())
+                    LOGI("online: hosting; %s", g_host_code == g_last_host_code ? "the same code as last time"
+                                                                                : "a new code");
+                g_last_host_code = g_host_code;
+                Keep(kEnvHosted, g_host_code);
                 LOGI("online: hosting; the server gave the game its code");
                 // the code itself only for the developers' network log (xnet.cpp), which the local tests read
                 if (std::getenv("XBE_NETLOG")) LOGI("online: (XBE_NETLOG) the game's code is %s", g_host_code.c_str());
@@ -692,6 +734,7 @@ bool Offered() {
 }
 
 void Choose(bool internet) {
+    Keep(kEnvChosen, internet ? "1" : "");
     if (g_chosen.exchange(internet) == internet) return;
     xnet::ClearOnline();
     LOGI("online: %s", internet ? "Online Play: System Link over the internet" : "System Link: this network only");
@@ -836,6 +879,7 @@ void LookUp(const std::string& code) {
         g_look_next = g_look_asked = now;
         if (!code.empty()) g_refused.erase(code);  // typed again: tried again at once
     }
+    if (!code.empty()) Keep(kEnvCode, code);
     if (!code.empty()) Start();
     g_wake.notify_all();
 }
@@ -857,6 +901,25 @@ void LookUp(const std::string&) {}
 Lookup LookupState() { return Lookup::None; }
 
 #endif  // XBE_ONLINE
+
+bool Resumed(std::string& code) {
+    static std::atomic<bool> taken{false};
+    if (taken.exchange(true)) return false;
+#ifdef _WIN32
+    if (!std::wcsstr(GetCommandLineW(), L"--relaunched") || Kept(kEnvChosen) != "1") return false;
+#else
+    return false;
+#endif
+    code = Kept(kEnvCode);
+#if XBE_ONLINE
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        g_last_host_code = Kept(kEnvHosted);
+    }
+#endif
+    LOGI("online: the game restarted out of Online Play: back to its screen");
+    return true;
+}
 
 int Asking() { return g_asking.load(); }
 

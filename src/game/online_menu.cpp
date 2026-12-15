@@ -31,6 +31,7 @@
 
 #include "app/app.h"
 #include "common/release.h"
+#include "core/input.h"
 #include "core/log.h"
 #include "cpu/x86_context.h"
 #include "kernel/kernel.h"
@@ -39,7 +40,10 @@
 
 namespace mechassault {
 void TypingFrame();       // src/common/keyboard_pad.cpp: the game's keyboard takes typed keys this frame
-std::string TakeTyped();  // and what was typed since: A-Z 0-9, '\b' Backspace, '\r' Enter
+std::string TakeTyped();  // and what was typed since: A-Z 0-9, '\b' Backspace, '\r' Enter, '\x7f' Delete, '\x16' paste
+std::string TakePasted();  // a paste's text (printable ASCII)
+void OfferCopy(const std::string& text);  // Ctrl+C copies this (offered each frame)
+bool CopiedWithin(int ms);                 // and did, within that long
 }  // namespace mechassault
 
 namespace {
@@ -60,6 +64,7 @@ constexpr uint32_t kBaseActivate = 0x9C640;   // thiscall menu
 constexpr uint32_t kLoadLayout = 0x84C80;     // thiscall (menu; path) -> widget tree
 constexpr uint32_t kLayoutOn = 0x6A1C0;       // thiscall (tree; bool)
 constexpr uint32_t kFindWidget = 0x6A230;     // thiscall (tree; id)
+constexpr uint32_t kSetFocus = 0x6A2A0;       // thiscall (menu; widget, 0): the cursor to it (menu +0x10 holds it)
 constexpr uint32_t kSession = 0x1CB280;       // cdecl () -> the network session
 constexpr uint32_t kSessionLeave = 0x1CAB40, kSessionSetup = 0x1CC210, kSessionMode = 0x1CCA50,
                    kSessionStart = 0x1CCF40;  // thiscall on it, as the games list's activate (0x92EF0) calls them
@@ -166,6 +171,9 @@ std::string VersionText() {
                "Cette partie utilise une autre version de MechAssault ou un autre contenu téléchargeable.");
 }
 std::string CodeLabel() { return Say("Pass code: ", "Code: ", "Code : "); }
+// after the host's code, on a PC without a controller: how to copy it, then that it was
+std::string CopyHint() { return Say("   (Ctrl+C to copy)", "   (Strg+C kopiert)", "   (Ctrl+C pour copier)"); }
+std::string CopiedNote() { return Say("   (copied)", "   (kopiert)", "   (copi\u00e9)"); }
 
 // mechassault-recomp patch (j, 2026-12-10): in Online Play, the game's "Unable to connect to all players in this
 // game." (its error 0x80000012, shown while a match loads when a player cannot be reached) also suggests System Link
@@ -228,9 +236,11 @@ uint32_t Box(X86Context& ctx, uint32_t menu, uint32_t text, uint32_t title, uint
     const uint32_t style = menu ? menu + 0x7C : KeyboardBoxStyle(ctx);
     if (!style) return 0;
     g_boxes++;
+    if (std::getenv("XBE_MENULOG")) LOGI("menulog: box up");
     const uint32_t r = kernel::CallGuest(ctx, kMessageBox, {menu, text, title, flags, style, menu ? kRedraw : 0u,
                                                             flags == 0x12 ? menu : 0u, 0u, 0u});
     g_boxes--;
+    if (std::getenv("XBE_MENULOG")) LOGI("menulog: box answered %u", r);
     return r;
 }
 
@@ -308,22 +318,43 @@ bool KeyAllowed(uint32_t id) {
 // the D-pad off the digit row altogether (2026-12-11: Up from the letters and Right from Done passed it by)
 constexpr const char* kGreyKeys[] = {"i", "l", "o", "u", "Space", "Accents", "Shift", "Caps Lock"};
 
+// keys a code never uses that mean nothing for one either: hidden, not only greyed (2026-12-15: greyed keys look no
+// different on this screen, so Shift, Caps Lock, Accents and Space looked usable and did nothing)
+constexpr const char* kHideKeys[] = {"Space", "Accents", "Shift", "Caps Lock", "CAPS LOCK BOX", "ACCENTS BOX"};
+std::vector<std::pair<uint32_t, uint32_t>> g_hidden;  // widgets hidden, with their flags before
+
 void DressKeyboard(X86Context& ctx, uint32_t kb) {
     const uint32_t tree = R32(kb + 0x64);
     LogTree("keyboard", tree);
     SetText(ctx, Named(tree, "ENTER NAME"), GameText(ctx, kJoinGame));
     SetText(ctx, Named(tree, "Enter Player Profile"), GameText(ctx, kEnterCode));
-    if (!g_kb_coded) {
-        g_greyed.clear();
-        for (const char* name : kGreyKeys)
-            if (const uint32_t w = Named(tree, name)) g_greyed.push_back({w, R32(w + 0x48)});
-    }
-    for (auto& [w, state] : g_greyed) SetState(ctx, w, 5);
     kernel::G<uint8_t>(kb + 0x50) = 1;  // Caps Lock: letters go in upper case
     kernel::G<uint8_t>(kb + 0x51) = 0;
     kernel::G<uint8_t>(kb + 0x52) = 0;
     Show(R32(kb + 0x70), false);  // the accents
+    // relabelled first: it sets the keys' states itself, which undid the greying when it came after (2026-12-15: the
+    // cursor stopped on Space and the other greyed keys)
     CallThis(ctx, kb, kRelabel, {1});
+    if (!g_kb_coded) {
+        g_greyed.clear();
+        g_hidden.clear();
+        for (const char* name : kGreyKeys)
+            if (const uint32_t w = Named(tree, name)) g_greyed.push_back({w, R32(w + 0x48)});
+        for (const char* name : kHideKeys)
+            if (const uint32_t w = Named(tree, name)) g_hidden.push_back({w, R32(w + 0x70)});
+    }
+    // the cursor on a key that shows it (2026-12-15: the keyboard opened with it on Space, now hidden, so no key
+    // looked chosen until the first move): A for a new code, Done for one given back to correct
+    const uint32_t focus = R32(kb + 0x10);
+    const bool usable = focus && std::none_of(g_greyed.begin(), g_greyed.end(), [&](auto& g) { return g.first == focus; }) &&
+                        std::none_of(g_hidden.begin(), g_hidden.end(), [&](auto& h) { return h.first == focus; });
+    if (!usable || !g_kb_coded) {
+        const uint32_t want = Named(tree, g_typed.size() == kCodeLength ? "Done" : "a");
+        if (want && want != focus) CallThis(ctx, kb, kSetFocus, {want, 0});
+    }
+    for (auto& [w, state] : g_greyed) SetState(ctx, w, 5);  // the cursor passes them by (0x69EA0)
+    for (auto& [w, flags] : g_hidden) Show(w, false);
+    LOGI("online menu: the code keyboard: %zu keys passed by, %zu hidden", g_greyed.size(), g_hidden.size());
     g_kb_coded = true;
 }
 
@@ -331,6 +362,8 @@ void UndressKeyboard(X86Context& ctx, uint32_t kb) {
     const uint32_t tree = R32(kb + 0x64);
     SetText(ctx, Named(tree, "ENTER NAME"), GameText(ctx, kEnterName));
     SetText(ctx, Named(tree, "Enter Player Profile"), GameText(ctx, kEnterProfile));
+    for (auto& [w, flags] : g_hidden) W32(w + 0x70, flags);
+    g_hidden.clear();
     for (auto& [w, state] : g_greyed) SetState(ctx, w, state);
     g_greyed.clear();
     kernel::G<uint8_t>(kb + 0x50) = 0;
@@ -353,6 +386,39 @@ bool ValidCode(const std::string& code) {
     for (char c : code)
         if (!InAlphabet(char16_t(c))) return false;
     return true;
+}
+
+// a paste's code (j 2026-12-15: Ctrl+V, forgiving of how the code was written down): the last run of the text that
+// reads as a whole code once upper case, spaces and dashes are taken out ("Pass code: abc-2345" gives ABC2345); else,
+// for a short paste, its characters that a code may have; else nothing
+std::string CodeFromPaste(const std::string& raw) {
+    std::string up;
+    for (char c : raw) up.push_back(c >= 'a' && c <= 'z' ? char(c - 'a' + 'A') : c);
+    std::string found, run;
+    auto end_run = [&] {
+        if (ValidCode(run)) found = run;
+        run.clear();
+    };
+    for (char c : up) {
+        if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) run.push_back(c);
+        else if (c != ' ' && c != '-' && c != '_' && c != '.') end_run();
+    }
+    end_run();
+    if (found.empty()) {  // words: "code ABC2345 thanks" has no run of seven, but has a word
+        for (char c : up + " ") {
+            if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) run.push_back(c);
+            else end_run();
+        }
+    }
+    if (!found.empty()) return found;
+    std::string some;
+    for (char c : up)
+        if (c != ' ' && c != '-') some.push_back(c);
+    if (some.size() > kCodeLength) return {};
+    std::string out;
+    for (char c : some)
+        if (InAlphabet(char16_t(c))) out.push_back(c);
+    return out;
 }
 
 // Done: the code is looked up and the games list waits for its game
@@ -527,9 +593,29 @@ bool MechAssaultKeyboardPress(X86Context& ctx, uint8_t*) {
     return true;
 }
 
+// developers' tests only (XBE_MENULOG, scripts/online_harness.py): the screen now up, by its layout's first widget's
+// name, logged when it changes, so a test can wait for a screen before it presses anything
+void LogScreen(uint32_t self) {
+    static const bool on = std::getenv("XBE_MENULOG") != nullptr;
+    static std::string last;
+    if (!on || !self || !mem::IsCommitted(self + 0x68)) return;
+    const uint32_t tree = R32(self) == kKeyboardVtable ? R32(self + 0x64) : R32(self + 0x50);
+    if (!tree || !mem::IsCommitted(tree + 0x34)) return;
+    const uint32_t w = R32(tree + 0x30);
+    if (!w || !mem::IsCommitted(w + 0x28)) return;
+    const uint32_t n = R32(w + 0x24);
+    char vt[16];
+    std::snprintf(vt, sizeof(vt), "%08X", R32(self));
+    const std::string name = (n && mem::IsCommitted(n) ? kernel::ReadCString(n, 40) : std::string("?")) + "' vt " + vt;
+    if (name == last) return;
+    last = name;
+    LOGI("menulog: screen '%s", name.c_str());
+}
+
 // every menu's base update (0x85250, thiscall, plain ret): the code keyboard takes typed keys
 bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
     const uint32_t self = ctx.ecx;
+    LogScreen(self);
     ConnectFailureText(Active());
     if (!g_kb_coded || g_boxes || !self || R32(self) != kKeyboardVtable || !Coding()) return false;
     mechassault::TypingFrame();
@@ -543,6 +629,28 @@ bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
                 W32(self + 0x60, at - 1);
                 CallThis(ctx, self + 0x54, kTextErase, {at - 1, 1});
                 changed = true;
+            }
+        } else if (c == '\x7f') {
+            if (at < text.size()) {
+                CallThis(ctx, self + 0x54, kTextErase, {at, 1});
+                changed = true;
+            }
+        } else if (c == '\x16') {
+            const std::string pasted = mechassault::TakePasted();
+            const std::string code = CodeFromPaste(pasted);
+            LOGI("online menu: a paste (%zu characters) gave %zu of a code", pasted.size(), code.size());
+            if (code.size() == kCodeLength) {  // a whole code replaces what was there
+                WriteText(ctx, self, std::u16string(code.begin(), code.end()));
+                changed = true;
+            } else {
+                for (char k : code) {
+                    text = ReadText(self);
+                    at = std::min<uint32_t>(R32(self + 0x60), uint32_t(text.size()));
+                    if (text.size() >= kCodeLength) break;
+                    CallThis(ctx, self + 0x54, kTextInsert, {at, 1, uint32_t(uint8_t(k))});
+                    W32(self + 0x60, at + 1);
+                    changed = true;
+                }
             }
         } else if (c == '\r') {
             if (changed) ShowText(ctx, self);
@@ -566,6 +674,18 @@ bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
 // that found no game shows why and goes back to the keyboard
 bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
     const uint32_t self = ctx.ecx;
+    // the game restarted itself after an Online Play match (a quick reboot, which lands on this list): back to Online
+    // Play's screen, the code last typed ready in the keyboard (j 2026-12-15: it landed here, on the LAN)
+    if (std::string kept; mechassault::Rev1() && !g_code_mode && online::Resumed(kept)) {
+        online::Choose(true);
+        if (Active()) {
+            if (!kept.empty()) g_typed = kept;
+            if (const uint32_t lobby = R32(kOnlineLobbyHash)) {
+                ctx.eax = lobby;
+                return true;
+            }
+        }
+    }
     const bool code = Coding();
     if (code != g_list_titled) {
         const uint32_t tree = R32(self + 0x50);
@@ -642,7 +762,9 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
         const std::string code = online::HostCode();
         uint32_t text;
         if (!code.empty()) {
-            text = Wide(2, CodeLabel() + code);
+            mechassault::OfferCopy(code);
+            const bool copied = mechassault::CopiedWithin(3000);
+            text = Wide(2, CodeLabel() + code + (copied ? CopiedNote() : input::AnyController() ? "" : CopyHint()));
         } else {
             const online::ServiceState s = online::ServerState();
             text = GameText(ctx, s == online::ServiceState::Unreachable ? kFailedConnection

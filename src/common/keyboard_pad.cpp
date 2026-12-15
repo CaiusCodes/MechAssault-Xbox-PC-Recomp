@@ -226,7 +226,7 @@ bool g_menu = true;
 bool g_typing_now = false;
 bool TypingKey(int vk) {
     return (vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z') || (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) ||
-           vk == VK_BACK || vk == VK_SPACE || vk == VK_RETURN || vk == VK_ESCAPE;
+           vk == VK_BACK || vk == VK_SPACE || vk == VK_RETURN || vk == VK_ESCAPE || vk == VK_DELETE;
 }
 bool Held(int c) {
     for (int s = 0; s < kSlots; s++) {
@@ -273,17 +273,104 @@ std::string TakeTyped() {
     return out;
 }
 
-// window thread, WM_CHAR: a letter or digit (upper case), '\b' Backspace, '\r' Enter
+// mechassault-recomp patch: the clipboard (j 2026-12-15: paste a pass code with Ctrl+V, copy the host's with Ctrl+C).
+// A paste is queued as '\x16' among the typed keys and its text (printable ASCII, 128 characters at most) is kept for
+// TakePasted; the code keyboard picks the code out of it. Ctrl+C copies what OfferCopy offered in the last half second
+namespace {
+std::string g_pasted;
+std::string g_copy_text;
+int64_t g_copy_until = 0, g_copied_at = -100000;
+
+std::string ClipboardText() {
+    std::string out;
+#if defined(_WIN32)
+    if (!OpenClipboard(nullptr)) return out;
+    if (HANDLE h = GetClipboardData(CF_UNICODETEXT)) {
+        if (const auto* w = static_cast<const wchar_t*>(GlobalLock(h))) {
+            for (size_t i = 0; w[i] && i < 4096 && out.size() < 128; i++)
+                if (w[i] >= 0x20 && w[i] < 0x7F) out.push_back(char(w[i]));
+                else if (w[i] == '\t' || w[i] == '\n' || w[i] == '\r') out.push_back(' ');
+            GlobalUnlock(h);
+        }
+    }
+    CloseClipboard();
+#endif
+    return out;
+}
+
+bool SetClipboardText(const std::string& text) {
+#if defined(_WIN32)
+    if (text.empty() || !OpenClipboard(nullptr)) return false;
+    bool ok = false;
+    EmptyClipboard();
+    if (HGLOBAL g = GlobalAlloc(GMEM_MOVEABLE, (text.size() + 1) * sizeof(wchar_t))) {
+        if (auto* w = static_cast<wchar_t*>(GlobalLock(g))) {
+            for (size_t i = 0; i < text.size(); i++) w[i] = wchar_t(uint8_t(text[i]));
+            w[text.size()] = 0;
+            GlobalUnlock(g);
+            ok = SetClipboardData(CF_UNICODETEXT, g) != nullptr;
+        }
+        if (!ok) GlobalFree(g);
+    }
+    CloseClipboard();
+    return ok;
+#else
+    (void)text;
+    return false;
+#endif
+}
+
+}  // namespace
+
+std::string TakePasted() {
+    std::lock_guard l(g_typed_lock);
+    std::string out;
+    out.swap(g_pasted);
+    return out;
+}
+
+// each frame a screen shows something worth copying (Staging, the host's pass code)
+void OfferCopy(const std::string& text) {
+    std::lock_guard l(g_typed_lock);
+    g_copy_text = text;
+    g_copy_until = NowMs() + 500;
+}
+// Ctrl+C copied it within the last ms milliseconds
+bool CopiedWithin(int ms) {
+    std::lock_guard l(g_typed_lock);
+    return NowMs() - g_copied_at < ms;
+}
+
+// window thread, WM_CHAR: a letter or digit (upper case), '\b' Backspace, '\r' Enter, '\x7f' Delete (WM_KEYDOWN),
+// '\x16' Ctrl+V (a paste); Ctrl+C copies what is offered
 void OnChar(uint32_t c) {
+    if (c == 3) {
+        std::string text;
+        {
+            std::lock_guard l(g_typed_lock);
+            if (NowMs() < g_copy_until) text = g_copy_text;
+        }
+        if (!text.empty() && SetClipboardText(text)) {
+            std::lock_guard l(g_typed_lock);
+            g_copied_at = NowMs();
+            LOGI("online: the pass code was copied to the clipboard");
+        }
+        return;
+    }
     if (!Typing()) return;
     char k = 0;
     if (c >= 'a' && c <= 'z') k = char(c - 'a' + 'A');
     else if ((c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9')) k = char(c);
     else if (c == 8) k = '\b';
     else if (c == 13) k = '\r';
+    else if (c == 0x7F) k = '\x7f';
+    else if (c == 0x16) k = '\x16';
     if (!k) return;
+    const std::string pasted = k == '\x16' ? ClipboardText() : std::string();
     std::lock_guard l(g_typed_lock);
-    if (g_typed.size() < kMaxTyped) g_typed.push_back(k);
+    if (g_typed.size() >= kMaxTyped) return;
+    g_typed.push_back(k);
+    if (k == '\x16') g_pasted = pasted;
 }
 
 // WM_MOUSEWHEEL (mouse_look.cpp passes it on): whole notches are queued, turning back drops the other way's

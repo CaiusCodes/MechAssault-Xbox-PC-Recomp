@@ -24,6 +24,11 @@ export const PLAYING_LIFETIME_MS = 8 * 60 * 60 * 1000;
 export const ROOM_BEAT_MS = 10 * 60 * 1000;
 /** How long a closed room's code stays taken, answering "closed" to anyone who still has it. */
 export const CLOSED_KEPT_MS = 6 * 60 * 60 * 1000;
+/** How long the host of a closed room may open it again under the same code (j 2026-12-15: after a
+ * match MechAssault restarts itself, which closes the room; the host's next game keeps its code, so
+ * the players it invited type the same one). Only the same guest (its key) may, so an old
+ * invitation still never leads into someone else's game. */
+export const REOPEN_MS = 15 * 60 * 1000;
 
 export interface Socket {
   send(data: string): void;
@@ -76,9 +81,12 @@ interface RoomRecord {
   beaconAt?: number;
 }
 
-/** What is left of a closed room: its code stays taken until `until`. */
+/** What is left of a closed room: its code stays taken until `until`; its host (guest id) may open it
+ * again until `reopenUntil`. */
 interface ClosedRecord {
   until: number;
+  host?: string;
+  reopenUntil?: number;
 }
 
 /** What a player who has the code may see of the room (GET /v1/rooms/<code>): no address but the
@@ -100,6 +108,8 @@ export interface HostOptions {
   address: string;
   guest: string;
   addr: string;
+  /** The host asks for this code again (it hosted it last): granted to the same guest only. */
+  reopen?: boolean;
 }
 
 export interface JoinOptions {
@@ -158,8 +168,19 @@ export class Room {
   /** A host opens the room under its code: true, or false when the code is taken (open, or closed
    * too recently), and the worker picks another. */
   async host(socket: Socket, options: HostOptions): Promise<boolean> {
-    if ((await this.#load()) || (await this.#closed())) return false;
     const now = this.#now();
+    const open = await this.#load();
+    const closed = await this.#closed();
+    if (options.reopen && options.guest) {
+      // the same host back (its game restarted after a match): its old room, if still open, ends now
+      const same = open ? open.members.m1?.guest === options.guest
+        : closed !== null && closed.host === options.guest && now < (closed.reopenUntil ?? 0);
+      if (!same) return false;
+      if (open) await this.close("closed");
+      await this.#state.clear();
+    } else if (open || closed) {
+      return false;
+    }
     const room: RoomRecord = {
       code: options.code,
       compat: options.compat,
@@ -337,10 +358,18 @@ export class Room {
   /** Closes the room: everyone hears why, and its code stays taken for CLOSED_KEPT_MS. */
   async close(reason: ErrorReason, except?: Socket): Promise<void> {
     for (const socket of this.#state.sockets()) if (socket !== except) reject(socket, reason);
-    if (!(await this.#load())) return;
-    const until = this.#now() + CLOSED_KEPT_MS;
+    const room = await this.#load();
+    if (!room) return;
+    const now = this.#now();
+    const until = now + CLOSED_KEPT_MS;
     await this.#state.clear();
-    await this.#state.put("closed", { until } satisfies ClosedRecord);
+    const record: ClosedRecord = { until };
+    // the host may open it again for a while, unless the server closed it for its age or its switch
+    if (reason === "closed" && room.members.m1?.guest) {
+      record.host = room.members.m1.guest;
+      record.reopenUntil = now + REOPEN_MS;
+    }
+    await this.#state.put("closed", record);
     await this.#state.setAlarm(until);
   }
 

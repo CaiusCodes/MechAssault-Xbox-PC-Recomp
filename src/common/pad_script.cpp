@@ -43,6 +43,8 @@ namespace mechassault {
 
 extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
 void MouseReport(int dx, int dy);  // src/common/mouse_aim.cpp
+void OnChar(uint32_t c);           // src/common/keyboard_pad.cpp: a typed character
+bool InPlay();                     // src/game/campaign.cpp
 
 namespace {
 
@@ -113,9 +115,82 @@ std::vector<Step> Load() {
     return steps;
 }
 
+// XBE_PAD_LIVE (developers' tests, 2026-12-15): a file the test harness (scripts/online_harness.py) appends lines to
+// while the game runs: "<control> [hold ms] [value]" presses that control at once, as a script step would; "char <n>"
+// is one typed character (WM_CHAR n, as the window would pass it: keyboard_pad.cpp). Read a few times a second
+struct LivePress {
+    std::chrono::steady_clock::time_point until;
+    std::string control;
+    int value = 0;
+};
+void LivePad(input::Pad& pad) {
+    static const char* const path = std::getenv("XBE_PAD_LIVE");
+    if (!path || !*path) return;
+    pad.connected = true;
+    static int playing = -1;  // the harness waits on these: a match (or mission) under way, or a menu or pause menu
+    if (const int now_playing = InPlay() ? 1 : 0; now_playing != playing) {
+        playing = now_playing;
+        LOGI("menulog: %s", playing ? "in play" : "not in play");
+    }
+    using clock = std::chrono::steady_clock;
+    static std::vector<LivePress> held;
+    static std::streamoff done = 0;
+    static clock::time_point read_at{};
+    static std::string partial;
+    const auto now = clock::now();
+    if (now - read_at > std::chrono::milliseconds(50)) {
+        read_at = now;
+        std::ifstream f(path, std::ios::binary);
+        if (f) {
+            f.seekg(0, std::ios::end);
+            const std::streamoff size = f.tellg();
+            if (size < done) done = 0;  // started over
+            if (size > done) {
+                f.seekg(done);
+                std::string chunk(size_t(size - done), '\0');
+                f.read(chunk.data(), std::streamsize(chunk.size()));
+                done = size;
+                partial += chunk;
+                for (size_t nl; (nl = partial.find('\n')) != std::string::npos;) {
+                    std::string line = partial.substr(0, nl);
+                    partial.erase(0, nl + 1);
+                    std::istringstream in(line);
+                    LivePress p;
+                    double hold = 150;
+                    if (!(in >> p.control)) continue;
+                    if (p.control == "char") {
+                        int c = 0;
+                        in >> c;
+                        if (c > 0) OnChar(uint32_t(c));
+                        continue;
+                    }
+                    in >> hold >> p.value;
+                    p.until = now + std::chrono::milliseconds(int64_t(std::clamp(hold, 10.0, 60000.0)));
+                    held.push_back(p);
+                }
+            }
+        }
+    }
+    static const char* kButtons[] = {"up", "down", "left", "right", "start", "back", "l3", "r3"};
+    static const char* kAnalog[] = {"a", "b", "x", "y", "black", "white", "lt", "rt"};
+    held.erase(std::remove_if(held.begin(), held.end(), [&](const LivePress& p) { return now >= p.until; }), held.end());
+    for (const LivePress& p : held) {
+        for (int b = 0; b < 8; b++) {
+            if (p.control == kButtons[b]) pad.buttons |= uint16_t(1u << b);
+            if (p.control == kAnalog[b]) pad.analog[b] = 0xFF;
+        }
+        const int16_t v = int16_t(p.value);
+        if (p.control == "lx") pad.lx = v;
+        if (p.control == "ly") pad.ly = v;
+        if (p.control == "rx") pad.rx = v;
+        if (p.control == "ry") pad.ry = v;
+    }
+}
+
 }  // namespace
 
 void ScriptPad(int port, input::Pad& pad) {
+    if (port == 0) LivePad(pad);
     static const std::vector<Step> steps = Load();
     static const bool second = [] {
         for (const Step& st : steps)

@@ -29,7 +29,7 @@ namespace_id = "3102"
 simple = { limit = 12, period = 60 }
 
 # A lookup by room code (GET /v1/rooms/<code>): a joining game looks its code up a few times at most.
-# With 729 million codes and a thousand rooms open at once, an address trying codes at this rate
+# With 22 billion codes (30^7) and a thousand rooms open at once, an address trying codes at this rate
 # finds one about once in 50 days (README.md, "Room codes").
 [[ratelimits]]
 name = "LOOKUP_LIMIT"
