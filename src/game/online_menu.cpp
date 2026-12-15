@@ -93,6 +93,8 @@ constexpr char kAlphabet[] = "23456789ABCDEFGHJKMNPQRSTVWXYZ";  // online/signal
 
 bool g_code_mode = false;   // Online Play's Join Game: the keyboard asks for a code and the games list joins its game
 bool g_auto_joined = false;  // this lookup's game was joined once (pressed A for the player)
+bool g_focus_join = false;   // Online Play's screen comes back with JOIN GAME focused (after leaving a joined game)
+bool g_in_code_game = false; // a player who joined by code reached the game's Staging (leaving it: Online Play's screen)
 bool g_kb_coded = false;     // the keyboard wears the pass code look
 std::string g_typed;         // the code last typed, given back when the keyboard comes back
 std::u16string g_name;       // the name the keyboard held before it asked for a code
@@ -163,6 +165,20 @@ std::string WarningText() {
                "können. Gib den Code deines Spiels nur Leuten, denen du vertraust. Möchtest du fortfahren?",
                "Le jeu en ligne vous connecte directement aux autres joueurs, qui peuvent ainsi voir votre adresse "
                "IP. Ne donnez le code de votre partie qu'à des personnes de confiance. Voulez-vous continuer ?");
+}
+std::string NoServerShort() {
+    return Say("Can't reach the Online Play server.", "Online-Server nicht erreichbar.",
+               "Serveur de jeu en ligne injoignable.");
+}
+std::string NoServerText() {
+    return Say("Can't reach the Online Play server. Check your internet connection, then try again.",
+               "Der Online-Server ist nicht erreichbar. Prüfe deine Internetverbindung und versuche es erneut.",
+               "Impossible de joindre le serveur de jeu en ligne. Vérifiez votre connexion Internet, puis réessayez.");
+}
+std::string NoGameText() {
+    return Say("No game has this pass code. Check the code with the host.",
+               "Kein Spiel hat diesen Code. Prüfe den Code beim Gastgeber.",
+               "Aucune partie n'a ce code. Vérifiez le code auprès de l'hôte.");
 }
 std::string FullText() { return Say("This game is full.", "Dieses Spiel ist voll.", "Cette partie est complète."); }
 std::string VersionText() {
@@ -453,7 +469,7 @@ bool MayGoOnline(X86Context& ctx, uint32_t menu) {
 uint32_t LookupText(X86Context& ctx, online::Lookup st) {
     using L = online::Lookup;
     switch (st) {
-        case L::NoRoom: return GameText(ctx, kInvalidCode);
+        case L::NoRoom: return Wide(0, NoGameText());  // a code of the right form that no game has
         case L::Closed: return GameText(ctx, kNoLonger);
         case L::Started: return GameText(ctx, kStarted);
         case L::Full: return Wide(0, FullText());
@@ -462,7 +478,8 @@ uint32_t LookupText(X86Context& ctx, online::Lookup st) {
         case L::Paused: return GameText(ctx, kUnavailable);
         case L::Update: return GameText(ctx, kUpdateNeeded);
         case L::NoAnswer: return GameText(ctx, kNoResponse);
-        default: return GameText(ctx, kFailedConnection);  // Unreachable, Failed
+        case L::Unreachable: return Wide(0, NoServerText());
+        default: return GameText(ctx, kFailedConnection);  // Failed
     }
 }
 
@@ -507,6 +524,8 @@ bool MechAssaultOnlineLobbyActivate(X86Context& ctx, uint8_t*) {
     SetText(ctx, g_join_w, GameText(ctx, kJoinGame));
     for (uint32_t w : {g_host_w, g_join_w})
         if (w && R32(w + 0x48) == 5) SetState(ctx, w, 1);
+    if (g_focus_join && g_join_w) CallThis(ctx, self, kSetFocus, {g_join_w, 0});
+    g_focus_join = false;
     for (const char* name : {"Host Game", "Friends", "Stats", "Download Content"})
         if (const uint32_t w = Named(tree, name)) {
             SetState(ctx, w, 5);  // the cursor passes it by
@@ -607,9 +626,18 @@ void LogScreen(uint32_t self) {
     char vt[16];
     std::snprintf(vt, sizeof(vt), "%08X", R32(self));
     const std::string name = (n && mem::IsCommitted(n) ? kernel::ReadCString(n, 40) : std::string("?")) + "' vt " + vt;
-    if (name == last) return;
-    last = name;
-    LOGI("menulog: screen '%s", name.c_str());
+    if (name != last) {
+        last = name;
+        LOGI("menulog: screen '%s", name.c_str());
+    }
+    // and the widget with the focus, when that changes
+    static uint32_t last_focus = 0;
+    const uint32_t f = R32(self + 0x10);
+    if (f == last_focus) return;
+    last_focus = f;
+    if (!f || !mem::IsCommitted(f + 0x28)) return;
+    const uint32_t fn = R32(f + 0x24);
+    LOGI("menulog: focus '%s'", fn && mem::IsCommitted(fn) ? kernel::ReadCString(fn, 40).c_str() : "?");
 }
 
 // every menu's base update (0x85250, thiscall, plain ret): the code keyboard takes typed keys
@@ -686,12 +714,30 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
             }
         }
     }
+    // back from the Staging of a game joined by code (B, or the game's own way out after "the host left"): Online
+    // Play's screen, where Join Game has the code again, not this list showing the one game
+    if (g_in_code_game && R32(self + 0x124) != 1) {
+        g_in_code_game = false;
+        if (Coding() && !g_boxes) {
+            g_code_mode = false;
+            online::LookUp("");
+            LOGI("online menu: left the game joined by code: back to Online Play's screen");
+            g_focus_join = true;
+            if (const uint32_t lobby = R32(kOnlineLobbyHash)) {
+                ctx.eax = lobby;
+                return true;
+            }
+        }
+    }
     const bool code = Coding();
     if (code != g_list_titled) {
         const uint32_t tree = R32(self + 0x50);
         if (tree) {
             LogTree("games list", tree);
             SetText(ctx, Named(tree, "Title"), GameText(ctx, code ? kJoinGame : kGamesList));
+            // Y (New) does nothing while joining by code: its button and word hidden then
+            for (const char* name : {"Button Y", "create text"})
+                if (const uint32_t w = Named(tree, name)) Show(w, !code);
             g_list_titled = code;
         }
     }
@@ -752,8 +798,22 @@ void StagingBoxTest(X86Context& ctx, uint32_t self) {
 // Staging, each frame (0xA6360, plain ret): the host's free line shows its game's code
 bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
     static bool inside = false;
-    if (inside || !Active() || !online::HostingNow()) return false;
+    if (inside || !Active()) return false;
     const uint32_t self = ctx.ecx;
+    if (!online::HostingNow()) {
+        // a player who joined by code: the code on the line the host's shows it on (blank for a player otherwise),
+        // and leaving this screen goes back to Online Play's screen rather than to a list of the one game
+        if (!Coding() || g_typed.size() != kCodeLength) return false;
+        g_in_code_game = true;
+        inside = true;
+        const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
+        inside = false;
+        const uint32_t tree = R32(self + 0x50);
+        if (r == 0 && tree && !kernel::G<uint8_t>(self + 0x160))
+            SetText(ctx, CallThis(ctx, tree, kFindWidget, {kStagingLine}), Wide(2, CodeLabel() + g_typed));
+        ctx.eax = r;
+        return true;
+    }
     inside = true;
     const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
     inside = false;
@@ -767,8 +827,8 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
             text = Wide(2, CodeLabel() + code + (copied ? CopiedNote() : input::AnyController() ? "" : CopyHint()));
         } else {
             const online::ServiceState s = online::ServerState();
-            text = GameText(ctx, s == online::ServiceState::Unreachable ? kFailedConnection
-                                 : s == online::ServiceState::Paused  ? kUnavailable
+            text = s == online::ServiceState::Unreachable ? Wide(2, NoServerShort())
+                 : GameText(ctx, s == online::ServiceState::Paused  ? kUnavailable
                                  : s == online::ServiceState::Update  ? kUpdateNeeded
                                                                       : kAnswering);
         }

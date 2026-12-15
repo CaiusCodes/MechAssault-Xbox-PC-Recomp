@@ -361,11 +361,271 @@ def cycles(args, run):
     return passed == args.count
 
 
+def keyboard_again(c, timeout=30):
+    c.wait_screen(KEYBOARD, timeout)
+
+
+def box_then_ok(c, run, tag, timeout=40):
+    """One of Online Play's message boxes comes up: a screenshot, then A (OK)."""
+    c.wait(r"menulog: box up", timeout)
+    time.sleep(0.8)
+    run.shot(c, tag)
+    t = time.time()
+    c.press("a", after=0.6)
+    c.wait(r"menulog: box answered", 10)
+    return t
+
+
+def clear_keyboard(c):
+    for _ in range(8):
+        c.char(8)
+        time.sleep(0.04)
+
+
+def codes(args, run):
+    """Code entry: wrong length, unknown, closed, a paste, Enter pressed many times, cancel while connecting."""
+    host = Copy(args.root, args.inst_a, "host")
+    join = Copy(args.root, args.inst_b, "join")
+    results = {}
+
+    def check(name, fn):
+        t = time.time()
+        try:
+            fn()
+            results[name] = "pass"
+            run.say(f"{name}: pass ({time.time() - t:.1f} s)")
+            run.event("code-case", name=name, ok=True, s=round(time.time() - t, 1))
+        except Exception as e:
+            results[name] = f"FAIL: {e}"
+            run.say(f"{name}: FAIL: {e}")
+            run.shot(join, f"codes_fail_{name}")
+            run.event("code-case", name=name, ok=False, error=str(e))
+            # back to a known place: Online Play's screen, then its keyboard
+            for _ in range(3):
+                join.read()
+                if join.screen.startswith(KEYBOARD):
+                    return
+                join.press("b", after=1.0)
+
+    try:
+        join.start()
+        to_online(join, run)
+        join.mark()
+        join.press("down")
+        join.press("a")
+        keyboard_again(join)
+        time.sleep(0.5)
+        run.shot(join, "codes_keyboard_empty")
+
+        def short():
+            join.mark()
+            join.type("ABC")
+            run.shot(join, "codes_short_typed")
+            join.char(13)
+            box_then_ok(join, run, "codes_short_box")
+            keyboard_again(join)
+            clear_keyboard(join)
+        check("too_short", short)
+
+        def unknown():
+            join.mark()
+            code = "".join(random.choice(ALPHABET) for _ in range(7))
+            join.type(code)
+            join.char(13)
+            box_then_ok(join, run, "codes_unknown_box")
+            keyboard_again(join)
+            time.sleep(0.6)
+            run.shot(join, "codes_unknown_back")
+            clear_keyboard(join)
+        check("unknown", unknown)
+
+        def lower_and_junk():
+            # typed in lower case with keys a code never has: only the code's characters go in, in upper case
+            join.mark()
+            join.type("k7-q 2xm")
+            time.sleep(0.5)
+            run.shot(join, "codes_lower_typed")
+            clear_keyboard(join)
+        check("lower_case_typing", lower_and_junk)
+
+        def paste():
+            join.mark()
+            set_clipboard("Pass code: abc-2345  (see you there)")
+            join.char(22)
+            time.sleep(0.6)
+            join.read()
+            if not any("a paste (" in l and "gave 7" in l for l in join.lines[join.cursor:]):
+                raise Timeout("the paste gave no whole code")
+            run.shot(join, "codes_pasted")
+            clear_keyboard(join)
+        check("paste", paste)
+
+        def enter_spam():
+            join.mark()
+            code = "".join(random.choice(ALPHABET) for _ in range(7))
+            join.type(code)
+            for _ in range(6):
+                join.char(13)
+                time.sleep(0.03)
+            box_then_ok(join, run, "codes_spam_box")
+            keyboard_again(join)
+            time.sleep(2.0)
+            join.read()
+            ups = sum(1 for l in join.lines[join.cursor:] if "menulog: box up" in l)
+            if ups:
+                raise Timeout(f"{ups} more boxes after one code")
+            clear_keyboard(join)
+        check("enter_many_times", enter_spam)
+
+        host.start()
+        to_online(host, run)
+
+        def closed():
+            code = host_game(host, run)
+            host.mark()
+            host.press("b", after=1.0)  # Staging -> New Game: the room closes
+            host.wait(r"online: stopped hosting", 20)
+            host.wait_screen(NEW_GAME, 10)
+            host.press("b", after=1.0)  # New Game -> Online Play's screen
+            host.wait_screen(ONLINE, 15)
+            run.shot(host, "codes_host_after_cancel")
+            join.mark()
+            join.type(code)
+            join.char(13)
+            box_then_ok(join, run, "codes_closed_box")
+            keyboard_again(join)
+            clear_keyboard(join)
+            # the host hosts again: the same code, and the joiner gets in with it
+            time.sleep(0.8)
+            code2 = host_game(host, run)
+            if code2 != code:
+                raise Timeout(f"host got a new code {code2} for {code}")
+            join.mark()
+            join.type(code)
+            join.char(13)
+            joined, m = wait_joined(join)
+            if not joined:
+                raise Timeout(f"not joined after the host came back: {m.group(0)}")
+            run.shot(join, "codes_joined_after_reopen")
+        check("closed_then_reopened", closed)
+
+        def cancel_connecting():
+            # the joiner leaves Staging (B), back on Online Play's screen, joins again with the kept code
+            join.mark()
+            join.press("b", after=1.5)
+            join.wait_screen(ONLINE, 20)
+            time.sleep(1.0)
+            run.shot(join, "codes_back_on_online_play")
+            join.read()
+            focus = [l for l in join.lines[join.cursor:] if "menulog: focus" in l]
+            run.say(f"focus on return: {focus[-1] if focus else '?'}")
+            if focus and "Optimatch" in focus[-1]:
+                join.press("a")
+            else:
+                join.press("down")
+                join.press("a")
+            keyboard_again(join)
+            time.sleep(0.5)
+            run.shot(join, "codes_keyboard_kept_code")
+            join.mark()
+            join.char(13)  # the kept code
+            joined, m = wait_joined(join)
+            if not joined:
+                raise Timeout(f"not joined again: {m.group(0)}")
+        check("leave_and_rejoin", cancel_connecting)
+    finally:
+        host.stop()
+        join.stop()
+    run.say(json.dumps(results, indent=1))
+    return all(v == "pass" for v in results.values())
+
+
+def full(args, run):
+    """A room with 2 seats (XBE_ONLINE_SEATS=2): the second player to join is told the game is full."""
+    host = Copy(args.root, args.inst_a, "host", env={"XBE_ONLINE_SEATS": "2"})
+    join = Copy(args.root, args.inst_b, "join")
+    third = Copy(args.root, args.inst_c, "third")
+    ok = False
+    try:
+        for c in (host, join, third):
+            c.start()
+        for c in (host, join, third):
+            to_online(c, run)
+        code = host_game(host, run)
+        join_code(join, run, code)
+        joined, m = wait_joined(join)
+        if not joined:
+            raise Timeout(f"the first player did not get in: {m.group(0)}")
+        join_code(third, run, code)
+        box_then_ok(third, run, "full_box")
+        keyboard_again(third)
+        run.say("the third player was told the game is full, and is back on the keyboard")
+        # a seat frees up: the first player leaves, the third gets in with the same code
+        join.mark()
+        join.press("b", after=1.5)
+        join.wait_screen(ONLINE, 20)
+        host.wait(r"member m\d+ left", 20)
+        time.sleep(1.0)
+        third.mark()
+        third.char(13)
+        joined, m = wait_joined(third)
+        if not joined:
+            raise Timeout(f"the third player did not get in once a seat was free: {m.group(0)}")
+        run.shot(third, "full_third_in")
+        run.shot(join, "full_join_back_on_online_play")
+        ok = True
+    finally:
+        for c in (host, join, third):
+            c.stop()
+    return ok
+
+
+def down(args, run):
+    """The server stopped: Host Game and Join Game say so, and nothing hangs."""
+    host = Copy(args.root, args.inst_a, "host")
+    join = Copy(args.root, args.inst_b, "join")
+    ok = True
+    try:
+        host.start()
+        join.start()
+        to_online(host, run)
+        to_online(join, run)
+        run.shot(host, "down_online_play")
+        host.mark()
+        host.press("a")
+        time.sleep(6)
+        host.read()
+        run.say("host: " + " | ".join(l.strip() for l in host.lines[host.cursor:] if "online" in l or "menulog: box" in l)[:1500])
+        run.shot(host, "down_host")
+        if host.screen.endswith(NEW_GAME):
+            host.press("a")
+            time.sleep(8)
+            run.shot(host, "down_host_staging")
+            host.mark()
+            host.press("b", after=1.5)
+            host.press("b", after=1.5)
+            host.wait_screen(ONLINE, 15)
+            run.say("host: back on Online Play's screen")
+        join_code(join, run, "HBCD234")
+        try:
+            box_then_ok(join, run, "down_join_box", timeout=40)
+            keyboard_again(join)
+        except Timeout as e:
+            ok = False
+            run.say(f"join: {e}")
+            run.shot(join, "down_join_stuck")
+    finally:
+        host.stop()
+        join.stop()
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
     ap.add_argument("out")
     ap.add_argument("test")
+    ap.add_argument("--inst-c", type=int, default=5)
     ap.add_argument("--inst-a", type=int, default=3)
     ap.add_argument("--inst-b", type=int, default=4)
     ap.add_argument("--count", type=int, default=1)
