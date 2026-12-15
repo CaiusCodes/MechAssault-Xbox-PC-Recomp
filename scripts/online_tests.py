@@ -16,7 +16,9 @@ import time
 import traceback
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-from online_harness import Copy, Timeout  # noqa: E402
+from online_harness import Copy, Timeout, user32  # noqa: E402
+import ctypes
+import ctypes.wintypes as wt
 
 ALPHABET = "23456789ABCDEFGHJKMNPQRSTVWXYZ"
 MULTIPLAYER = "Player 'Mech Selection Menu"
@@ -690,12 +692,164 @@ def lan(args, run):
     return ok
 
 
+def sizes(args, run):
+    """Online Play's screens at each window size: the screen, the code keyboard with a code, a message box,
+    the host's Staging with its code. One copy at a time; settings.toml's size is put back afterwards."""
+    path = os.path.join(args.root, "settings.toml")
+    with open(path, encoding="utf-8") as f:
+        saved = f.read()
+    import re as _re
+    ok = True
+    try:
+        for size in args.sizes.split(","):
+            w, h = size.split("x")
+            text = _re.sub(r"(?m)^width = .*$", f"width = {w}", saved)
+            text = _re.sub(r"(?m)^height = .*$", f"height = {h}", text)
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(text)
+            c = Copy(args.root, args.inst_a, "host", exe=args.exe)
+            try:
+                c.start()
+                to_online(c, run)
+                time.sleep(0.8)
+                hwnd, _ = c.window()
+                cr = wt.RECT()
+                user32.GetClientRect(hwnd, ctypes.byref(cr))
+                run.say(f"{size}: the window's client area is {cr.right}x{cr.bottom}")
+                run.shot(c, f"{size}_1_online_play")
+                c.mark()
+                c.press("down")
+                c.press("a")
+                c.wait_screen(KEYBOARD, 15)
+                time.sleep(0.4)
+                c.type("Q7RM2XK")
+                time.sleep(0.6)
+                run.shot(c, f"{size}_2_keyboard")
+                c.char(13)
+                box_then_ok(c, run, f"{size}_3_no_game_box")
+                keyboard_again(c)
+                c.press("b", after=1.0)
+                c.wait_screen(ONLINE, 15)
+                time.sleep(0.6)
+                c.press("up")
+                host_game(c, run)
+                time.sleep(1.5)
+                run.shot(c, f"{size}_4_host_staging")
+            except Exception as e:
+                ok = False
+                run.say(f"{size}: FAIL {e}")
+                run.shot(c, f"{size}_fail")
+            finally:
+                c.stop()
+    finally:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(saved)
+    return ok
+
+
+KEY_ROWS = ["1234567890", "abcdefghij", "klmnopqrst", "uvwxyz"]
+
+
+def key_pos(name):
+    if name == "Done":
+        return 0, -1
+    if name.lower().startswith("backspace"):
+        return 3, 7
+    for r, row in enumerate(KEY_ROWS):
+        if len(name) == 1 and name.lower() in row:
+            return r, row.index(name.lower())
+    return None
+
+
+def focus_now(c):
+    c.read()
+    for l in reversed(c.lines):
+        m = re.search(r"menulog: focus '([^']*)'", l)
+        if m:
+            return m.group(1)
+    return "?"
+
+
+def pad_type(c, run, code, limit=14):
+    """The code entered with the pad alone: the cursor walked to each key, A on it; then the cursor at Done."""
+    presses = 0
+    for ch in code:
+        target = ch if len(ch) > 1 else ch.lower()
+        while True:
+            cur = focus_now(c)
+            if cur.lower() == target.lower():
+                break
+            p = key_pos(cur)
+            t = key_pos(target)
+            if p is None or t is None:
+                raise Timeout(f"pad typing: unknown key {cur!r} or {target!r}")
+            if p[0] != t[0]:
+                c.press("down" if t[0] > p[0] else "up", hold=90, after=0.25)
+            else:
+                c.press("right" if t[1] > p[1] else "left", hold=90, after=0.25)
+            presses += 1
+            if presses > limit * len(code):
+                raise Timeout(f"pad typing: never reached {target!r} (at {cur!r})")
+        c.press("a", hold=90, after=0.3)
+        presses += 1
+    return presses
+
+
+def pad_code(args, run):
+    """A controller-only player: the code typed on the on-screen keyboard with the pad, then A on Done."""
+    host = Copy(args.root, args.inst_a, "host")
+    join = Copy(args.root, args.inst_b, "join")
+    ok = False
+    try:
+        host.start()
+        time.sleep(1.0)
+        join.start()
+        to_online(host, run)
+        to_online(join, run)
+        code = host_game(host, run)
+        join.mark()
+        join.press("down")
+        join.press("a")
+        join.wait_screen(KEYBOARD, 15)
+        time.sleep(0.5)
+        for _ in range(8):
+            join.char(8)
+        time.sleep(0.3)
+        t = time.time()
+        # a slip on the way: V typed, then Backspace (on the pad, its key) takes it back
+        presses = pad_type(join, run, code[:3] + "v")
+        presses += pad_type(join, run, ["Backspace"])
+        time.sleep(0.4)
+        typed = [l for l in join.lines if "online menu" in l]
+        run.shot(join, "pad_code_after_backspace")
+        presses += pad_type(join, run, code[3:])
+        time.sleep(0.4)
+        cur = focus_now(join)
+        run.shot(join, "pad_code_typed")
+        run.say(f"pad: {code} in {presses} presses, {time.time() - t:.1f} s; the cursor is now on {cur!r}")
+        if cur != "Done":
+            raise Timeout(f"the cursor did not go to Done after the 7th character (on {cur!r})")
+        join.mark()
+        join.press("a")
+        joined, m = wait_joined(join)
+        if not joined:
+            raise Timeout(f"not joined: {m.group(0)}")
+        time.sleep(1.5)
+        run.shot(join, "pad_code_joined")
+        ok = True
+    finally:
+        host.stop()
+        join.stop()
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
     ap.add_argument("out")
     ap.add_argument("test")
     ap.add_argument("--exe", default="MechAssault.exe")
+    ap.add_argument("--sizes", default="1280x720,1920x1080,2560x1440,3440x1440,3840x2160")
     ap.add_argument("--inst-c", type=int, default=5)
     ap.add_argument("--inst-a", type=int, default=3)
     ap.add_argument("--inst-b", type=int, default=4)

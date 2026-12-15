@@ -160,6 +160,21 @@ void DeviceEvent(uint32_t id, bool added) {
 }
 #endif
 
+namespace {
+std::mutex g_read_lock;
+Pad g_title_read[4];
+}  // namespace
+void NoteTitleRead(int port, const Pad& pad) {
+    if (port < 0 || port >= 4) return;
+    std::lock_guard lock(g_read_lock);
+    g_title_read[port] = pad;
+}
+Pad LastTitleRead(int port) {
+    if (port < 0 || port >= 4) return {};
+    std::lock_guard lock(g_read_lock);
+    return g_title_read[port];
+}
+
 Pad Poll(int port) {
     Pad p;
     {

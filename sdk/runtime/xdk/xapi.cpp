@@ -112,6 +112,7 @@ HLE_STDCALL(XInputGetState, 2) {
                  p.analog[0], p.analog[1], p.lx, p.ly);
     }
     h.last = p;
+    input::NoteTitleRead(int(port), p);
     uint32_t s = a[1];
     W32(s, h.packet);  // XINPUT_STATE: packet, buttons, 8 analog buttons, thumbs
     W16(s + 4, p.buttons);

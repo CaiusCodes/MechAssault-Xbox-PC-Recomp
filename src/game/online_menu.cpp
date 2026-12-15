@@ -93,6 +93,8 @@ constexpr char kAlphabet[] = "23456789ABCDEFGHJKMNPQRSTVWXYZ";  // online/signal
 
 bool g_code_mode = false;   // Online Play's Join Game: the keyboard asks for a code and the games list joins its game
 bool g_auto_joined = false;  // this lookup's game was joined once (pressed A for the player)
+uint32_t g_grid_focus = 0;  // the key the cursor was on last frame
+int g_grid_way = -1;        // the way steered last frame (a short tap can be over by the frame its move shows)
 bool g_focus_join = false;   // Online Play's screen comes back with JOIN GAME focused (after leaving a joined game)
 bool g_in_code_game = false; // a player who joined by code reached the game's Staging (leaving it: Online Play's screen)
 bool g_kb_coded = false;     // the keyboard wears the pass code look
@@ -288,8 +290,12 @@ void LogTree(const char* what, uint32_t tree) {
         std::snprintf(extra, sizeof(extra), "(id %u x %d y %d state %u flags %X link %08X) ", R32(w + 0x68),
                       int(R32(w + 0x58)), int(R32(w + 0x5C)), R32(w + 0x48), R32(w + 0x70), R32(w + 0x90));
         names += extra;
+        if (names.size() > 3000) {  // the log's lines have a limit: the rest on lines of their own
+            LOGI("online menu: %s: %s", what, names.c_str());
+            names.clear();
+        }
     }
-    LOGI("online menu: %s: %s", what, names.c_str());
+    if (!names.empty()) LOGI("online menu: %s: %s", what, names.c_str());
 }
 
 void SetText(X86Context& ctx, uint32_t w, uint32_t text) {
@@ -371,6 +377,7 @@ void DressKeyboard(X86Context& ctx, uint32_t kb) {
     for (auto& [w, state] : g_greyed) SetState(ctx, w, 5);  // the cursor passes them by (0x69EA0)
     for (auto& [w, flags] : g_hidden) Show(w, false);
     LOGI("online menu: the code keyboard: %zu keys passed by, %zu hidden", g_greyed.size(), g_hidden.size());
+    g_grid_focus = 0;
     g_kb_coded = true;
 }
 
@@ -595,6 +602,94 @@ bool MechAssaultKeyboardActivate(X86Context& ctx, uint8_t*) {
     return true;
 }
 
+// the code keyboard's cursor on a plain grid (2026-12-15: the game moves it by the keys' distances, so Right from Z
+// went up to Q and Backspace, drawn wide to Z's right, could only be reached from R): rows of the keys as drawn, Done
+// left of the digits, Backspace under Q to T; keys a code never has are passed over as the game passes them
+constexpr const char* kGridRows[4][11] = {
+    {"Done", "1", "2", "3", "4", "5", "6", "7", "8", "9", "0"},
+    {"Done", "a", "b", "c", "d", "e", "f", "g", "h", "i", "j"},
+    {"Done", "k", "l", "m", "n", "o", "p", "q", "r", "s", "t"},
+    {"Done", "u", "v", "w", "x", "y", "z", "Backspace", "Backspace", "Backspace", "Backspace"},
+};
+bool GridSkipped(const char* name) {
+    return !std::strcmp(name, "i") || !std::strcmp(name, "l") || !std::strcmp(name, "o") || !std::strcmp(name, "u");
+}
+bool GridFind(const std::string& name, int& row, int& col) {
+    if (name == "Done") {
+        row = 0, col = 0;
+        return true;
+    }
+    for (int r = 0; r < 4; r++)
+        for (int c = 1; c < 11; c++)
+            if (name == kGridRows[r][c]) {
+                row = r, col = c;
+                if (name == "Backspace") col = 8;  // Up goes to R, the middle of what it lies under
+                return true;
+            }
+    return false;
+}
+// where the cursor should go from the key `from` steered that way (0 up, 1 down, 2 left, 3 right): its name, or
+// nothing to leave the game's choice
+const char* GridMove(const std::string& from, int dir) {
+    int r, c;
+    if (!GridFind(from, r, c)) return nullptr;
+    const char* here = kGridRows[r][c];
+    if (dir == 2 || dir == 3) {
+        const int step = dir == 3 ? 1 : -1;
+        for (int k = c + step; k >= 0 && k < 11; k += step) {
+            const char* n = kGridRows[r][k];
+            if (std::strcmp(n, here) && !GridSkipped(n)) return n;
+        }
+        return here;  // the row's end: it stays
+    }
+    if (c == 0) return dir == 1 ? "a" : "Done";  // Done: Down to A, Up stays
+    const int nr = r + (dir == 1 ? 1 : -1);
+    if (nr < 0 || nr > 3) return here;
+    // straight up or down, or the nearest key beside it that a code has
+    for (int d = 0; d < 11; d++)
+        for (int k : {c - d, c + d})
+            if (k >= 1 && k < 11 && !GridSkipped(kGridRows[nr][k])) return kGridRows[nr][k];
+    return here;
+}
+// the way the player is steering, as the title read the controller this frame: 0 up, 1 down, 2 left, 3 right, -1 none
+int SteeredWay() {
+    const input::Pad p = input::LastTitleRead(0);
+    if (p.buttons & 1) return 0;
+    if (p.buttons & 2) return 1;
+    if (p.buttons & 4) return 2;
+    if (p.buttons & 8) return 3;
+    constexpr int kTilt = 16000;
+    if (p.ly > kTilt) return 0;
+    if (p.ly < -kTilt) return 1;
+    if (p.lx < -kTilt) return 2;
+    if (p.lx > kTilt) return 3;
+    return -1;
+}
+
+// the cursor moved by the game this frame: put where the grid says, if the player steered it
+void GridFrame(X86Context& ctx, uint32_t kb) {
+    const uint32_t tree = R32(kb + 0x64);
+    const uint32_t now = R32(kb + 0x10);
+    if (tree && now && g_grid_focus && now != g_grid_focus && mem::IsCommitted(g_grid_focus + 0x28)) {
+        int way = SteeredWay();
+        if (way < 0) way = g_grid_way;
+        const uint32_t n = R32(g_grid_focus + 0x24);
+        if (way >= 0 && n && mem::IsCommitted(n)) {
+            const std::string from = kernel::ReadCString(n, 40);
+            if (const char* want = GridMove(from, way))
+                if (const uint32_t w = Named(tree, want); w && w != now) {
+                    if (std::getenv("XBE_MENULOG")) LOGI("menulog: grid %s way %d -> %s", from.c_str(), way, want);
+                    CallThis(ctx, kb, kSetFocus, {w, 0});
+                    g_grid_focus = R32(kb + 0x10);
+                    g_grid_way = SteeredWay();
+                    return;
+                }
+        }
+    }
+    g_grid_focus = now;
+    g_grid_way = SteeredWay();
+}
+
 // a key of the keyboard is chosen (its action, 0x9A860, ret 4: the widget): only what a code has
 bool MechAssaultKeyboardPress(X86Context& ctx, uint8_t*) {
     if (!g_kb_coded || !Coding()) return false;
@@ -694,7 +789,16 @@ bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
         }
     }
     if (changed) ShowText(ctx, self);
-    g_left = ReadText(self);
+    GridFrame(ctx, self);
+    const std::u16string now = ReadText(self);
+    // the seventh character in (typed, pasted or picked with the pad): the cursor to Done, one press from joining
+    if (now.size() == kCodeLength && g_left.size() < kCodeLength)
+        if (const uint32_t tree = R32(self + 0x64))
+            if (const uint32_t done = Named(tree, "Done"); done && R32(self + 0x10) != done) {
+                CallThis(ctx, self, kSetFocus, {done, 0});
+                g_grid_focus = done;
+            }
+    g_left = now;
     return false;
 }
 
