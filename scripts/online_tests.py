@@ -10,6 +10,7 @@ import argparse
 import json
 import os
 import random
+import re
 import sys
 import time
 import traceback
@@ -620,11 +621,81 @@ def down(args, run):
     return ok
 
 
+def lan(args, run):
+    """System Link (LAN / VIRTUAL LAN) still works on its own: a host makes a game with Y, the other copy sees it
+    listed and joins with A, a match starts and ends; no pass code, nothing asked of the Online Play server."""
+    host = Copy(args.root, args.inst_a, "host", exe=args.exe)
+    join = Copy(args.root, args.inst_b, "join", exe=args.exe)
+    ok = False
+    try:
+        host.start()
+        time.sleep(1.0)
+        join.start()
+        to_lan(host, run)
+        to_lan(join, run)
+        time.sleep(1.0)
+        run.shot(host, "lan_list_empty")
+        host.mark()
+        host.press("y")
+        host.wait_screen(NEW_GAME, 15)
+        time.sleep(0.5)
+        host.press("a")
+        host.wait_screen(STAGING, 15)
+        t = time.time()
+        # the joiner's list shows the game: A joins it
+        end = time.time() + 40
+        while time.time() < end:
+            join.read()
+            if join.screen.endswith(STAGING):
+                break
+            join.press("a", after=1.5)
+        join.wait_screen(STAGING, 5)
+        run.say(f"LAN: the joiner is in the host's Staging {time.time() - t:.1f} s after the game was made")
+        time.sleep(1.5)
+        run.shot(host, "lan_host_staging")
+        run.shot(join, "lan_join_staging")
+        start_match(host, join, run)
+        run.say("LAN: in play")
+        play_a_little(host, 6)
+        run.shot(host, "lan_in_play")
+        host.mark()
+        join.mark()
+        quit_match(host)
+        host.wait(r"Relaunched", 90)
+        time.sleep(2)
+        run.shot(join, "lan_join_host_left")
+        join.press("a", after=1.0)  # the game's own "the host left" box
+        join.wait(r"Relaunched", 60)
+        time.sleep(6)
+        host.read()
+        join.read()
+        run.say(f"LAN after the match: host on {host.screen}, joiner on {join.screen}")
+        time.sleep(3)
+        run.shot(host, "lan_host_after_match")
+        run.shot(join, "lan_join_after_match")
+        bad = []
+        for c in (host, join):
+            c.read()
+            for l in c.lines:
+                if re.search(r"game's code|asking for your game's code|Online Play server|restarted out of Online Play", l):
+                    bad.append(f"{c.name}: {l.strip()}")
+        if bad:
+            run.say("LAN touched Online Play: " + " | ".join(bad[:6]))
+        else:
+            run.say("LAN: no pass code, no Online Play server, no Online Play screen after the match")
+        ok = not bad
+    finally:
+        host.stop()
+        join.stop()
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
     ap.add_argument("out")
     ap.add_argument("test")
+    ap.add_argument("--exe", default="MechAssault.exe")
     ap.add_argument("--inst-c", type=int, default=5)
     ap.add_argument("--inst-a", type=int, default=3)
     ap.add_argument("--inst-b", type=int, default=4)
