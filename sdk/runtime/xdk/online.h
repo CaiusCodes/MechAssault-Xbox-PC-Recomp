@@ -85,7 +85,10 @@ ServiceState ServerState();
 // true once, with the code the player last typed ("" if none), so the game's screens can go back to Online Play's
 // instead of System Link's games list, where the restart lands (j 2026-12-15). The host's next game asks the
 // server for its last code again (room.ts REOPEN_MS), so the players it invited keep the same one
-bool Resumed(std::string& code);
+bool Resumed(std::string& code, bool& host);
+// a short value that lives through the game's restart (the host's New Game choices); "" if none
+void KeepForRestart(const char* name, const std::string& value);
+std::string KeptFromRestart(const char* name);  // host: it was hosting, else joining by code
 // Direct Connection's warning was accepted (Settings::online_direct); AcceptDirect saves it
 bool DirectAccepted();
 void AcceptDirect();

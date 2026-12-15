@@ -1,5 +1,6 @@
 #pragma once
 #include <cstdint>
+#include <string>
 
 namespace input {
 
@@ -19,6 +20,10 @@ Pad Poll(int port);
 // way it was steered this frame without polling again (src/game/online_menu.cpp)
 void NoteTitleRead(int port, const Pad& pad);
 Pad LastTitleRead(int port);
+// mechassault-recomp patch: presses for a menu to make on the player's behalf on port 0, one a 240 ms: U D L R (the
+// d-pad), A. For the host's New Game after a match: its game type and mission picked again (src/game/online_menu.cpp)
+void QueueTaps(const std::string& taps);
+bool Tapping();
 bool AnyController();  // mechassault-recomp patch: a real controller is connected
 void Rumble(int port, uint16_t left, uint16_t right);
 void DeviceEvent(uint32_t id, bool added);  // breakdown-recomp patch (native Linux build): a pad plugged in or out

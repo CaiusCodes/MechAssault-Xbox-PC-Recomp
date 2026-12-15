@@ -2,6 +2,8 @@
 #include "core/input.h"
 
 #include <algorithm>
+#include <chrono>
+#include <string>
 #include <cmath>
 #include <iterator>
 #include <mutex>
@@ -175,6 +177,40 @@ Pad LastTitleRead(int port) {
     return g_title_read[port];
 }
 
+namespace {
+std::mutex g_tap_lock;
+std::string g_taps;
+std::chrono::steady_clock::time_point g_tap_start;
+void ApplyTaps(Pad& p) {
+    std::lock_guard lock(g_tap_lock);
+    if (g_taps.empty()) return;
+    const auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now() - g_tap_start).count();
+    const size_t i = size_t(ms / 240);
+    if (i >= g_taps.size()) {
+        g_taps.clear();
+        return;
+    }
+    if (ms % 240 >= 120) return;  // let go between presses
+    p.connected = true;
+    switch (g_taps[i]) {
+        case 'U': p.buttons |= 1; break;
+        case 'D': p.buttons |= 2; break;
+        case 'L': p.buttons |= 4; break;
+        case 'R': p.buttons |= 8; break;
+        case 'A': p.analog[0] = 0xFF; break;
+        default: break;
+    }
+}
+}  // namespace
+void QueueTaps(const std::string& taps) {
+    std::lock_guard lock(g_tap_lock);
+    g_taps = taps;
+    g_tap_start = std::chrono::steady_clock::now() + std::chrono::milliseconds(120);
+}
+bool Tapping() {
+    std::lock_guard lock(g_tap_lock);
+    return !g_taps.empty();
+}
 Pad Poll(int port) {
     Pad p;
     {
@@ -207,6 +243,7 @@ Pad Poll(int port) {
         }
     }
     if (app::kGame.pad) app::kGame.pad(port, p);
+    if (port == 0) ApplyTaps(p);
     // breakdown-recomp patch: the PC settings menu has the controls; the pad stays connected, idle. Once it closes,
     // the buttons that were held for it (B, Start, Enter) stay away from the game until they are let go.
     bool open = app::MenuOpen();

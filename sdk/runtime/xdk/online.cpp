@@ -60,6 +60,7 @@ std::atomic<bool> g_declined{false};  // "Not now", until the player next choose
 constexpr const char* kEnvChosen = "MECHASSAULT_ONLINE";
 constexpr const char* kEnvCode = "MECHASSAULT_ONLINE_CODE";
 constexpr const char* kEnvHosted = "MECHASSAULT_ONLINE_HOSTED";
+constexpr const char* kEnvRole = "MECHASSAULT_ONLINE_ROLE";  // HOST or JOIN: what this player last did
 void Keep(const char* name, const std::string& value) {
 #ifdef _WIN32
     SetEnvironmentVariableA(name, value.empty() ? nullptr : value.c_str());
@@ -542,6 +543,7 @@ bool Service(Room& room, const Info& info) {
                                                                                 : "a new code");
                 g_last_host_code = g_host_code;
                 Keep(kEnvHosted, g_host_code);
+                Keep(kEnvRole, "HOST");
                 LOGI("online: hosting; the server gave the game its code");
                 // the code itself only for the developers' network log (xnet.cpp), which the local tests read
                 if (std::getenv("XBE_NETLOG")) LOGI("online: (XBE_NETLOG) the game's code is %s", g_host_code.c_str());
@@ -879,7 +881,10 @@ void LookUp(const std::string& code) {
         g_look_next = g_look_asked = now;
         if (!code.empty()) g_refused.erase(code);  // typed again: tried again at once
     }
-    if (!code.empty()) Keep(kEnvCode, code);
+    if (!code.empty()) {
+        Keep(kEnvCode, code);
+        Keep(kEnvRole, "JOIN");
+    }
     if (!code.empty()) Start();
     g_wake.notify_all();
 }
@@ -902,7 +907,8 @@ Lookup LookupState() { return Lookup::None; }
 
 #endif  // XBE_ONLINE
 
-bool Resumed(std::string& code) {
+bool Resumed(std::string& code, bool& host) {
+    host = false;
     static std::atomic<bool> taken{false};
     if (taken.exchange(true)) return false;
 #ifdef _WIN32
@@ -911,6 +917,7 @@ bool Resumed(std::string& code) {
     return false;
 #endif
     code = Kept(kEnvCode);
+    host = Kept(kEnvRole) == "HOST";
 #if XBE_ONLINE
     {
         std::lock_guard<std::mutex> lock(g_lock);
@@ -925,6 +932,8 @@ int Asking() { return g_asking.load(); }
 
 ServiceState ServerState() { return ServiceState(g_service.load()); }
 
+void KeepForRestart(const char* name, const std::string& value) { Keep(name, value); }
+std::string KeptFromRestart(const char* name) { return Kept(name); }
 bool DirectAccepted() {
     if (g_direct.load()) return true;
     std::lock_guard<std::recursive_mutex> ui(app::UiLock());  // before Start has read it

@@ -148,8 +148,16 @@ def join_code(c, run, code, enter=True, paste=False):
         c.char(13)
 
 
+_clip_saved = None
+
+
 def set_clipboard(text):
+    """The clipboard set for a paste test; what was on it before is put back when the test ends (main)."""
     import subprocess
+    global _clip_saved
+    if _clip_saved is None:
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", "Get-Clipboard -Raw"], capture_output=True, text=True)
+        _clip_saved = r.stdout if r.returncode == 0 else ""
     subprocess.run(["powershell", "-NoProfile", "-Command", f"Set-Clipboard -Value '{text}'"], check=False)
 
 
@@ -322,7 +330,7 @@ def cycles(args, run):
                 code = host_game(host, run)
                 same = first is None or code == first
                 first = first or code
-                join_code(join, run, None if i else code)  # later rounds: the code the keyboard kept
+                join_code(join, run, None if (i and first == code) else code)  # later rounds: the kept code
                 joined, m = wait_joined(join)
                 if not joined:
                     raise Timeout(f"not joined: {m.group(0)}")
@@ -356,7 +364,18 @@ def cycles(args, run):
                 run.shot(host, f"cycle{i:03d}_fail_host")
                 run.shot(join, f"cycle{i:03d}_fail_join")
                 run.event("cycle", n=i + 1, ok=False, error=str(e))
-                break
+                if not args.keep_going:
+                    break
+                # the watchdog: both copies closed and started again, then on to the next round
+                host.stop()
+                join.stop()
+                time.sleep(2)
+                host.start()
+                time.sleep(1.0)
+                join.start()
+                to_online(host, run)
+                to_online(join, run)
+                first = None
     finally:
         host.stop()
         join.stop()
@@ -843,12 +862,331 @@ def pad_code(args, run):
     return ok
 
 
+NETSIM_PROFILES = {
+    # name: XBE_NETSIM for each copy (each impairs what it receives: one-way delay is half the round trip)
+    "lan_0-5ms": "2,1,0,0,0",
+    "rtt30": "15,3,0,0,0",
+    "rtt80_loss0.5": "40,5,0.5,0,0",
+    "rtt150_loss1": "75,8,1,0,0",
+    "rtt250_loss2": "125,12,2,0,0",
+    "rtt300_loss5": "150,15,5,0,0",
+    "jitter_dup_reorder": "40,25,0.5,2,3",
+}
+
+
+def netpos_tracks(lines, t0):
+    """XBE_NETPOS lines: {(id, remote): [(absolute time, x, z)]}; remote is the flag for another PC's object."""
+    tracks = {}
+    rx = re.compile(r"^\[\s*([\d.]+)\].*netpos (\d+) ([0-9A-F]+) (-?[\d.]+) (-?[\d.]+) (-?[\d.]+) ms (\d+)")
+    for l in lines:
+        m = rx.search(l)
+        if m:
+            remote = bool(int(m.group(3), 16) & 0x20000)
+            tracks.setdefault((m.group(2), remote), []).append((t0 + float(m.group(1)), float(m.group(4)),
+                                                                 float(m.group(6))))
+    return tracks
+
+
+def follow_stats(true_track, seen_track):
+    """How the other copy saw a 'Mech: the delay that lines its path up best with where the 'Mech really was, how far
+    off it still was at that delay (typical and worst), and its biggest one-frame jump (a snap)."""
+    import bisect
+    if len(true_track) < 20 or len(seen_track) < 20:
+        return None
+    tt = [p[0] for p in true_track]
+
+    def at(t):
+        k = bisect.bisect_left(tt, t)
+        if k <= 0 or k >= len(tt):
+            return None
+        a, b = true_track[k - 1], true_track[k]
+        f = (t - a[0]) / (b[0] - a[0]) if b[0] > a[0] else 0
+        return a[1] + f * (b[1] - a[1]), a[2] + f * (b[2] - a[2])
+
+    sample = seen_track[::3]
+    best = None
+    for lag_ms in range(-200, 1201, 10):
+        errs = []
+        for t, x, z in sample:
+            p = at(t - lag_ms / 1000)
+            if p:
+                errs.append(((x - p[0]) ** 2 + (z - p[1]) ** 2) ** 0.5)
+        if len(errs) > 20:
+            mean = sum(errs) / len(errs)
+            if best is None or mean < best[0]:
+                best = (mean, lag_ms, sorted(errs))
+    if not best:
+        return None
+    mean, lag, errs = best
+    jumps = sorted(((b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2) ** 0.5 for a, b in zip(seen_track, seen_track[1:]))
+    span = seen_track[-1][0] - seen_track[0][0]
+    dist = sum(jumps)
+    return {"lag_ms": lag, "off_mean": round(mean, 2), "off_p95": round(errs[int(0.95 * (len(errs) - 1))], 2),
+            "off_max": round(errs[-1], 2), "jump_max": round(jumps[-1], 2),
+            "jump_p99": round(jumps[int(0.99 * (len(jumps) - 1))], 3), "speed": round(dist / span, 1) if span else 0,
+            "samples": len(seen_track)}
+
+
+def view_stats(mover, mover_t0, viewer, viewer_t0):
+    """The moving copy's own 'Mech (not remote, moved most) against the viewer's remote copy of it."""
+    mt = netpos_tracks(mover, mover_t0)
+    vt = netpos_tracks(viewer, viewer_t0)
+    def moved(tr):
+        return sum(((b[1] - a[1]) ** 2 + (b[2] - a[2]) ** 2) ** 0.5 for a, b in zip(tr, tr[1:]))
+    own = [(moved(v), k) for k, v in mt.items() if not k[1]]
+    if not own:
+        return None
+    _, key = max(own)
+    seen = vt.get((key[0], True))
+    if not seen:
+        return {"error": f"the viewer has no remote object {key[0]}", "viewer_objects": [list(k) for k in vt]}
+    return follow_stats(mt[key], seen)
+
+
+def netsim(args, run):
+    """Each network profile in turn: join by code, a match with the host's 'Mech walking, the other copy's view of
+    it measured (XBE_NETPOS), the match ended. The profiles are simulated on this PC (XBE_NETSIM), not a real path."""
+    names = args.profiles.split(",") if args.profiles else list(NETSIM_PROFILES)
+    results = {}
+    path = os.path.join(args.root, "settings.toml")
+    with open(path, encoding="utf-8") as f:
+        saved = f.read()
+    try:
+        if args.fps:
+            with open(path, "w", encoding="utf-8") as f:
+                f.write(re.sub(r"(?m)^fps_cap = .*$", f"fps_cap = {args.fps}", saved))
+        for name in names:
+            sim = NETSIM_PROFILES[name]
+            host = Copy(args.root, args.inst_a, "host", env={"XBE_NETSIM": sim, "XBE_NETPOS": "1"})
+            join = Copy(args.root, args.inst_b, "join", env={"XBE_NETSIM": sim, "XBE_NETPOS": "1"})
+            r = {"netsim": sim, "fps_cap": args.fps or "settings"}
+            try:
+                host.start()
+                time.sleep(1.0)
+                join.start()
+                to_online(host, run)
+                to_online(join, run)
+                code = host_game(host, run)
+                t = time.time()
+                join_code(join, run, code)
+                joined, m = wait_joined(join, 90)
+                r["join_s"] = round(time.time() - t, 1)
+                if not joined:
+                    raise Timeout(f"not joined: {m.group(0)}")
+                wait_host_sees(host, 1, 30)
+                time.sleep(1.5)
+                t = time.time()
+                start_match(host, join, run)
+                r["start_s"] = round(time.time() - t, 1)
+                time.sleep(3)
+                join.mark()
+                host.mark()
+                play_a_little(host, args.play)
+                join.read()
+                host.read()
+                gone = [l for l in join.lines[join.cursor:] + host.lines[host.cursor:]
+                        if re.search(r"left the game|member m\d+ left|lost the connection|disconnected", l)]
+                r["dropped"] = bool(gone)
+                r["join_sees_host"] = view_stats(host.lines[host.cursor:], host.t0, join.lines[join.cursor:], join.t0)
+                sim_lines = [l.strip() for l in join.lines if "(XBE_NETSIM)" in l][-1:]
+                r["join_netsim"] = sim_lines[0] if sim_lines else ""
+                run.shot(join, f"netsim_{name}_join_view")
+                run.shot(host, f"netsim_{name}_host_view")
+                quit_match(host)
+                host.wait(r"menulog: screen 'Xbox Live Lobby'", 90)  # the restarted game back on Online Play's screen
+                r["ok"] = not gone
+            except Exception as e:
+                r["ok"] = False
+                r["error"] = str(e)
+                run.shot(join, f"netsim_{name}_fail_join")
+                run.shot(host, f"netsim_{name}_fail_host")
+            finally:
+                host.stop()
+                join.stop()
+                import shutil
+                for c in (host, join):  # the copies' logs kept beside the results, without the position lines
+                    try:
+                        with open(c.logfile, "rb") as src, open(os.path.join(args.out, f"{name}_{c.name}.log"), "wb") as dst:
+                            for line in src:
+                                if b"netpos" not in line:
+                                    dst.write(line)
+                    except OSError:
+                        pass
+            results[name] = r
+            run.say(f"{name}: {json.dumps(r)}")
+            run.event("netsim", name=name, **{k: v for k, v in r.items() if k != "name"})
+    finally:
+        with open(path, "w", encoding="utf-8") as f:
+            f.write(saved)
+    with open(os.path.join(args.out, "netsim.json"), "w", encoding="utf-8") as f:
+        json.dump(results, f, indent=1)
+    return all(r.get("ok") for r in results.values())
+
+
+def entries(args, run):
+    """Code entry over and over in one session: the joiner types the host's code (or pastes it, every third time),
+    is taken into Staging, leaves with B and is back on Online Play's screen; every fifth time a wrong code first,
+    its message, and back to the keyboard. Memory and handles noted as it goes."""
+    host = Copy(args.root, args.inst_a, "host")
+    join = Copy(args.root, args.inst_b, "join")
+    passed = 0
+    times = []
+    try:
+        host.start()
+        time.sleep(1.0)
+        join.start()
+        to_online(host, run)
+        to_online(join, run)
+        code = host_game(host, run)
+        for i in range(args.count):
+            t = time.time()
+            try:
+                join.mark()
+                join.read()
+                focus = focus_now(join)
+                if focus != "Optimatch":
+                    join.press("down")
+                join.press("a")
+                keyboard_again(join, 15)
+                time.sleep(0.3)
+                clear_keyboard(join)
+                if i % 5 == 4:
+                    wrong = "".join(random.choice(ALPHABET) for _ in range(7))
+                    join.mark()
+                    join.type(wrong)
+                    join.char(13)
+                    box_then_ok(join, run, f"entry{i:03d}_wrong", timeout=30) if i < 10 else box_then_ok_quiet(join)
+                    keyboard_again(join, 15)
+                    clear_keyboard(join)
+                join.mark()
+                if i % 3 == 2:
+                    set_clipboard(f"code: {code.lower()[:3]}-{code.lower()[3:]}")
+                    join.char(22)
+                    time.sleep(0.3)
+                else:
+                    join.type(code)
+                join.char(13)
+                joined, m = wait_joined(join, 40)
+                if not joined:
+                    raise Timeout(f"not joined: {m.group(0)}")
+                dt = time.time() - t
+                times.append(dt)
+                time.sleep(1.0)
+                join.mark()
+                join.press("b", after=1.0)
+                join.wait_screen(ONLINE, 20)
+                time.sleep(0.6)
+                passed += 1
+                if i % 10 == 9 or i == 0:
+                    run.say(f"entry {i + 1}: ok in {dt:.1f} s; host {host.stats()} join {join.stats()}")
+                run.event("entry", n=i + 1, ok=True, s=round(dt, 1), paste=i % 3 == 2, wrong_first=i % 5 == 4,
+                          host=host.stats(), join=join.stats())
+            except Exception as e:
+                run.say(f"entry {i + 1}: FAILED: {e}")
+                run.shot(join, f"entry{i:03d}_fail_join")
+                run.shot(host, f"entry{i:03d}_fail_host")
+                run.event("entry", n=i + 1, ok=False, error=str(e))
+                for _ in range(3):  # back to Online Play's screen, if it can be reached
+                    join.read()
+                    if join.screen.endswith("00313BE8"):
+                        break
+                    join.press("b", after=1.2)
+                    if join.screen.endswith("00315298"):
+                        join.press("a", after=1.2)
+    finally:
+        host.stop()
+        join.stop()
+    if times:
+        st = sorted(times)
+        run.say(f"{passed} of {args.count} code entries joined; seconds from Join Game to in: median {st[len(st) // 2]:.1f}, "
+                f"max {st[-1]:.1f}")
+    return passed == args.count
+
+
+def box_then_ok_quiet(c, timeout=30):
+    c.wait(r"menulog: box up", timeout)
+    time.sleep(0.6)
+    c.press("a", after=0.6)
+    c.wait(r"menulog: box answered", 10)
+
+
+def rematch(args, run):
+    """After a match: the host lands on New Game (the mission it picked kept?), the player rejoins by itself, waiting
+    for the host; the host's A puts them back in the same lobby with the same code. --count rounds."""
+    host = Copy(args.root, args.inst_a, "host")
+    join = Copy(args.root, args.inst_b, "join")
+    passed = 0
+    try:
+        host.start()
+        time.sleep(1.0)
+        join.start()
+        to_online(host, run)
+        to_online(join, run)
+        host.mark()
+        host.press("a")
+        host.wait_screen(NEW_GAME, 15)
+        time.sleep(0.5)
+        host.press("right")  # another game type and mission than the defaults, to see whether they are kept
+        time.sleep(0.4)
+        host.press("down")
+        time.sleep(0.4)
+        host.press("right")
+        time.sleep(0.4)
+        host.press("right")
+        time.sleep(0.5)
+        run.shot(host, "rematch_new_game_first")
+        host.press("a")
+        host.wait_screen(STAGING, 15)
+        code = host.wait(r"the game's code is ([A-Z0-9]+)", 30).group(1)
+        join_code(join, run, code)
+        joined, m = wait_joined(join)
+        if not joined:
+            raise Timeout(f"not joined: {m.group(0)}")
+        wait_host_sees(host, 1, 30)
+        for i in range(args.count):
+            t = time.time()
+            time.sleep(1.5)
+            start_match(host, join, run)
+            play_a_little(host, args.play)
+            host.mark()
+            join.mark()
+            quit_match(host)
+            join.wait(r"online: left the game", 30)
+            time.sleep(1.5)
+            join.press("a", after=1.0)  # Continue on "The host Xbox has left the game."
+            back = time.time()
+            back = time.time()
+            m = host.wait(r"the host's New Game again: game type (\d+), mission (\d+)", 90)
+            kept = (m.group(1), m.group(2))
+            host.wait_screen(STAGING, 30)
+            code2 = host.wait(r"the game's code is ([A-Z0-9]+)", 30).group(1)
+            run.shot(host, f"rematch{i}_host_back")
+            run.shot(join, f"rematch{i}_join_waiting")
+            joined, m = wait_joined(join, 60)
+            if not joined:
+                raise Timeout(f"round {i + 1}: the player did not rejoin: {m.group(0)}")
+            wait_host_sees(host, 1, 30)
+            rejoin_s = time.time() - back
+            time.sleep(1.0)
+            run.shot(host, f"rematch{i}_host_lobby")
+            run.shot(join, f"rematch{i}_join_lobby")
+            passed += 1
+            run.say(f"round {i + 1}: ok; code {'same' if code2 == code else 'NEW ' + code2}; game type/mission kept as "
+                    f"{kept}; both back in the lobby {rejoin_s:.1f} s after the match ended, {time.time() - t:.0f} s round")
+    finally:
+        host.stop()
+        join.stop()
+    return passed == args.count
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
     ap.add_argument("out")
     ap.add_argument("test")
     ap.add_argument("--exe", default="MechAssault.exe")
+    ap.add_argument("--profiles", default="")
+    ap.add_argument("--fps", type=int, default=0)
     ap.add_argument("--sizes", default="1280x720,1920x1080,2560x1440,3440x1440,3840x2160")
     ap.add_argument("--inst-c", type=int, default=5)
     ap.add_argument("--inst-a", type=int, default=3)
@@ -857,9 +1195,16 @@ def main():
     ap.add_argument("--play", type=int, default=20)
     ap.add_argument("--watch", type=int, default=0)
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--keep-going", action="store_true")
     args = ap.parse_args()
     run = Run(args.out)
-    ok = globals()[args.test](args, run)
+    try:
+        ok = globals()[args.test](args, run)
+    finally:
+        if _clip_saved is not None:
+            import subprocess
+            subprocess.run(["powershell", "-NoProfile", "-Command", "$input | Set-Clipboard"], input=_clip_saved,
+                           text=True, check=False)
     sys.exit(0 if ok else 1)
 
 

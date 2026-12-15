@@ -95,6 +95,13 @@ bool g_code_mode = false;   // Online Play's Join Game: the keyboard asks for a 
 bool g_auto_joined = false;  // this lookup's game was joined once (pressed A for the player)
 uint32_t g_grid_focus = 0;  // the key the cursor was on last frame
 int g_grid_way = -1;        // the way steered last frame (a short tap can be over by the frame its move shows)
+bool g_restore_new_game = false;  // the host's New Game picked again after a match (NewGameFrame)
+// after a match (the game restarts itself): the host back to New Game, each player rejoining the host's code on
+// its own, waiting for the host's room to come back (j 2026-12-16: "that's how it should work")
+bool g_resume_host = false;
+bool g_resume_join = false;
+std::chrono::steady_clock::time_point g_rejoin_until{}, g_rejoin_asked{};
+bool Rejoining() { return std::chrono::steady_clock::now() < g_rejoin_until; }
 bool g_focus_join = false;   // Online Play's screen comes back with JOIN GAME focused (after leaving a joined game)
 bool g_in_code_game = false; // a player who joined by code reached the game's Staging (leaving it: Online Play's screen)
 bool g_kb_coded = false;     // the keyboard wears the pass code look
@@ -167,6 +174,10 @@ std::string WarningText() {
                "können. Gib den Code deines Spiels nur Leuten, denen du vertraust. Möchtest du fortfahren?",
                "Le jeu en ligne vous connecte directement aux autres joueurs, qui peuvent ainsi voir votre adresse "
                "IP. Ne donnez le code de votre partie qu'à des personnes de confiance. Voulez-vous continuer ?");
+}
+std::string WaitingHostText() {
+    return Say("Waiting for the host to start the next game. . .", "Warte auf das nächste Spiel des Gastgebers. . .",
+               "En attente de la prochaine partie de l'hôte. . .");
 }
 std::string NoServerShort() {
     return Say("Can't reach the Online Play server.", "Online-Server nicht erreichbar.",
@@ -511,6 +522,7 @@ bool MechAssaultOnlineLobbyActivate(X86Context& ctx, uint8_t*) {
     for (uint32_t o = 0x124; o < 0x128; o++) kernel::G<uint8_t>(self + o) = 0;
     kernel::G<uint8_t>(self + 0x124) = 1;  // leaving asks nothing (its leave, 0x95970, asked to sign out of Xbox Live)
     g_code_mode = false;
+    g_rejoin_until = {};
     online::LookUp("");
     const uint32_t session = kernel::CallGuest(ctx, kSession, {});
     CallThis(ctx, session, kSessionLeave, {});
@@ -546,6 +558,23 @@ bool MechAssaultOnlineLobbyUpdate(X86Context& ctx, uint8_t*) {
     if (!Active()) return false;
     const uint32_t self = ctx.ecx;
     uint32_t r = CallThis(ctx, self, kBaseUpdate, {});
+    if ((g_resume_host || g_resume_join) && r == 0) {
+        const bool host = g_resume_host;
+        g_resume_host = g_resume_join = false;
+        if (MayGoOnline(ctx, self)) {
+            if (host) {
+                g_code_mode = false;
+                g_restore_new_game = true;
+                online::LookUp("");
+                ctx.eax = R32(kNewGameHash);
+            } else {
+                g_code_mode = true;
+                g_rejoin_until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+                ctx.eax = R32(kKeyboardHash);
+            }
+            return true;
+        }
+    }
     if (g_retype) {
         g_retype = false;
         if (r == 0) {
@@ -736,12 +765,71 @@ void LogScreen(uint32_t self) {
 }
 
 // every menu's base update (0x85250, thiscall, plain ret): the code keyboard takes typed keys
+// New Game (vtable 00313A18) keeps its game type and mission in the barrels at +0x12C and +0x128 (the choice's index
+// at +0x150, one a press of Right). In Online Play they are kept through the game's restart; when the host comes back
+// after a match the same presses are made for it, then A: the host is back in its lobby with the same game
+constexpr uint32_t kNewGameVt = 0x313A18;
+constexpr const char* kKeptType = "MECHASSAULT_ONLINE_TYPE";
+constexpr const char* kKeptMission = "MECHASSAULT_ONLINE_MISSION";
+std::chrono::steady_clock::time_point g_new_game_seen{};
+uint32_t BarrelChoice(uint32_t menu, uint32_t at) {
+    const uint32_t w = R32(menu + at);
+    return w && mem::IsCommitted(w + 0x150) ? R32(w + 0x150) : 0;
+}
+void NewGameFrame(uint32_t self) {
+    if (!self || R32(self) != kNewGameVt || !Active() || g_code_mode) {
+        g_new_game_seen = {};
+        return;
+    }
+    const auto now = std::chrono::steady_clock::now();
+    if (g_new_game_seen == std::chrono::steady_clock::time_point{}) g_new_game_seen = now;
+    if (g_restore_new_game) {
+        // one press at a time, each checked against the barrels, so a press the menu drops costs nothing
+        static int presses = 0;
+        static std::chrono::steady_clock::time_point last{};
+        if (now - g_new_game_seen < std::chrono::milliseconds(800) || input::Tapping() ||
+            now - last < std::chrono::milliseconds(350))
+            return;
+        const uint32_t type = std::min<uint32_t>(std::atoi(online::KeptFromRestart(kKeptType).c_str()), 16);
+        const uint32_t mission = std::min<uint32_t>(std::atoi(online::KeptFromRestart(kKeptMission).c_str()), 32);
+        const uint32_t focus = R32(self + 0x10);
+        std::string tap;
+        if (BarrelChoice(self, 0x12C) != type) tap = focus == R32(self + 0x12C) ? "R" : "U";
+        else if (BarrelChoice(self, 0x128) != mission) tap = focus == R32(self + 0x128) ? "R" : "D";
+        else tap = "A";
+        if (tap == "A" || ++presses > 48) {
+            g_restore_new_game = false;
+            if (presses > 48) {
+                LOGW("online menu: the host's New Game could not be picked again (game type %u, mission %u)", type, mission);
+                presses = 0;
+                return;
+            }
+            presses = 0;
+            LOGI("online menu: the host's New Game again: game type %u, mission %u, then on to its lobby", type, mission);
+        }
+        input::QueueTaps(tap);
+        last = now;
+        return;
+    }
+    if (input::Tapping()) return;
+    online::KeepForRestart(kKeptType, std::to_string(BarrelChoice(self, 0x12C)));
+    online::KeepForRestart(kKeptMission, std::to_string(BarrelChoice(self, 0x128)));
+}
 bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
     const uint32_t self = ctx.ecx;
     LogScreen(self);
+    NewGameFrame(self);
     ConnectFailureText(Active());
     if (!g_kb_coded || g_boxes || !self || R32(self) != kKeyboardVtable || !Coding()) return false;
     mechassault::TypingFrame();
+    if (Rejoining() && online::LookupState() == online::Lookup::None && ValidCode(CodeOf(ReadText(self)))) {
+        // rejoining after a match: the kept code goes in by itself
+        if (const uint32_t r = Submit(ctx, self)) {
+            g_rejoin_asked = std::chrono::steady_clock::now();
+            ctx.eax = r;
+            return true;
+        }
+    }
     const std::string typed = mechassault::TakeTyped();
     bool changed = false;
     for (char c : typed) {
@@ -808,10 +896,16 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
     const uint32_t self = ctx.ecx;
     // the game restarted itself after an Online Play match (a quick reboot, which lands on this list): back to Online
     // Play's screen, the code last typed ready in the keyboard (j 2026-12-15: it landed here, on the LAN)
-    if (std::string kept; mechassault::Rev1() && !g_code_mode && online::Resumed(kept)) {
+    std::string kept;
+    bool host = false;
+    if (mechassault::Rev1() && !g_code_mode && online::Resumed(kept, host)) {
         online::Choose(true);
         if (Active()) {
             if (!kept.empty()) g_typed = kept;
+            g_resume_host = host;
+            g_resume_join = !host && g_typed.size() == kCodeLength;
+            LOGI("online menu: after the match: %s", host ? "the host back to its lobby"
+                                                       : g_resume_join ? "rejoining the host's code" : "Online Play's screen");
             if (const uint32_t lobby = R32(kOnlineLobbyHash)) {
                 ctx.eax = lobby;
                 return true;
@@ -848,6 +942,17 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
     if (!code || g_boxes || R32(self + 0x124) == 1) return false;  // joining: the game's own join and messages
     const online::Lookup st = online::LookupState();
     if (st == online::Lookup::None || st == online::Lookup::Waiting || st == online::Lookup::Found) return false;
+    if (Rejoining() && (st == online::Lookup::NoRoom || st == online::Lookup::Closed || st == online::Lookup::NoAnswer ||
+                        st == online::Lookup::Started)) {
+        // the host is not back yet: asked again every 7 seconds (the server allows 10 lookups a minute)
+        const auto now = std::chrono::steady_clock::now();
+        if (now - g_rejoin_asked > std::chrono::seconds(7)) {
+            g_rejoin_asked = now;
+            g_auto_joined = false;
+            online::LookUp(g_typed);
+        }
+        return false;
+    }
     LOGI("online menu: the code found no game (%d)", int(st));
     online::LookUp("");
     Box(ctx, self, LookupText(ctx, st), GameText(ctx, kJoinGame), 1);
@@ -875,7 +980,8 @@ bool MechAssaultGamesListNew(X86Context&, uint8_t*) { return Coding(); }
 // the games list's line under the list (0x93792, its text at [esp]): "Connecting. . ." while the code's game is awaited
 void MechAssaultGamesListStatus(X86Context& ctx, uint8_t*) {
     if (!Coding() || R32(ctx.esi + 0x124) == 1) return;
-    if (ListCount(R32(ctx.esi + 0x128)) == 0) W32(ctx.esp, GameText(ctx, kAnswering));
+    if (ListCount(R32(ctx.esi + 0x128)) == 0)
+        W32(ctx.esp, Rejoining() ? Wide(3, WaitingHostText()) : GameText(ctx, kAnswering));
 }
 
 // developers' test only (XBE_TEST_STAGING_BOX=seconds; host approval, investigated 2026-12-11): once, that long after
@@ -909,6 +1015,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
         // and leaving this screen goes back to Online Play's screen rather than to a list of the one game
         if (!Coding() || g_typed.size() != kCodeLength) return false;
         g_in_code_game = true;
+        g_rejoin_until = {};
         inside = true;
         const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
         inside = false;
