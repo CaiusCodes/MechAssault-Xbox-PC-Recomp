@@ -9,6 +9,15 @@ namespace d3d {
 
 gpu::State& State();
 std::recursive_mutex& Lock();
+// mechassault-recomp patch: draws between these are a 3D model in a menu panel (src/game/mech_preview.cpp): clears
+// keep the colour, viewports are narrowed for a wide screen, and the menus' viewport is restored at the end; the
+// lights given (directional, world space: the colour and the way the light travels) and the ambient colour light it
+struct PanelLight {
+    float diffuse[3];
+    float direction[3];
+};
+void BeginPanelScene(const PanelLight* lights = nullptr, int count = 0, uint32_t ambient = 0);
+void EndPanelScene();
 // breakdown-recomp patch: vertical blanks whose title callback has run, and a wait for the next one (false on the
 // timeout, or when no blank thread runs)
 uint64_t BlanksDone();

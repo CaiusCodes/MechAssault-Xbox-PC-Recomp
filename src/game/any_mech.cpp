@@ -217,7 +217,8 @@ Card g_card;
 }  // namespace
 
 namespace mechassault {
-bool DrawMechCard(const char* name, bool picture, uint16_t* px, int w, int h, int pitch);  // mech_cards.cpp
+bool DrawMechCard(const char* name, bool picture, bool stage, uint16_t* px, int w, int h, int pitch);  // mech_cards.cpp
+bool PreviewOn();  // mech_preview.cpp: the 3D 'Mech is drawn over the picture
 }
 
 void MechAssaultProfileMovie(X86Context&, uint8_t*) {
@@ -284,7 +285,9 @@ void MechAssaultProfileBits(X86Context& ctx, uint8_t*) {
         return;
     std::vector<uint16_t> host(size_t(pitch / 2) * h);
     for (size_t i = 0; i < host.size(); i++) host[i] = kernel::G<uint16_t>(px + uint32_t(i * 2));
-    if (!mechassault::DrawMechCard(card.name, card.picture, host.data(), int(w), int(h), int(pitch / 2))) return;
+    if (!mechassault::DrawMechCard(card.name, card.picture, mechassault::PreviewOn(), host.data(), int(w), int(h),
+                                    int(pitch / 2)))
+        return;
     for (size_t i = 0; i < host.size(); i++) kernel::G<uint16_t>(px + uint32_t(i * 2)) = host[i];
 }
 

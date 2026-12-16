@@ -80,8 +80,60 @@ float SpacedText(Gdiplus::Graphics& g, const std::wstring& text, const Gdiplus::
 
 namespace mechassault {
 
-// px: the w x h RGB565 picture (pitch in pixels), drawn over; picture: keep what px shows as a portrait on the left
-bool DrawMechCard(const char* name, bool picture, uint16_t* px, int w, int h, int pitch) {
+// the stage the 3D 'Mech stands on (src/game/mech_preview.cpp draws it over this): a dark bay lit from above, a
+// floor and the 'Mech's name small in a corner
+void DrawStage(Gdiplus::Graphics& g, const std::wstring& title, const Gdiplus::FontFamily* face, int cw, int ch) {
+    using namespace Gdiplus;
+    const float w = float(cw), h = float(ch), floor_y = h * 0.80f;
+    // a pool of light from above, behind the 'Mech
+    GraphicsPath glow;
+    glow.AddEllipse(RectF(w * 0.18f, -h * 0.25f, w * 0.64f, h * 1.15f));
+    PathGradientBrush light(&glow);
+    light.SetCenterColor(Color(70, 120, 128, 140));
+    Color edge(0, 120, 128, 140);
+    INT one = 1;
+    light.SetSurroundColors(&edge, &one);
+    g.FillPath(&light, &glow);
+    // the floor: darker, with lines running to the back of the bay
+    LinearGradientBrush floor(PointF(0, floor_y), PointF(0, h), Color(255, 22, 23, 27), Color(255, 6, 6, 8));
+    g.FillRectangle(&floor, RectF(0, floor_y, w, h - floor_y));
+    Pen rule(Color(70, 226, 132, 38), 1.0f * kScale);
+    g.DrawLine(&rule, PointF(0, floor_y), PointF(w, floor_y));
+    Pen grid(Color(28, 160, 170, 185), 1.0f * kScale);
+    for (int i = -8; i <= 8; i++)
+        g.DrawLine(&grid, PointF(w * 0.5f + i * w * 0.04f, floor_y), PointF(w * 0.5f + i * w * 0.16f, h));
+    for (float t : {0.18f, 0.42f, 0.72f}) {
+        const float y = floor_y + (h - floor_y) * t;
+        g.DrawLine(&grid, PointF(0, y), PointF(w, y));
+    }
+    // the shadow it stands in
+    GraphicsPath pool;
+    pool.AddEllipse(RectF(w * 0.30f, floor_y + (h - floor_y) * 0.05f, w * 0.40f, (h - floor_y) * 0.55f));
+    PathGradientBrush dark(&pool);
+    dark.SetCenterColor(Color(150, 0, 0, 0));
+    Color clear(0, 0, 0, 0);
+    dark.SetSurroundColors(&clear, &one);
+    g.FillPath(&dark, &pool);
+    // the name in the lower left corner, the menus' way: grey label, white name, orange rule
+    Font label(face, 7.5f * kScale, FontStyleBold, UnitPixel);
+    Font name(face, 15.0f * kScale, FontStyleBold, UnitPixel);
+    StringFormat fmt(StringFormat::GenericTypographic());
+    SolidBrush grey(Color(255, 150, 152, 158));
+    SolidBrush white(Color(255, 238, 238, 242));
+    SolidBrush shade(Color(170, 0, 0, 0));
+    const float x = 10.0f * kScale, y = h - 34.0f * kScale;
+    g.DrawString(L"'MECH PROFILE", -1, &label, PointF(x, y), &fmt, &grey);
+    g.DrawString(title.c_str(), -1, &name, PointF(x + 1.0f * kScale, y + 10.0f * kScale), &fmt, &shade);
+    g.DrawString(title.c_str(), -1, &name, PointF(x, y + 9.0f * kScale), &fmt, &white);
+    RectF box;
+    g.MeasureString(title.c_str(), -1, &name, PointF(0, 0), &fmt, &box);
+    SolidBrush orange(Color(255, 226, 132, 38));
+    g.FillRectangle(&orange, RectF(x, y + 27.0f * kScale, box.Width, 1.5f * kScale));
+}
+
+// px: the w x h RGB565 picture (pitch in pixels), drawn over; picture: keep what px shows as a portrait on the left;
+// stage: the backdrop the 3D 'Mech is drawn on instead (the picture is not kept)
+bool DrawMechCard(const char* name, bool picture, bool stage, uint16_t* px, int w, int h, int pitch) {
     using namespace Gdiplus;
     if (!Started() || !px || w <= 0 || h <= 0 || pitch < w) return false;
     const int cw = kPanelW * kScale, ch = kPanelH * kScale;
@@ -103,8 +155,14 @@ bool DrawMechCard(const char* name, bool picture, uint16_t* px, int w, int h, in
         g.FillRectangle(&orange_dim, 0, 3 * kScale, cw, kScale);
         g.FillRectangle(&orange_dim, 0, ch - 4 * kScale, cw, kScale);
 
+        FontFamily family(L"Bahnschrift");
+        FontFamily fallback(L"Arial");
+        const FontFamily* face = family.IsAvailable() ? &family : &fallback;
+        const std::wstring title = Wide(name);
         float left = 0;
-        if (picture) {
+        if (stage) {
+            DrawStage(g, title, face, cw, ch);
+        } else if (picture) {
             // the stats page's picture, its own shape (154x222 shown 221 high is 153 wide in the panel's pixels)
             Bitmap shot(w, h, PixelFormat32bppARGB);
             BitmapData data;
@@ -128,41 +186,39 @@ bool DrawMechCard(const char* name, bool picture, uint16_t* px, int w, int h, in
             left = sw;
         }
 
-        // the name, as large as fits, with an orange rule under it and what the card stands in for
-        FontFamily family(L"Bahnschrift");
-        FontFamily fallback(L"Arial");
-        const FontFamily* face = family.IsAvailable() ? &family : &fallback;
-        const float area = float(cw) - left, cx = left + area / 2;
-        const std::wstring title = Wide(name);
-        float size = 50.0f * kScale;
-        float spacing = 0, width = 0;
-        for (;; size -= 2.0f) {
-            Font font(face, size, FontStyleBold, UnitPixel);
-            spacing = size * 0.08f;
-            StringFormat fmt(StringFormat::GenericTypographic());
-            width = 0;
-            for (wchar_t c : title) {
-                RectF box;
-                g.MeasureString(&c, 1, &font, PointF(0, 0), &fmt, &box);
-                width += c == L' ' ? size * 0.3f : box.Width;
+        if (!stage) {
+            // the name, as large as fits, with an orange rule under it and what the card stands in for
+            const float area = float(cw) - left, cx = left + area / 2;
+            float size = 50.0f * kScale;
+            float spacing = 0, width = 0;
+            for (;; size -= 2.0f) {
+                Font font(face, size, FontStyleBold, UnitPixel);
+                spacing = size * 0.08f;
+                StringFormat fmt(StringFormat::GenericTypographic());
+                width = 0;
+                for (wchar_t c : title) {
+                    RectF box;
+                    g.MeasureString(&c, 1, &font, PointF(0, 0), &fmt, &box);
+                    width += c == L' ' ? size * 0.3f : box.Width;
+                }
+                width += spacing * float(title.size() > 0 ? title.size() - 1 : 0);
+                if (width <= area - 28.0f * kScale || size <= 14.0f * kScale) break;
             }
-            width += spacing * float(title.size() > 0 ? title.size() - 1 : 0);
-            if (width <= area - 28.0f * kScale || size <= 14.0f * kScale) break;
+            Font big(face, size, FontStyleBold, UnitPixel);
+            Font label(face, 10.5f * kScale, FontStyleBold, UnitPixel);
+            const float mid = float(ch) / 2;
+            SolidBrush grey(Color(255, 150, 152, 158));
+            SolidBrush white(Color(255, 238, 238, 242));
+            SolidBrush shadow(Color(160, 0, 0, 0));
+            const float fit = area - 20.0f * kScale;
+            SpacedText(g, L"'MECH PROFILE", label, cx, mid - size * 0.62f - 16.0f * kScale, 2.0f * kScale, grey, fit);
+            SpacedText(g, title, big, cx + 1.5f * kScale, mid - size * 0.62f + 1.5f * kScale, spacing, shadow);
+            SpacedText(g, title, big, cx, mid - size * 0.62f, spacing, white);
+            const float rule_y = mid + size * 0.50f;
+            g.FillRectangle(&orange, RectF(cx - width / 2, rule_y, width, 2.0f * kScale));
+            SolidBrush note(Color(255, 232, 150, 62));
+            SpacedText(g, L"NO VIDEO ON THE DISC", label, cx, rule_y + 7.0f * kScale, 2.0f * kScale, note, fit);
         }
-        Font big(face, size, FontStyleBold, UnitPixel);
-        Font label(face, 10.5f * kScale, FontStyleBold, UnitPixel);
-        const float mid = float(ch) / 2;
-        SolidBrush grey(Color(255, 150, 152, 158));
-        SolidBrush white(Color(255, 238, 238, 242));
-        SolidBrush shadow(Color(160, 0, 0, 0));
-        const float fit = area - 20.0f * kScale;
-        SpacedText(g, L"'MECH PROFILE", label, cx, mid - size * 0.62f - 16.0f * kScale, 2.0f * kScale, grey, fit);
-        SpacedText(g, title, big, cx + 1.5f * kScale, mid - size * 0.62f + 1.5f * kScale, spacing, shadow);
-        SpacedText(g, title, big, cx, mid - size * 0.62f, spacing, white);
-        const float rule_y = mid + size * 0.50f;
-        g.FillRectangle(&orange, RectF(cx - width / 2, rule_y, width, 2.0f * kScale));
-        SolidBrush note(Color(255, 232, 150, 62));
-        SpacedText(g, L"NO VIDEO ON THE DISC", label, cx, rule_y + 7.0f * kScale, 2.0f * kScale, note, fit);
     }
 
     // squeezed into the picture, which the panel stretches back to its own shape
@@ -203,6 +259,6 @@ bool DrawMechCard(const char* name, bool picture, uint16_t* px, int w, int h, in
 // shows the stats page's picture as the game has it
 #include <cstdint>
 namespace mechassault {
-bool DrawMechCard(const char*, bool, uint16_t*, int, int, int) { return false; }
+bool DrawMechCard(const char*, bool, bool, uint16_t*, int, int, int) { return false; }
 }  // namespace mechassault
 #endif

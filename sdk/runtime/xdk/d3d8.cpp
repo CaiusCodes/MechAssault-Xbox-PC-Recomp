@@ -29,6 +29,7 @@
 #include "gpu/simple_dirty.h"
 #include "gpu/texture.h"
 #include "gpu/vertex.h"
+#include "gpu/widescreen.h"  // mechassault-recomp patch: a panel scene's viewport
 #include "xdk/d3d8.h"
 #include "xdk/hle.h"
 #include "xdk/layout.h"
@@ -394,6 +395,58 @@ void VerticalBlank(X86Context& ctx) {
 
 gpu::State& State() { return g_state; }
 std::recursive_mutex& Lock() { return g_lock; }
+
+// mechassault-recomp patch: a 3D model drawn into a menu panel (src/game/mech_preview.cpp). The title's scene
+// renderer sets its camera's viewport and clears the target and depth: inside the scope the clear keeps the colour
+// (the panel's picture behind the model shows), the viewport is narrowed like the menus' flat drawing is on a wide
+// screen (gpu/widescreen.h: the frame is shown wider than 4:3, its 3D is not), and the menus' viewport comes back
+namespace {
+bool g_panel_scene = false;
+gpu::Viewport g_panel_viewport;
+uint32_t g_panel_scissor_count = 0;
+std::array<uint32_t, 4 * 8> g_panel_scissors{};
+std::array<std::array<uint32_t, 26>, 8> g_panel_lights{};
+uint32_t g_panel_light_enable = 0, g_panel_ambient = 0;
+}  // namespace
+
+void BeginPanelScene(const PanelLight* lights, int count, uint32_t ambient) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    g_panel_viewport = g_state.viewport;
+    g_panel_scissor_count = g_state.scissor_count;
+    g_panel_scissors = g_state.scissors;
+    g_panel_lights = g_state.lights;
+    g_panel_light_enable = g_state.light_enable;
+    g_panel_ambient = g_state.rs[gpu::kRsAmbient];
+    g_panel_scene = true;
+    // the title lights its scenes in its vertex programs, or not at all here: the fixed function's lights are free
+    if (lights && count > 0) {
+        g_state.light_enable = 0;
+        for (int i = 0; i < count && i < 8; i++) {
+            float f[26] = {};
+            for (int j = 0; j < 3; j++) {
+                f[1 + j] = lights[i].diffuse[j];
+                f[16 + j] = lights[i].direction[j];
+            }
+            f[4] = 1.0f;
+            std::memcpy(g_state.lights[size_t(i)].data(), f, sizeof(f));
+            g_state.lights[size_t(i)][0] = 3;  // D3DLIGHT_DIRECTIONAL (an enum, not a float)
+            g_state.light_enable |= 1u << i;
+        }
+        g_state.rs[gpu::kRsAmbient] = ambient;
+    }
+}
+
+void EndPanelScene() {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    g_panel_scene = false;
+    g_state.viewport = g_panel_viewport;
+    g_state.scissor_count = g_panel_scissor_count;
+    g_state.scissors = g_panel_scissors;
+    g_state.lights = g_panel_lights;
+    g_state.light_enable = g_panel_light_enable;
+    g_state.rs[gpu::kRsAmbient] = g_panel_ambient;
+    UpdateViewportConstants();
+}
 
 }  // namespace d3d
 
@@ -802,7 +855,9 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
 HLE_STDCALL(D3DDevice_Clear, 6) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     const uint8_t* rects = a[0] && a[1] ? static_cast<const uint8_t*>(HostPtr(a[1])) : nullptr;
-    if (g_backend) g_backend->Clear(g_state, a[0], rects, a[2], a[3], ArgF(a, 4), a[5]);
+    uint32_t flags = a[2];
+    if (g_panel_scene) flags &= ~1u;  // mechassault-recomp patch: D3DCLEAR_TARGET (BeginPanelScene)
+    if (g_backend && flags) g_backend->Clear(g_state, a[0], rects, flags, a[3], ArgF(a, 4), a[5]);
     return 0;
 }
 
@@ -839,6 +894,20 @@ HLE_STDCALL(D3DDevice_SetViewport, 1) {
     }
     // mechassault-recomp patch (overnight audit, from upstream XboxXBE-Recomp 9e96fe5): null keeps the stored viewport, as the library does
     if (v) g_state.viewport = {R32(v), R32(v + 4), R32(v + 8), R32(v + 12), GF(v + 16), GF(v + 20)};
+    // mechassault-recomp patch: a panel scene's viewport is narrowed toward the middle as flat vertices are
+    // (BeginPanelScene)
+    if (g_panel_scene && Dev(kDevRenderTarget)) {
+        const uint32_t size = R32(Dev(kDevRenderTarget) + 16);
+        const uint32_t tw = (size & 0xFFF) + 1, th = (size >> 12 & 0xFFF) + 1;
+        const float k = gpu::wide::Factor(tw, th, false);
+        if (k != 1.0f) {
+            auto& vp = g_state.viewport;
+            const float x0 = 0.5f * tw + (float(vp.x) - 0.5f * tw) * k;
+            const float x1 = 0.5f * tw + (float(vp.x + vp.w) - 0.5f * tw) * k;
+            vp.x = uint32_t(std::max(0.0f, x0 + 0.5f));
+            vp.w = std::max(1u, uint32_t(x1 + 0.5f) - vp.x);
+        }
+    }
     g_state.scissor_count = 0;
     UpdateViewportConstants();
     return 0;

@@ -373,3 +373,12 @@ call = "MechAssaultGrinderSpawnPaint"
 [[hook]]
 at = 0x1D16AB
 call = "MechAssaultGrinderKillCredit"
+
+# Select 'Mech's movie panel draws a 'Mech with no profile movie in 3D (src/game/mech_preview.cpp): EXPERIMENT
+[[hook]]
+at = 0xACC2D
+call = "MechAssaultPreviewDraw"
+
+[[hook]]
+at = 0xACBC0
+call = "MechAssaultPreviewEnd"
