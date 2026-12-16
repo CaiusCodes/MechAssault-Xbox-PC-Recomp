@@ -5,7 +5,7 @@
 // menus and marked "Not yet fully functional"): a scene (0x4CE60) holding a .NODE model loaded through the resource
 // manager (0x108420) and a camera (0x4CA40), drawn into the component's rectangle (0xB8320). The panel's draw (0xACBF0,
 // the barrel sprite's) does the same here, with the models from the player's own GRI_Colosseum.mgf, which holds all 21
-// 'Mechs in their multiplayer skins.
+// 'Mechs in their multiplayer skins, walking (their own walk animation) on the spot.
 #include <chrono>
 #include <cctype>
 #include <cmath>
@@ -33,7 +33,8 @@ constexpr uint32_t kSceneOk = 0x4D460;
 constexpr uint32_t kSceneAdd = 0x4CA70;      // (node, 1, 1)
 constexpr uint32_t kSceneCamera = 0x4CA40;   // (&camera)
 constexpr uint32_t kSceneRender = 0x4CC40;
-constexpr uint32_t kProfile = 0xBEA00;       // barrel: the picked item's profile number
+constexpr uint32_t kProfile = 0xBEA00;
+constexpr uint32_t kAnimNode = 0x30C028;     // vtable of an ANIMNODE (a .node file with a skeleton and animations)       // barrel: the picked item's profile number
 
 uint32_t F(float f) {
     uint32_t u;
@@ -166,6 +167,15 @@ bool Build(X86Context& ctx, int profile, uint32_t rect) {
     };
     VCall(ctx, node, 0x30, {vec(0, 0, 0)});
     Call(ctx, scene, kSceneAdd, {node, 1, 1});
+    // the model's own animations (ANIMNODE +0x160, vtable 0x30BFD8): +0x04 finds one by name ("walk" in every
+    // 'Mech's .node), +0x0C plays it (number, 1, 1) as the game does
+    if (kernel::R32(node) == kAnimNode) {
+        static uint32_t walk = 0;
+        if (!walk && (walk = kernel::CallGuest(ctx, kNew, {8})) != 0) std::memcpy(kernel::HostPtr(walk), "walk", 5);
+        const uint32_t anim = node + 0x160;
+        const uint32_t n = walk ? VCall(ctx, anim, 0x04, {walk}) : 0;
+        if (n) VCall(ctx, anim, 0x0C, {n, F(1.0f), F(1.0f)});  // it loops (loop_count -1), in place
+    }
     kernel::W32(out, 0);
     Call(ctx, scene, kSceneCamera, {out});
     const uint32_t cam = kernel::R32(out);
