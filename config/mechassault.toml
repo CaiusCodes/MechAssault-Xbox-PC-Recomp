@@ -135,6 +135,12 @@ call = "MechAssaultProfileMovie"
 at = 0x21BFA5
 call = "MechAssaultProfileStill"
 
+# the picture reader (0x21A1E0), the pixels read into the texture: the stats page's picture becomes a card drawn on
+# the PC (src/game/mech_cards.cpp)
+[[hook]]
+at = 0x21A440
+call = "MechAssaultProfileBits"
+
 # after the load: nothing left over for another ini read
 [[hook]]
 at = 0xACF54
