@@ -1,11 +1,13 @@
 // mechassault-recomp patch: Select 'Mech's movie panel shows the picked 'Mech in 3D when the disc has no profile
-// movie for it (the Hackman, Owens, Kit Fox, Mad Dog, Bowman and Ymir; src/game/any_mech.cpp). EXPERIMENT.
+// movie for it (the Hackman, Owens, Kit Fox, Mad Dog, Bowman and Ymir; src/game/any_mech.cpp).
 //
 // The game has its own menu component for this, MAComponent3D ("3D Model Component", vtable 0x318250, unused by the
 // menus and marked "Not yet fully functional"): a scene (0x4CE60) holding a .NODE model loaded through the resource
 // manager (0x108420) and a camera (0x4CA40), drawn into the component's rectangle (0xB8320). The panel's draw (0xACBF0,
 // the barrel sprite's) does the same here, with the models from the player's own GRI_Colosseum.mgf, which holds all 21
-// 'Mechs in their multiplayer skins, walking (their own walk animation) on the spot.
+// 'Mechs in their multiplayer skins, walking (their own walk animation) on the spot. Nothing of the game's ships: if
+// the archive or a model can't be had, the panel keeps the card drawn on the PC (src/game/mech_cards.cpp). Only the
+// campaign's Select 'Mech has this panel (Menus\MechSelect); multiplayer staging shows the 'Mech's name only.
 #include <chrono>
 #include <cctype>
 #include <cmath>
@@ -33,8 +35,8 @@ constexpr uint32_t kSceneOk = 0x4D460;
 constexpr uint32_t kSceneAdd = 0x4CA70;      // (node, 1, 1)
 constexpr uint32_t kSceneCamera = 0x4CA40;   // (&camera)
 constexpr uint32_t kSceneRender = 0x4CC40;
-constexpr uint32_t kProfile = 0xBEA00;
-constexpr uint32_t kAnimNode = 0x30C028;     // vtable of an ANIMNODE (a .node file with a skeleton and animations)       // barrel: the picked item's profile number
+constexpr uint32_t kProfile = 0xBEA00;       // barrel: the picked item's profile number
+constexpr uint32_t kAnimNode = 0x30C028;     // vtable of an ANIMNODE (a .node file with a skeleton and animations)
 
 uint32_t F(float f) {
     uint32_t u;

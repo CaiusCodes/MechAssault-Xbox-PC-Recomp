@@ -399,7 +399,8 @@ std::recursive_mutex& Lock() { return g_lock; }
 // mechassault-recomp patch: a 3D model drawn into a menu panel (src/game/mech_preview.cpp). The title's scene
 // renderer sets its camera's viewport and clears the target and depth: inside the scope the clear keeps the colour
 // (the panel's picture behind the model shows), the viewport is narrowed like the menus' flat drawing is on a wide
-// screen (gpu/widescreen.h: the frame is shown wider than 4:3, its 3D is not), and the menus' viewport comes back
+// screen (gpu/widescreen.h: the frame is shown wider than 4:3, its 3D is not), the given directional lights light
+// the model, and the menus' viewport, scissors and lights come back at the end
 namespace {
 bool g_panel_scene = false;
 gpu::Viewport g_panel_viewport;
