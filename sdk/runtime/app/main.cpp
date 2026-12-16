@@ -240,6 +240,16 @@ void ApplyNow(bool mode = true) {
         AdjustWindowRect(&r, WS_OVERLAPPEDWINDOW, FALSE);
         int w = r.right - r.left, h = r.bottom - r.top;
         const RECT& a = mi.rcWork;
+        // mechassault-recomp patch: a window larger than the desktop's work area (the desktop resolution, the default,
+        // is always: frame and taskbar) went past the screen's edges with its title bar above the top, where it can't
+        // be dragged; it is made smaller to fit, in the same shape
+        int fw = w - int(out.width), fh = h - int(out.height);  // the frame's share
+        int aw = a.right - a.left, ah = a.bottom - a.top;
+        if (out.width && out.height && (w > aw || h > ah) && aw > fw && ah > fh) {
+            double k = std::min(double(aw - fw) / out.width, double(ah - fh) / out.height);
+            w = int(out.width * k) + fw;
+            h = int(out.height * k) + fh;
+        }
         SetWindowLongPtrW(g_hwnd, GWL_STYLE, WS_OVERLAPPEDWINDOW | visible);
         if (Background())
             SetWindowPos(g_hwnd, HWND_BOTTOM, a.right - w, a.bottom - h, w, h, SWP_FRAMECHANGED | SWP_NOACTIVATE);

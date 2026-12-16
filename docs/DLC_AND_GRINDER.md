@@ -129,9 +129,10 @@ in both regions, `content\u` a title update; read only, imported into a test fol
   It!). The lobby lists Corvus, Hellbringer and Loki among the 'Mechs (Raven not seen: the list was not scrolled
   past Prometheus). With both region copies installed the lists were the same, each map once.
 - Two copies over System Link played Hell's Kitchen, one in a Loki and one in a Hellbringer.
-- Not offered: Check It!. Pack 14 holds three CheckIt missions beside the three Assault (Take It!) ones, and the
-  game type's own check (0x1099E0: types 13 and 15 both need a pack numbered 14 or more) passes, so something else
-  in the New Game list leaves it out. Not found yet.
+- Check It! (2026-12-16, v0.8.1, LAN / Virtual LAN): offered, between Giant Killers and Take It! in New Game. Its three
+  missions (pack 14, `CP_City`, `CP_Fields`, `CP_Outpost`) are in the mission list as game type 15, and two copies
+  reached its lobby on City under Siege (a team mode: everyone on one team can't start). The 2026-12-11 run above
+  probably stepped past it (the list was read from screenshots 5 seconds apart).
 
 Not yet tested: a whole match to its end on a downloaded map, and the Linux build.
 
@@ -191,6 +192,5 @@ The port's own rule (same port version to see a game) is separate and unchanged.
 
 ## Plan
 
-1. Import DLC: built and tested with real packages, mixed groups included (above). Left: why Check It! is not
-   offered, a match to its end on a downloaded map, Linux. Maybe a setup row on Linux too. Never bundle content.
+1. Import DLC: built and tested with real packages, mixed groups included (above). Left: a match to its end on a downloaded map, Linux. Maybe a setup row on Linux too. Never bundle content.
 2. Grinder over the network: built, up to 4 players (`GRINDER_NETWORK.md`, `MULTIPLAYER_PLAN.md`).
