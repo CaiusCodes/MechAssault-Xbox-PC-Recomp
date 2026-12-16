@@ -933,7 +933,27 @@ int Asking() { return g_asking.load(); }
 ServiceState ServerState() { return ServiceState(g_service.load()); }
 
 void KeepForRestart(const char* name, const std::string& value) { Keep(name, value); }
-std::string KeptFromRestart(const char* name) { return Kept(name); }
+bool Relaunched() {
+#ifdef _WIN32
+    return std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
+#else
+    return false;
+#endif
+}
+std::string KeptFromRestart(const char* name) {
+    // any short printable text (a LAN game's row), unlike Kept's codes
+#ifdef _WIN32
+    char buf[64] = {};
+    const DWORD n = GetEnvironmentVariableA(name, buf, sizeof(buf));
+    std::string v = n > 0 && n < sizeof(buf) ? std::string(buf, n) : std::string();
+#else
+    const char* e = std::getenv(name);
+    std::string v = e && std::strlen(e) < 64 ? e : "";
+#endif
+    for (char c : v)
+        if (c < 32 || c > 126) return {};
+    return v;
+}
 bool DirectAccepted() {
     if (g_direct.load()) return true;
     std::lock_guard<std::recursive_mutex> ui(app::UiLock());  // before Start has read it

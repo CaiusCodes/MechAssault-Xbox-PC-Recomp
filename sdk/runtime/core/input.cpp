@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cwchar>
 #include <string>
 #include <cmath>
 #include <iterator>
@@ -202,6 +203,34 @@ void ApplyTaps(Pad& p) {
     }
 }
 }  // namespace
+// mechassault-recomp patch: the game restarts itself at once on the press that closes "the host left" after a match
+// (kernel::Relaunch, --relaunched): that button, still down as the new run starts, is kept from it until let go, or
+// the screen it lands on takes it for a press of its own (the LAN games list: "Select a game before attempting to join")
+void HoldBackFromBeforeRestart(int port, Pad& p) {
+#ifdef _WIN32
+    static const bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
+#else
+    static const bool relaunched = false;
+#endif
+    if (!relaunched || port < 0 || port > 3) return;
+    static const auto start = std::chrono::steady_clock::now();
+    static uint16_t buttons[4] = {};
+    static uint8_t analog[4] = {};  // A B X Y black white, a bit each
+    std::lock_guard lock(g_tap_lock);
+    // anything down in the run's first moments (the press may reach the new run a little late) is from before
+    if (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(2500)) {
+        buttons[port] |= p.buttons;
+        for (int i = 0; i < 6; i++)
+            if (p.analog[i] > 0x20) analog[port] |= uint8_t(1 << i);
+    }
+    buttons[port] &= p.buttons;  // let go: no longer held back
+    p.buttons &= uint16_t(~buttons[port]);
+    for (int i = 0; i < 6; i++) {
+        if (!(analog[port] & (1 << i))) continue;
+        if (p.analog[i] <= 0x20) analog[port] &= uint8_t(~(1 << i));
+        else p.analog[i] = 0;
+    }
+}
 void QueueTaps(const std::string& taps) {
     std::lock_guard lock(g_tap_lock);
     g_taps = taps;
@@ -244,6 +273,7 @@ Pad Poll(int port) {
     }
     if (app::kGame.pad) app::kGame.pad(port, p);
     if (port == 0) ApplyTaps(p);
+    HoldBackFromBeforeRestart(port, p);
     // breakdown-recomp patch: the PC settings menu has the controls; the pad stays connected, idle. Once it closes,
     // the buttons that were held for it (B, Start, Enter) stay away from the game until they are let go.
     bool open = app::MenuOpen();

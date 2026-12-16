@@ -88,6 +88,8 @@ ServiceState ServerState();
 bool Resumed(std::string& code, bool& host);
 // a short value that lives through the game's restart (the host's New Game choices); "" if none
 void KeepForRestart(const char* name, const std::string& value);
+// this process is the game restarting itself (kernel::Relaunch, after a match or a mission)
+bool Relaunched();
 std::string KeptFromRestart(const char* name);  // host: it was hosting, else joining by code
 // Direct Connection's warning was accepted (Settings::online_direct); AcceptDirect saves it
 bool DirectAccepted();

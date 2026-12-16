@@ -189,8 +189,13 @@ class Copy:
         self.t0 = 0.0
 
     # ---- process
-    def start(self):
+    def start(self, fresh=True):
         open(self.live, "w").close()
+        if fresh:  # no "Rejoin your last game" left over from an earlier run
+            try:
+                os.remove(os.path.join(self.root, f"online_last-{self.inst}.txt" if self.inst > 1 else "online_last.txt"))
+            except OSError:
+                pass
         if os.path.exists(self.logfile):
             try:
                 os.remove(self.logfile)
@@ -233,6 +238,18 @@ class Copy:
                 pass
         # a relaunched copy started after our last look
         time.sleep(0.5)
+        try:
+            exe = os.path.abspath(os.path.join(self.root, self.exe)).lower()
+            out = subprocess.run(["powershell", "-NoProfile", "-Command",
+                                  "Get-CimInstance Win32_Process -Filter \"Name='MechAssault.exe'\" | "
+                                  "ForEach-Object { \"$($_.ProcessId)|$($_.ExecutablePath)|$($_.CommandLine)\" }"],
+                                 capture_output=True, text=True, timeout=20).stdout
+            for line in out.splitlines():
+                parts = line.split("|", 2)
+                if len(parts) == 3 and parts[1].lower() == exe and f"--instance {self.inst}" in parts[2]:
+                    kill_pid(int(parts[0]))
+        except Exception:
+            pass
         for _, pid in (windows_titled(f"MechAssault [{self.inst}]") if self.inst > 1 else []):
             kill_pid(pid)
 

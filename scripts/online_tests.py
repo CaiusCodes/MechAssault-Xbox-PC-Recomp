@@ -1179,6 +1179,247 @@ def rematch(args, run):
     return passed == args.count
 
 
+def rejoin(args, run):
+    """A crash, then "Rejoin your last game": the joiner's game is killed in the host's lobby and started again; on
+    Online Play's screen it is offered the game back and gets in with A. Then the host's game is killed: started
+    again, it offers to host the same game again, with the same code."""
+    host = Copy(args.root, args.inst_a, "host")
+    join = Copy(args.root, args.inst_b, "join")
+    results = {}
+    try:
+        host.start()
+        time.sleep(1.0)
+        join.start()
+        to_online(host, run)
+        to_online(join, run)
+        host.mark()
+        host.press("a")
+        host.wait_screen(NEW_GAME, 15)
+        time.sleep(0.5)
+        host.press("a")
+        host.wait_screen(STAGING, 15)
+        code = host.wait(r"the game's code is ([A-Z0-9]+)", 30).group(1)
+        join_code(join, run, code)
+        if not wait_joined(join)[0]:
+            raise Timeout("not joined")
+        wait_host_sees(host, 1, 30)
+        time.sleep(2.0)
+        # the joiner's game dies
+        host.mark()
+        join.stop()
+        run.say("the joiner's game was killed")
+        wait_host_sees(host, 0, 60)
+        join.start(fresh=False)
+        to_online(join, run)
+        join.wait(r"offering the last game back \(joined\)", 20)
+        time.sleep(1.0)
+        run.shot(join, "rejoin_offer")
+        t = time.time()
+        join.press("a")
+        joined, m = wait_joined(join, 40)
+        wait_host_sees(host, 1, 30)
+        results["joiner_crash_rejoined"] = "pass" if joined else "FAIL"
+        run.say(f"the joiner was back in the host's lobby {time.time() - t:.1f} s after its Yes")
+        time.sleep(1.5)
+        run.shot(join, "rejoin_back_join")
+        run.shot(host, "rejoin_back_host")
+        # the host's game dies: its room passes to the joiner (host migration), and the host, started again, is
+        # offered that game back as a player
+        join.mark()
+        host.stop()
+        run.say("the host's game was killed")
+        join.wait(r"the game passes to this player", 30)
+        for _ in range(6):  # the game's own "The host Xbox has left the game." box
+            time.sleep(1.5)
+            join.read()
+            if any("online menu: the host left:" in l for l in join.lines[join.cursor:]):
+                break
+            join.press("a")
+        join.wait_screen(STAGING, 40)
+        code2 = join.wait(r"the game's code is ([A-Z0-9]+)", 30).group(1)
+        results["joiner_hosts_same_code"] = "pass" if code2 == code else f"FAIL (new code {code2})"
+        host.start(fresh=False)
+        to_online(host, run)
+        host.wait(r"offering the last game back \(joined\)", 20)
+        time.sleep(1.0)
+        run.shot(host, "rehost_offer")
+        host.press("a")
+        joined, m = wait_joined(host, 40)
+        results["old_host_rejoined_as_player"] = "pass" if joined else f"FAIL ({m.group(0)})"
+        time.sleep(1.5)
+        run.shot(host, "old_host_lobby")
+        # alone: a host whose game dies is offered to host it again, with the same code
+        host.stop()
+        join.stop()
+        solo = host
+        solo.start()
+        to_online(solo, run)
+        solo.mark()
+        solo.press("a")
+        solo.wait_screen(NEW_GAME, 15)
+        time.sleep(0.5)
+        solo.press("a")
+        solo.wait_screen(STAGING, 15)
+        code3 = solo.wait(r"the game's code is ([A-Z0-9]+)", 30).group(1)
+        time.sleep(2.0)
+        solo.stop()
+        time.sleep(3.0)
+        solo.start(fresh=False)
+        to_online(solo, run)
+        solo.wait(r"offering the last game back \(hosted\)", 25)
+        time.sleep(1.0)
+        run.shot(solo, "hostagain_offer")
+        solo.press("a")
+        solo.wait_screen(STAGING, 40)
+        code4 = solo.wait(r"the game's code is ([A-Z0-9]+)", 30).group(1)
+        results["lone_host_same_code"] = "pass" if code4 == code3 else f"FAIL (new code {code4})"
+        time.sleep(1.5)
+        run.shot(solo, "hostagain_lobby")
+    finally:
+        host.stop()
+        join.stop()
+    run.say(json.dumps(results, indent=1))
+    return all(v == "pass" for v in results.values())
+
+
+def migrate(args, run):
+    """Host migration: three in the host's lobby; the host leaves (--crash: its game is killed, else B); the player
+    who came in first hosts the game again under the same code and the other one joins it, with no typing."""
+    host = Copy(args.root, args.inst_a, "host")
+    heir = Copy(args.root, args.inst_b, "heir")
+    third = Copy(args.root, args.inst_c, "third")
+    results = {}
+    try:
+        for c in (host, heir, third):
+            c.start()
+            time.sleep(1.0)
+        for c in (host, heir, third):
+            to_online(c, run)
+        host.mark()
+        host.press("a")
+        host.wait_screen(NEW_GAME, 15)
+        time.sleep(0.5)
+        for key in ("right", "down", "right", "right"):  # not the default game, to see it go with the room
+            host.press(key)
+            time.sleep(0.4)
+        host.press("a")
+        host.wait_screen(STAGING, 15)
+        code = host.wait(r"the game's code is ([A-Z0-9]+)", 30).group(1)
+        join_code(heir, run, code)
+        if not wait_joined(heir)[0]:
+            raise Timeout("the heir did not join")
+        wait_host_sees(host, 1, 30)
+        time.sleep(1.0)
+        join_code(third, run, code)
+        if not wait_joined(third)[0]:
+            raise Timeout("the third did not join")
+        wait_host_sees(host, 2, 30)
+        time.sleep(2.0)
+        run.shot(host, "migrate_before")
+        heir.mark()
+        third.mark()
+        t = time.time()
+        if args.crash:
+            host.stop()
+            run.say("the host's game was killed")
+        else:
+            host.press("b")
+            run.say("the host left its lobby (B)")
+        heir.wait(r"the game passes to this player", 30)
+        third.wait(r"online: the host left the lobby: the game passes to m2", 30)
+        for _ in range(6):  # the game's own "The host Xbox has left the game." box
+            time.sleep(1.5)
+            for c in (heir, third):
+                c.read()
+                if not any("online menu: the host left:" in l for l in c.lines[c.cursor:]):
+                    c.press("a")
+            if all(any("online menu: the host left:" in l for l in c.lines[c.cursor:]) for c in (heir, third)):
+                break
+        m = heir.wait(r"the host's New Game again: game type (\d+), mission (\d+)", 40)
+        results["heir_same_game"] = "pass" if (m.group(1), m.group(2)) == ("1", "2") else f"FAIL ({m.group(1)}, {m.group(2)})"
+        heir.wait_screen(STAGING, 40)
+        code2 = heir.wait(r"the game's code is ([A-Z0-9]+)", 30).group(1)
+        results["heir_hosts_same_code"] = "pass" if code2 == code else f"FAIL (new code {code2})"
+        joined, m = wait_joined(third, 60)
+        results["other_player_rejoined"] = "pass" if joined else f"FAIL ({m.group(0)})"
+        wait_host_sees(heir, 1, 30)
+        run.say(f"the room passed on: everyone back in a lobby {time.time() - t:.1f} s after the host left")
+        time.sleep(1.5)
+        run.shot(heir, "migrate_heir_lobby")
+        run.shot(third, "migrate_third_lobby")
+    finally:
+        for c in (host, heir, third):
+            c.stop()
+    run.say(json.dumps(results, indent=1))
+    return all(v == "pass" for v in results.values())
+
+
+def lanrematch(args, run):
+    """LAN after a match: the host comes back into its Staging with the same game, the player joins it again by
+    itself (the game's own "host left" box still takes one A). --count rounds."""
+    host = Copy(args.root, args.inst_a, "host", exe=args.exe)
+    join = Copy(args.root, args.inst_b, "join", exe=args.exe)
+    passed = 0
+    try:
+        host.start()
+        time.sleep(1.0)
+        join.start()
+        to_lan(host, run)
+        to_lan(join, run)
+        time.sleep(1.0)
+        host.mark()
+        host.press("y")
+        host.wait_screen(NEW_GAME, 15)
+        time.sleep(0.5)
+        for key in ("right", "down", "right", "right"):
+            host.press(key)
+            time.sleep(0.4)
+        host.press("a")
+        host.wait_screen(STAGING, 15)
+        end = time.time() + 40
+        tries = 0
+        while time.time() < end:
+            join.read()
+            if join.screen.endswith(STAGING):
+                break
+            # another copy's game may be listed too (another test on this PC): every other try, the next row
+            if tries % 2:
+                join.press("down", after=0.5)
+            join.press("a", after=1.5)
+            if tries % 2:
+                join.press("a", after=0.5)  # a box saying why that one can't be joined
+            tries += 1
+        join.wait_screen(STAGING, 5)
+        for i in range(args.count):
+            time.sleep(1.5)
+            start_match(host, join, run)
+            play_a_little(host, args.play)
+            host.mark()
+            join.mark()
+            quit_match(host)
+            m = host.wait(r"the host's New Game again: game type (\d+), mission (\d+)", 90)
+            run.shot(join, f"lanre{i}_join_box")
+            join.read()
+            if not any("relaunching into" in l for l in join.lines[join.cursor:]):
+                join.press("a", after=1.0)  # the game's own "the host left" box, if still up
+            t = time.time()
+            kept = (m.group(1), m.group(2))
+            host.wait_screen(STAGING, 30)
+            run.shot(join, f"lanre{i}_join_waiting")
+            join.wait(r"the LAN host's game is listed again: joining it", 60)
+            join.wait_screen(STAGING, 30)
+            time.sleep(1.5)
+            run.shot(host, f"lanre{i}_host_lobby")
+            run.shot(join, f"lanre{i}_join_lobby")
+            passed += 1
+            run.say(f"LAN round {i + 1}: ok; game type/mission kept as {kept}; the player back in the host's Staging "
+                    f"{time.time() - t:.1f} s after its A on the box")
+    finally:
+        host.stop()
+        join.stop()
+    return passed == args.count
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
@@ -1195,6 +1436,7 @@ def main():
     ap.add_argument("--play", type=int, default=20)
     ap.add_argument("--watch", type=int, default=0)
     ap.add_argument("--keep", action="store_true")
+    ap.add_argument("--crash", action="store_true", help="migrate: the host's game is killed rather than leaving")
     ap.add_argument("--keep-going", action="store_true")
     args = ap.parse_args()
     run = Run(args.out)

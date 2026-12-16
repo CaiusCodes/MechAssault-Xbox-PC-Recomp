@@ -764,6 +764,44 @@ void LogScreen(uint32_t self) {
     LOGI("menulog: focus '%s'", fn && mem::IsCommitted(fn) ? kernel::ReadCString(fn, 40).c_str() : "?");
 }
 
+// LAN / Virtual LAN after a match (j 2026-12-16: the Online Play polish there too). The game restarts itself after
+// a match: the host comes back to New Game, which picks the same game and goes on to its Staging, as Online Play's
+// host does; a player comes back to the games list, which joins that host's game again once it is listed (found by
+// its row, the host's name and game). Kept through the restart: who this player was in the game, and that row
+constexpr const char* kLanRole = "MECHASSAULT_LAN_ROLE";  // HOST or JOIN
+constexpr const char* kLanGame = "MECHASSAULT_LAN_GAME";
+std::string g_lan_seen;  // the games list's row under the cursor, last looked at
+bool g_lan_rejoin = false, g_lan_join_now = false;
+std::chrono::steady_clock::time_point g_lan_rejoin_until{};
+bool LanRejoining() { return g_lan_rejoin && std::chrono::steady_clock::now() < g_lan_rejoin_until; }
+// a list item's first two columns' text (each column 20 bytes: an icon, then the text's begin and end)
+std::string RowKey(uint32_t list, uint32_t i) {
+    if (!list || i >= ListCount(list)) return {};
+    const uint32_t rec = R32(R32(list + 0x94) + 32 * i);
+    if (!rec || !mem::IsCommitted(rec + 40)) return {};
+    std::string key;
+    for (uint32_t col = 0; col < 2; col++) {
+        const uint32_t b = R32(rec + 20 * col + 4), e = R32(rec + 20 * col + 8);
+        if (col) key += '|';
+        for (uint32_t a = b; a && a < e && a < b + 64 && mem::IsCommitted(a); a += 2) {
+            const uint16_t c = kernel::G<uint16_t>(a);
+            key += c >= 32 && c < 127 ? char(c) : '?';
+        }
+    }
+    return key;
+}
+void LanStagingFrame() {
+    static std::chrono::steady_clock::time_point kept{};
+    const auto now = std::chrono::steady_clock::now();
+    g_lan_rejoin = false;
+    if (now - kept < std::chrono::seconds(1)) return;
+    kept = now;
+    const bool host = online::HostingNow();
+    LOG_FIRST(1, "online menu: in a LAN game's Staging as its %s (its row '%s')", host ? "host" : "player", g_lan_seen.c_str());
+    online::KeepForRestart(kLanRole, host ? "HOST" : "JOIN");
+    if (!host && !g_lan_seen.empty()) online::KeepForRestart(kLanGame, g_lan_seen);
+}
+
 // every menu's base update (0x85250, thiscall, plain ret): the code keyboard takes typed keys
 // New Game (vtable 00313A18) keeps its game type and mission in the barrels at +0x12C and +0x128 (the choice's index
 // at +0x150, one a press of Right). In Online Play they are kept through the game's restart; when the host comes back
@@ -777,12 +815,23 @@ uint32_t BarrelChoice(uint32_t menu, uint32_t at) {
     return w && mem::IsCommitted(w + 0x150) ? R32(w + 0x150) : 0;
 }
 void NewGameFrame(uint32_t self) {
-    if (!self || R32(self) != kNewGameVt || !Active() || g_code_mode) {
+    if (!self || R32(self) != kNewGameVt || g_code_mode) {
         g_new_game_seen = {};
         return;
     }
     const auto now = std::chrono::steady_clock::now();
-    if (g_new_game_seen == std::chrono::steady_clock::time_point{}) g_new_game_seen = now;
+    if (g_new_game_seen == std::chrono::steady_clock::time_point{}) {
+        g_new_game_seen = now;
+        // a LAN host back after a match: the same game, on to its Staging
+        static bool checked = false;
+        if (!checked && !Active()) {
+            checked = true;
+            if (online::Relaunched() && online::KeptFromRestart(kLanRole) == "HOST") {
+                g_restore_new_game = true;
+                LOGI("online menu: after the LAN match: the host back to its lobby");
+            }
+        }
+    }
     if (g_restore_new_game) {
         // one press at a time, each checked against the barrels, so a press the menu drops costs nothing
         static int presses = 0;
@@ -927,6 +976,42 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
             }
         }
     }
+    if (!Active() && !g_code_mode) {
+        static bool checked = false;
+        if (!checked) {
+            checked = true;
+            LOGI("online menu: the LAN games list (restarted %d, role '%s', row '%s')", int(online::Relaunched()),
+                 online::KeptFromRestart(kLanRole).c_str(), online::KeptFromRestart(kLanGame).c_str());
+            if (online::Relaunched() && online::KeptFromRestart(kLanRole) == "HOST") {
+                // the host: on to New Game, which picks the same game again (NewGameFrame)
+                if (const uint32_t next = R32(kNewGameHash)) {
+                    ctx.eax = next;
+                    return true;
+                }
+            }
+            if (online::Relaunched() && online::KeptFromRestart(kLanRole) == "JOIN" &&
+                !online::KeptFromRestart(kLanGame).empty()) {
+                g_lan_rejoin = true;
+                g_lan_rejoin_until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
+                LOGI("online menu: after the LAN match: joining the host's game again once it is listed");
+            }
+        }
+        const uint32_t list = R32(self + 0x128);
+        if (list && R32(self + 0x124) != 1) {
+            const int32_t at = int32_t(R32(list + 0x144));
+            if (at >= 0) g_lan_seen = RowKey(list, uint32_t(at));
+            if (LanRejoining() && !g_lan_join_now && !g_boxes) {
+                const std::string want = online::KeptFromRestart(kLanGame);
+                int found = -1, count = 0;
+                for (uint32_t i = 0; i < ListCount(list) && i < 32; i++)
+                    if (RowKey(list, i) == want) found = int(i), count++;
+                if (count == 1) {  // that game, and only one like it
+                    W32(list + 0x144, uint32_t(found));
+                    g_lan_join_now = true;
+                }
+            }
+        }
+    }
     const bool code = Coding();
     if (code != g_list_titled) {
         const uint32_t tree = R32(self + 0x50);
@@ -966,6 +1051,12 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
 // the games list's buttons (0x932F8): the code's game, once it is listed, is joined as if A were pressed on it
 // (on_true goes to the join, 0x933C8)
 bool MechAssaultGamesListJoin(X86Context& ctx, uint8_t*) {
+    if (g_lan_join_now && !Coding()) {
+        g_lan_join_now = false;
+        g_lan_rejoin = false;
+        LOGI("online menu: the LAN host's game is listed again: joining it");
+        return true;
+    }
     if (!Coding() || g_auto_joined || online::LookupState() != online::Lookup::Found) return false;
     const uint32_t list = R32(ctx.esi + 0x128);
     if (!list || ListCount(list) < 1 || int32_t(R32(list + 0x144)) < 0) return false;
@@ -979,6 +1070,10 @@ bool MechAssaultGamesListNew(X86Context&, uint8_t*) { return Coding(); }
 
 // the games list's line under the list (0x93792, its text at [esp]): "Connecting. . ." while the code's game is awaited
 void MechAssaultGamesListStatus(X86Context& ctx, uint8_t*) {
+    if (!Coding() && LanRejoining() && R32(ctx.esi + 0x124) != 1) {
+        W32(ctx.esp, Wide(3, WaitingHostText()));
+        return;
+    }
     if (!Coding() || R32(ctx.esi + 0x124) == 1) return;
     if (ListCount(R32(ctx.esi + 0x128)) == 0)
         W32(ctx.esp, Rejoining() ? Wide(3, WaitingHostText()) : GameText(ctx, kAnswering));
@@ -1008,7 +1103,11 @@ void StagingBoxTest(X86Context& ctx, uint32_t self) {
 // Staging, each frame (0xA6360, plain ret): the host's free line shows its game's code
 bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
     static bool inside = false;
-    if (inside || !Active()) return false;
+    if (inside) return false;
+    if (!Active()) {
+        LanStagingFrame();
+        return false;
+    }
     const uint32_t self = ctx.ecx;
     if (!online::HostingNow()) {
         // a player who joined by code: the code on the line the host's shows it on (blank for a player otherwise),
