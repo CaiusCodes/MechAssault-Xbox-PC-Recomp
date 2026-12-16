@@ -1130,11 +1130,16 @@ private:
     uint32_t hud_3d_now_ = 0, hud_moved_ = 0;
     bool hud_text_ = false;
     uint32_t hud_play_misses_ = 0;  // frames in a row that did not show play (issue #10)
+    // mechassault-recomp patch: a splitscreen game: a known piece took a player's half this frame; the game counts as
+    // one until 30 frames in a row had none (a frame with no HUD, a respawn)
+    bool hud_split_now_ = false, hud_split_game_ = false;
+    uint32_t hud_split_misses_ = 0;
     bool hud_play_ = false;  // in play: a frame drew 150+ 3D draws, and every frame since moved HUD pieces
     std::unordered_set<uint32_t> hud_sticky_;  // textures moved in play: they keep moving under a popup's text
     // the HUD pieces moved this frame and the last: x0 y0 x1 y1 in target pixels, and the shift (text beside one
     // moves with it: the ammo count by the weapon gauge)
-    // mechassault-recomp patch: and a sixth, 1 for a splitscreen player's piece (text by it takes its shift)
+    // mechassault-recomp patch: and a sixth, 1 for a splitscreen player's known piece, 2 for another piece in a
+    // player's half (text by either takes its shift)
     std::vector<std::array<float, 6>> hud_rects_now_, hud_rects_last_;
     bool hud_box_now_ = false, hud_box_last_ = false;
     bool hud_title_now_ = false;  // mechassault-recomp patch: the title screen's logo was drawn (wide::g_title_shown)  // mechassault-recomp patch: a popup's box is up (HudShift)
@@ -3987,7 +3992,8 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
     const bool many = uses > 1 && !known_many;
     if (many) hud_text_ = true;
     const bool edges = app::Get().hud_edges;
-    if (factor == 1.0f || !hud_play_ || !size.w || (!split && !edges && hud_rects_last_.empty())) return 0;
+    if (factor == 1.0f || !hud_play_ || !size.w || (!split && !edges && !hud_split_game_ && hud_rects_last_.empty()))
+        return 0;
     if (!readable) return 0;
     float w = float(size.w);
     // mechassault-recomp patch (issue #10): a small draw wholly inside a HUD piece moved this frame or the last (the
@@ -4027,8 +4033,37 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
             shift += outward * 0.024f * w;
         }
         hud_moved_++;
+        hud_split_now_ = true;
         hud_sticky_.insert(tex);
         hud_rects_now_.push_back({lo, top, hi, bottom, shift, 1.0f});
+        return shift;
+    }
+    // mechassault-recomp patch: in a splitscreen game (the known pieces split last frame), any other piece wholly in
+    // one player's half is that player's too, when its picture is drawn up to four times a frame (once per player) or
+    // every copy last frame was in that same half: its aiming reticle (each 'Mech's weapon has its own picture, and
+    // only the default 'Mech's is known, so two players in other 'Mechs had theirs left in the 4:3 place), a lock-on
+    // bracket over an enemy, which only one player may draw. It takes its half's widening like the known pieces, so it
+    // sits where that player's 'Mech aims (a 4K player's report on v0.8.1: both reticles sat toward the screen's
+    // middle). Not while a popup's box is up (the pause menu stays whole), and not a picture drawn many times in both
+    // halves (a font: a line across the middle would come apart; text by a moved piece still follows it, below)
+    const bool one_half = sides != hud_sides_last_.end() && sides->second == (lo + hi > w ? 2 : 1);
+    if (hud_split_game_ && (uses <= 4 || one_half) && !hud_box_last_ && !hud_box_now_ &&
+        !wide::NotHud(HudSignature(tex)) && (hi <= 0.5f * w || lo >= 0.5f * w) && hi - lo < 0.45f * w) {
+        // a piece over a known one (a gauge's fill bar, drawn once when only one player's shows) takes that one's
+        // shift, so it stays in its gauge with HUD at the edges, and so does text near one (the ammo count)
+        const bool right = lo + hi > w;
+        const float reach = many ? 0.08f * w : 0.0f;
+        auto over = [&]() {
+            for (const auto* rects : {&hud_rects_now_, &hud_rects_last_})
+                for (const auto& r : *rects)
+                    if (r[5] == 1.0f && (r[0] + r[2] > w) == right && lo < r[2] + reach && hi > r[0] - reach &&
+                        top < r[3] + reach && bottom > r[1] - reach)
+                        return r[4];
+            return (right ? 0.5f : -0.5f) * out;
+        };
+        const float shift = over();
+        hud_moved_++;
+        hud_rects_now_.push_back({lo, top, hi, bottom, shift, 2.0f});
         return shift;
     }
     // mechassault-recomp patch: a popup's pieces the title lists as never HUD (wide::SetNotHud) keep the 4:3 layout
@@ -5426,6 +5461,13 @@ void D3D12Backend::Present(const Surface& front) {
     hud_tex_last_.swap(hud_tex_now_);  // mechassault-recomp patch: HudShift's frame
     hud_rects_last_.swap(hud_rects_now_);
     hud_box_last_ = hud_box_now_;
+    if (hud_split_now_) {
+        hud_split_game_ = true;
+        hud_split_misses_ = 0;
+    } else if (hud_split_game_ && ++hud_split_misses_ >= 30) {
+        hud_split_game_ = false;
+    }
+    hud_split_now_ = false;
     if (wide::g_title_shown != hud_title_now_) LOGR("title screen %s", hud_title_now_ ? "shown" : "left");
     wide::g_title_shown = hud_title_now_;
     hud_title_now_ = false;
