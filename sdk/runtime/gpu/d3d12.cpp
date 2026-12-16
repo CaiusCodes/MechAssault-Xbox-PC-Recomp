@@ -3667,9 +3667,12 @@ void D3D12Backend::KeyDepthStencil(const State& s, const Assembled& a, PsoKey& k
     // round differently, so the pass failed its depth test on some triangles: hard-edged patches of light, shadow and
     // wet sheen that came and went as the camera moved. A bias toward the camera (64 units of the primitive's largest
     // depth, about 8e-6 of it, and twice the slope) absorbs that and is far below anything visible.
+    // mechassault-recomp patch: twice the slope per console pixel, like the title's own polygon offset
+    // (HostSlopeScale): D3D12's slope is per target pixel, so at 4K an upscaled target's smaller pixels left a fifth of
+    // it and the patches came back on terrain (a player's report on v0.8.1: blocky light and shadow on a rainy canyon)
     if (k.zen && !k.zwrite && (k.zfunc == 0x203 || k.zfunc == 0x202) && !k.zslope) {
         k.zbias = 64;
-        k.zslope = 2.0f;
+        k.zslope = 2.0f * (bound_ds_ && bound_ds_->gw ? float(bound_ds_->w) / bound_ds_->gw : 1.0f);
     }
 }
 
