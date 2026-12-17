@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
+#include <fstream>  // mechassault-recomp patch: ImportedReleaseExe
 #include <string>
 #include <thread>
 
@@ -364,6 +365,62 @@ std::filesystem::path ExeDir() {
     return std::filesystem::path(p).parent_path();
 }
 
+// mechassault-recomp patch: app.h, one package for two releases
+std::filesystem::path ReleaseExe(const std::vector<uint8_t>& xbe) {
+    if (!kGame.release_exe || !Paths().portable) return {};
+    const wchar_t* name = kGame.release_exe(xbe);
+    if (!name) return {};
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    std::filesystem::path exe = PackageDir() / name;
+    std::error_code ec;
+    if (std::filesystem::equivalent(exe, self, ec)) return {};
+    return exe;
+}
+
+bool HandedOver() { return std::wcsstr(GetCommandLineW(), L"--handed-over") != nullptr; }
+
+int HandOver(const std::filesystem::path& exe, const wchar_t* extra) {
+    std::wstring line = GetCommandLineW();
+    size_t args = line[0] == L'"' ? line.find(L'"', 1) + 1 : line.find(L' ');
+    line = L"\"" + exe.wstring() + L"\"" + (args == std::wstring::npos ? L"" : line.substr(args)) + extra;
+    if (line.find(L"--handed-over") == std::wstring::npos) line += L" --handed-over";
+    LOGR("Handing over to %ls", exe.c_str());
+    logx::Flush();
+    STARTUPINFOW si{sizeof(si)};
+    si.dwFlags = STARTF_USESTDHANDLES;  // --prepare's progress lines go to the launcher's pipe
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe.c_str(), line.data(), nullptr, nullptr, TRUE, 0, nullptr, nullptr, &si, &pi)) {
+        std::wstring text = L"Your copy of the game is a release this program does not run itself, and the one that "
+                            L"does is missing:\n" + exe.wstring() + L"\n\nExtract the whole release again.";
+        LOGE("Hand over: %ls could not start (%lu)", exe.c_str(), GetLastError());
+        MessageBoxW(nullptr, text.c_str(), kGame.short_title, MB_ICONERROR);
+        return -1;
+    }
+    AllowSetForegroundWindow(pi.dwProcessId);
+    CloseHandle(pi.hThread);
+    WaitForSingleObject(pi.hProcess, INFINITE);
+    DWORD code = 1;
+    GetExitCodeProcess(pi.hProcess, &code);
+    CloseHandle(pi.hProcess);
+    return int(code);
+}
+
+// the imported game's xbe, read before anything else (no log yet): the program for its release, if not this one
+std::filesystem::path ImportedReleaseExe() {
+    if (!kGame.release_exe || !Paths().portable) return {};
+    std::ifstream f(Paths().game / IMAGE_XBE, std::ios::binary);
+    if (!f) return {};
+    std::vector<uint8_t> xbe((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return ReleaseExe(xbe);
+}
+
+// set by the setup when the copy it imported is another program's release (setup.cpp)
+bool g_hand_over_after_setup = false;
+
 int Instance() {
     static const int n = [] {
         const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--instance");
@@ -463,7 +520,13 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     bool prepare = std::wcsstr(GetCommandLineW(), L"--prepare") != nullptr;
     if (check_updates || install_update || save_report || check_copy) log += "-update";
     if (prepare) log += "-prepare";
-    logx::Init(app::Paths().logs.string(), log, relaunched);  // breakdown-recomp patch: Paths()
+    // mechassault-recomp patch: a game already imported that another program of the package runs (the original 2002
+    // release): that one starts in this one's place, for the game, its setup and --prepare alike
+    if (!(check_updates || install_update || save_report || check_copy) && !app::HandedOver())
+        if (std::filesystem::path other = app::ImportedReleaseExe(); !other.empty()) return app::HandOver(other);
+    // mechassault-recomp patch: a program handed over to in the middle of a setup carries on its log (--carry-log)
+    bool carry_log = std::wcsstr(GetCommandLineW(), L"--carry-log") != nullptr;
+    logx::Init(app::Paths().logs.string(), log, relaunched || carry_log);  // breakdown-recomp patch: Paths()
     if (prepare) logx::FileOnly();  // mechassault-recomp patch: RecompLauncher reads its own lines only
     // mechassault-recomp patch: the build first
     LOGR("%s %s", app::kGame.log, *app::kGame.version ? app::kGame.version : "(no version: built outside git)");
@@ -508,9 +571,16 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
             have_game = true;
         }
         // mechassault-recomp patch: --setup (an update's restart) opens the setup whatever it finds
-        bool asked = std::wcsstr(GetCommandLineW(), L"--setup") != nullptr;
+        // mechassault-recomp patch: not again in a relaunch at a mission's end, which keeps the command line
+        bool asked = std::wcsstr(GetCommandLineW(), L"--setup") != nullptr && !relaunched;
         if (!imported || asked || app::GameCodeStale(game)) {
-            if (!app::RunSetup(*profile, game, have_game)) return 0;
+            bool done = app::RunSetup(*profile, game, have_game);
+            // mechassault-recomp patch: the copy just imported is another program's release: its setup carries on
+            if (app::g_hand_over_after_setup) {
+                std::filesystem::path other = app::ReleaseExe(game.xbe);
+                return other.empty() ? 1 : app::HandOver(other, L" --setup --setup-build --carry-log");
+            }
+            if (!done) return 0;
             have_game = true;
         }
     }

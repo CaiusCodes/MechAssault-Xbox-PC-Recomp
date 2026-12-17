@@ -20,6 +20,11 @@
 // Local Xbox reads LOCAL (j 2026-12-11: "Remove the word Xbox so it should just read Local"), with or without online
 // games: German LOKAL (the game's LOKALE XBOX), French LOCAL (its CONSOLE XBOX LOCALE). System Link reads LAN / VIRTUAL
 // LAN (j 2026-12-11: "rename system link to LAN / Virtual LAN"): German LAN / VIRTUELLES LAN, French LAN / LAN VIRTUEL.
+//
+// The original 2002 release plays single player and Local split screen only (issue #11): a 2002 copy and a Rev 1 one
+// don't see each other's games, and the network hardening (src/common/datagram_check.cpp) and Online Play are made
+// for Rev 1's messages. There both network buttons are greyed out and say they need Rev 1: LAN (REV 1 ONLY) and
+// ONLINE (REV 1 ONLY).
 #include <cstdint>
 
 #include "app/app.h"
@@ -48,6 +53,15 @@ uint32_t Label(int slot, const char* en, const char* de, const char* fr) {
     return text;
 }
 
+// greyed out (state 5: the cursor passes it by, as without a network)
+void Grey(X86Context& ctx, uint32_t button) {
+    if (!button || kernel::R32(button + 0x48) == 5) return;
+    const uint32_t ecx = ctx.ecx;
+    ctx.ecx = button;
+    kernel::CallGuest(ctx, mechassault::Current().set_widget_state, {5});
+    ctx.ecx = ecx;
+}
+
 // a button's text, through the game's own setter (copied into the game's heap)
 void SetLabel(X86Context& ctx, uint32_t button, uint32_t text) {
     if (!button || !text) return;
@@ -66,6 +80,17 @@ void MechAssaultMultiMenuShown(X86Context& ctx, uint8_t*) {
     static uint32_t labelled = 0;
     const bool fresh = labelled != live;
     labelled = live;
+    if (!mechassault::Rev1()) {  // the original 2002 release: Local only
+        if (fresh) {
+            SetLabel(ctx, kernel::R32(menu + kLocal), Label(0, "LOCAL", "LOKAL", "LOCAL"));
+            SetLabel(ctx, link, Label(2, "LAN (REV 1 ONLY)", "LAN (NUR REV 1)", "LAN (REV 1 SEULE)"));
+            SetLabel(ctx, live, Label(1, "ONLINE (REV 1 ONLY)", "ONLINE (NUR REV 1)", "EN LIGNE (REV 1 SEULE)"));
+        }
+        online::Choose(false);
+        Grey(ctx, link);
+        Grey(ctx, live);
+        return;
+    }
     if (fresh) {
         SetLabel(ctx, kernel::R32(menu + kLocal), Label(0, "LOCAL", "LOKAL", "LOCAL"));
         SetLabel(ctx, link, Label(2, "LAN / VIRTUAL LAN", "LAN / VIRTUELLES LAN", "LAN / LAN VIRTUEL"));
@@ -73,12 +98,7 @@ void MechAssaultMultiMenuShown(X86Context& ctx, uint8_t*) {
     }
     if (!online::Offered()) {
         online::Choose(false);
-        if (kernel::R32(live + 0x48) != 5) {
-            const uint32_t ecx = ctx.ecx;
-            ctx.ecx = live;
-            kernel::CallGuest(ctx, mechassault::Current().set_widget_state, {5});
-            ctx.ecx = ecx;
-        }
+        Grey(ctx, live);
         return;
     }
     kernel::W32(live + kLink, kernel::R32(link + kLink));

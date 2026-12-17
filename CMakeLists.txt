@@ -47,10 +47,10 @@ include(${SDK}/cmake/XbeRecomp.cmake)
 file(GLOB XBE_HOST_SOURCES CONFIGURE_DEPENDS src/*/*.cpp)
 list(FILTER XBE_HOST_SOURCES EXCLUDE REGEX "/src/game/")
 
-# partitions as xbe_symbols wrote them into config/game.toml
-set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS config/game.toml)
-if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/config/game.toml)
-    file(STRINGS config/game.toml GAME_PARTITIONS REGEX "^partitions *=")
+# partitions as xbe_symbols wrote them into config/game.toml (XBE_CONFIG_DIR: config/2002 for the original release)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${XBE_CONFIG_DIR}/game.toml)
+if(EXISTS ${XBE_CONFIG_DIR}/game.toml)
+    file(STRINGS ${XBE_CONFIG_DIR}/game.toml GAME_PARTITIONS REGEX "^partitions *=")
     string(REGEX MATCH "[0-9]+" GAME_PARTITIONS "${GAME_PARTITIONS}")
 endif()
 # no config yet: build.bat writes it with xbe_symbols, the change reconfigures
@@ -61,6 +61,17 @@ endif()
 # target name = GAME_EXE in build.bat, xbe = GAME_XBE
 # mechassault-recomp: target must match library = "MechAssault.dll" in game.toml, and main.toml pulls in mechassault.toml
 add_xbe_image(MechAssault default.xbe main.toml ${GAME_PARTITIONS} game)
+
+# mechassault-recomp: the original 2002 release's program (issue #11), built in a folder of its own from config/2002:
+#   cmake --preset release -B out/build/r2002 -DMECHASSAULT_RELEASE_DIR=2002 -DXBE_CONFIG_DIR=<repo>/config/2002
+#         "-DXBE_ASSETS_DIR=<the 2002 game folder>" -DXBE_GENERATED_DIR=<repo>/generated-2002
+# release.bat puts it in the package as resources\runtime\2002\MechAssault.exe, where it keeps its configs, import
+# library, work folder and DLL in 2002 subfolders (sdk/runtime/app/game_code.cpp); the main program hands a 2002 copy
+# over to it (GameInfo::release_exe)
+set(MECHASSAULT_RELEASE_DIR "" CACHE STRING "empty for the main release (Rev 1); 2002 for the original release's program")
+if(MECHASSAULT_RELEASE_DIR)
+    target_compile_definitions(MechAssault PRIVATE "XBE_RELEASE_DIR=L\"${MECHASSAULT_RELEASE_DIR}\"")
+endif()
 
 # mechassault-recomp: Online Play's transport (online/README.md): the signalling client and the peer connections
 # (libdatachannel, Mbed TLS), fetched and built with the game; sdk/runtime/xdk/online.cpp uses them. Windows only by

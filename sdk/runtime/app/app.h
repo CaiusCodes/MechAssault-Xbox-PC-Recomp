@@ -128,6 +128,18 @@ float PictureAspect();
 float WideView();
 
 std::filesystem::path ExeDir();
+// mechassault-recomp patch: one package for two releases of the game, each run by its own program, built from its own
+// config (the recompiled code's addresses are compiled into the program). The package's folder: ExeDir() for its main
+// program; for another release's program, kept in resources\runtime\<release>, the folder three up, whose resources
+// both share (Paths). GameInfo::release_exe names the program for a release.
+std::filesystem::path PackageDir();
+// the program of this package that runs the release xbe is, when that is not this one; empty for this one, outside a
+// package and on Linux
+std::filesystem::path ReleaseExe(const std::vector<uint8_t>& xbe);
+// runs that program in this one's place: this command line with extra (and --handed-over) added, this console's
+// handles; waits for it and gives its exit code, or -1 when it could not start (said in a message box)
+int HandOver(const std::filesystem::path& exe, const wchar_t* extra = L"");
+bool HandedOver();  // started by HandOver
 // breakdown-recomp patch: where things go. A release with a resources folder beside the exe keeps everything under
 // it (portable layout); otherwise the development layout: settings, logs, hdd and the game DLL beside the exe and the
 // game in an assets folder found upwards.
@@ -301,6 +313,11 @@ struct GameInfo {
     std::vector<uint8_t> (*make_search)() = nullptr;
     bool (*answer_search)(const uint8_t* search, int size, uint32_t host, std::vector<uint8_t>& announcement) = nullptr;
     int online_build = 0;
+    // mechassault-recomp patch: a package with a program for each release (app.h, PackageDir): release_exe names the
+    // one, relative to the package folder, that runs the release this xbe is; other_exes are the programs besides the
+    // main one, which an update replaces as well (app/update.cpp)
+    const wchar_t* (*release_exe)(const std::vector<uint8_t>& xbe) = nullptr;
+    std::vector<std::wstring> other_exes;
 };
 extern const GameInfo kGame;
 

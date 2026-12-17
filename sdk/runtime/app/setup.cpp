@@ -46,6 +46,8 @@ int CheckCopyCommand(const std::wstring& path, bool open);  // mechassault-recom
 
 namespace app {
 
+extern bool g_hand_over_after_setup;  // mechassault-recomp patch: main.cpp
+
 namespace {
 
 namespace fs = std::filesystem;
@@ -712,9 +714,12 @@ void OnInspected() {
 }
 
 // a shortcut to this exe on the desktop
+// mechassault-recomp patch: the package's main program, also from another release's (PackageDir)
 bool MakeShortcut() {
-    wchar_t exe[MAX_PATH];
-    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    wchar_t self[MAX_PATH];
+    GetModuleFileNameW(nullptr, self, MAX_PATH);
+    const std::wstring main_exe = (PackageDir() / fs::path(self).filename()).wstring();
+    const wchar_t* exe = main_exe.c_str();
     PWSTR desktop = nullptr;
     if (FAILED(SHGetKnownFolderPath(FOLDERID_Desktop, 0, nullptr, &desktop))) return false;
     fs::path link = fs::path(desktop) / (std::wstring(kGame.title) + L".lnk");
@@ -722,7 +727,7 @@ bool MakeShortcut() {
     IShellLinkW* sl = nullptr;
     if (FAILED(CoCreateInstance(CLSID_ShellLink, nullptr, CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&sl)))) return false;
     sl->SetPath(exe);
-    sl->SetWorkingDirectory(ExeDir().c_str());
+    sl->SetWorkingDirectory(PackageDir().c_str());
     sl->SetIconLocation(exe, 0);
     sl->SetDescription(kGame.title);
     IPersistFile* pf = nullptr;
@@ -776,6 +781,14 @@ void StartBuild() {
             return;
         }
         g->have_game = true;
+    }
+    // mechassault-recomp patch: a release another program of the package runs (the original 2002 one): this setup
+    // closes and that program's carries on from the build (main.cpp)
+    if (!ReleaseExe(g->game->xbe).empty()) {
+        LOGR("Setup: the copy is a release another program runs; handing over");
+        g_hand_over_after_setup = true;
+        DestroyWindow(g->hwnd);
+        return;
     }
     g->step = Step::Building;
     if (std::wstring blocker = StartGameCodeBuild(*g->game, g->hwnd, kBuilt); !blocker.empty()) Fail(blocker);
@@ -1070,12 +1083,16 @@ bool RunSetup(const gameimport::Profile& profile, GameFiles& game, bool have_gam
         // mechassault-recomp patch: XBE_SETUP_SOURCE (with XBE_SETUP_TEST) names the copy to check, wherever it is
         const char* source = SetupTest() ? std::getenv("XBE_SETUP_SOURCE") : nullptr;
         std::vector<fs::path> found = source ? std::vector<fs::path>{fs::u8path(source)}
-                                             : gameimport::Candidates(ExeDir(), profile);
+                                             : gameimport::Candidates(PackageDir(), profile);
         LOGR("Setup: game not imported yet, %zu candidate(s) beside the executable", found.size());
         if (!found.empty()) Choose(found[0]);  // checked at once; the player can still pick another
     } else {
         LOGR("Setup: the game code needs building");
-        if (SetupTest()) PostMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 0);  // mechassault-recomp patch
+        // mechassault-recomp patch: handed over by the main program's setup, which the player has already gone
+        // through (main.cpp): the build starts at once, with the extras it saved and no second shortcut
+        const bool carry_on = std::wcsstr(GetCommandLineW(), L"--setup-build") != nullptr;
+        if (carry_on) state.shortcut = false;
+        if (SetupTest() || carry_on) PostMessageW(hwnd, WM_KEYDOWN, VK_RETURN, 0);  // mechassault-recomp patch
     }
 
     MSG msg;

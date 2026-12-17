@@ -200,10 +200,11 @@ int RunHidden(const std::wstring& cmd) {
     return int(code);
 }
 
+// mechassault-recomp patch: the package's main program, also when another release's program runs (app.h, PackageDir)
 fs::path ExePath() {
     wchar_t buf[MAX_PATH * 2];
     DWORD n = GetModuleFileNameW(nullptr, buf, DWORD(std::size(buf)));
-    return fs::path(std::wstring(buf, n));
+    return PackageDir() / fs::path(std::wstring(buf, n)).filename();
 }
 
 fs::path UpdateDir() { return Paths().runtime / "update"; }
@@ -286,6 +287,18 @@ bool DoInstall(std::string& error) {
     copy("README.txt");
     copy("licenses");
     copy(fs::path("resources") / "runtime" / "compiler");
+    // mechassault-recomp patch: the other releases' programs (GameInfo::other_exes), moved aside first as the main
+    // one is (one of them may be the one running)
+    for (const std::wstring& rel : kGame.other_exes) {
+        std::error_code e;
+        fs::path to = root / rel, aside = fs::path(to).replace_extension(L".old.exe");
+        if (!fs::exists(from / rel, e)) continue;
+        fs::create_directories(to.parent_path(), e);
+        fs::remove(aside, e);
+        if (fs::exists(to, e)) fs::rename(to, aside, e);
+        fs::copy_file(from / rel, to, fs::copy_options::overwrite_existing, e);
+        if (e) LOGW("update: %ls not copied (%s)", rel.c_str(), e.message().c_str());
+    }
     Progress(1);
     LOGR("update: installed %s over %s", url.c_str(), root.string().c_str());
     return true;
@@ -395,6 +408,13 @@ void Cleanup() {
         LOGR("update: started after an update");
     }
     fs::path old = ExePath().parent_path() / (std::wstring(kGame.name) + L".old.exe");
+    for (const std::wstring& rel : kGame.other_exes) {  // mechassault-recomp patch: the other releases' programs'
+        fs::path aside = fs::path(PackageDir() / rel).replace_extension(L".old.exe");
+        for (int i = 0; i < 20 && fs::exists(aside, ec); i++) {
+            fs::remove(aside, ec);
+            if (fs::exists(aside, ec)) Sleep(250);
+        }
+    }
     if (fs::exists(old, ec)) {
         for (int i = 0; i < 20 && fs::exists(old, ec); i++) {
             fs::remove(old, ec);

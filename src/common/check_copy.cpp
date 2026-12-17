@@ -220,8 +220,9 @@ std::vector<std::string> Report(const std::vector<uint8_t>& b, const fs::path& w
         if (code == kKnownReleases[i].code_sha1) same = &kKnownReleases[i];
     if (same == &kKnownReleases[0])
         out.push_back(std::string("=> ") + same->name + ", the release this PC version supports (or a patched copy of it).");
-    else if (same)
-        out.push_back(std::string("=> ") + same->name + " (or a patched copy of it). This PC version needs Rev 1.");
+    else if (same)  // the original 2002 release (issue #11)
+        out.push_back(std::string("=> ") + same->name + " (or a patched copy of it). Supported for single player and Local "
+                      "split screen; LAN and Online Play need Rev 1.");
     else
         out.push_back("=> Different game code from the known releases: another release or a modified file.");
     // against the known release of the same size: the 1 KB blocks that differ, with this copy's bytes in them
