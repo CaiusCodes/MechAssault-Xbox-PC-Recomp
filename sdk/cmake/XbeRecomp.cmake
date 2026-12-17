@@ -28,6 +28,37 @@ set(SDL_CAMERA OFF CACHE BOOL "" FORCE)
 FetchContent_Declare(SDL3 GIT_REPOSITORY https://github.com/libsdl-org/SDL.git GIT_TAG release-3.4.16 GIT_SHALLOW TRUE)
 FetchContent_MakeAvailable(zydis tomlplusplus imgui SDL3)
 
+# mechassault-recomp patch (from Breakdown, j 2026-12-17): ncnn runs the AI texture upscaler (gpu/ai_upscale.cpp) on the GPU through
+# Vulkan (its own loader: no Vulkan SDK to build), or on the CPU without one. Static, with only the layers the model
+# and ncnn's own convolution code use.
+set(NCNN_VULKAN ON CACHE BOOL "" FORCE)
+set(NCNN_SIMPLEVK ON CACHE BOOL "" FORCE)
+set(NCNN_SHARED_LIB OFF CACHE BOOL "" FORCE)
+set(NCNN_BUILD_WITH_STATIC_CRT ON CACHE BOOL "" FORCE)
+set(NCNN_OPENMP OFF CACHE BOOL "" FORCE)
+set(NCNN_INT8 OFF CACHE BOOL "" FORCE)
+set(NCNN_BF16 OFF CACHE BOOL "" FORCE)
+set(NCNN_PIXEL_DRAWING OFF CACHE BOOL "" FORCE)
+foreach(opt NCNN_BUILD_TOOLS NCNN_BUILD_EXAMPLES NCNN_BUILD_BENCHMARK NCNN_BUILD_TESTS NCNN_PYTHON NCNN_INSTALL_SDK)
+    set(${opt} OFF CACHE BOOL "" FORCE)
+endforeach()
+set(XBE_NCNN_UNUSED_LAYERS
+    absval argmax batchnorm bias bnll deconvolution dropout eltwise embed exp log lrn memorydata mvn pooling
+    power prelu proposal reduction roipooling scale slice spp tanh threshold tile rnn lstm unaryop squeeze
+    expanddims normalize permute priorbox detectionoutput interp deconvolutiondepthwise shufflechannel
+    instancenorm reorg yolodetectionoutput quantize dequantize yolov3detectionoutput psroipooling roialign
+    requantize selu deepcopy statisticspooling groupnorm layernorm softplus gru multiheadattention gelu
+    pooling1d convolutiondepthwise1d convolution3d convolutiondepthwise3d pooling3d matmul deconvolution1d
+    deconvolutiondepthwise1d deconvolution3d deconvolutiondepthwise3d einsum deformableconv2d glu fold unfold
+    gridsample cumulativesum copyto erf diag celu shrink rmsnorm spectrogram inversespectrogram flip sdpa
+    rotaryembed)
+foreach(layer ${XBE_NCNN_UNUSED_LAYERS})
+    set(WITH_LAYER_${layer} OFF CACHE BOOL "" FORCE)
+endforeach()
+FetchContent_Declare(ncnn GIT_REPOSITORY https://github.com/Tencent/ncnn.git GIT_TAG 20261020 GIT_SHALLOW TRUE
+                     GIT_SUBMODULES glslang)
+FetchContent_MakeAvailable(ncnn)
+
 # mechassault-recomp patch: exploit mitigations for the executable, which holds the runtime and the network code (the
 # game code DLL is built on the player's PC without a C runtime and is left as it was). Control Flow Guard checks the
 # executable's and SDL's indirect calls, /cetcompat lets Windows keep a hardware shadow stack of return addresses on CPUs
@@ -176,7 +207,7 @@ function(add_xbe_image target xbe config partitions game_dir)
     # internal functions too; it does not change the code, and the .pdb is not shipped
     target_compile_options(${target} PRIVATE -fno-strict-aliasing -g)
     target_compile_definitions(${target} PRIVATE UNICODE _UNICODE _CRT_SECURE_NO_WARNINGS)
-    target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus $<LINK_ONLY:SDL3::SDL3-static> d3d12 dxgi dxguid d3dcompiler xaudio2 ole32 windowscodecs dbghelp winmm dwmapi ws2_32)
+    target_link_libraries(${target} PRIVATE tomlplusplus::tomlplusplus $<LINK_ONLY:SDL3::SDL3-static> ncnn d3d12 dxgi dxguid d3dcompiler xaudio2 ole32 windowscodecs dbghelp winmm dwmapi ws2_32)
     target_link_libraries(${target} PRIVATE ${GEN}/code.lib delayimp)
     # mechassault-recomp patch: the debug directory names the .pdb alone, not the build machine's full path (the
     # builder's user folder ended up in released executables)

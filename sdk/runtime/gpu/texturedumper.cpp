@@ -20,6 +20,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <cctype>
@@ -38,7 +39,13 @@
 
 #include "app/app.h"
 #include "core/log.h"
+#include "gpu/ai_upscale.h"  // mechassault-recomp patch (from Breakdown)
 #include "gpu/shaders.h"
+
+// mechassault-recomp patch (from Breakdown): the AI textures' block compression (sdk/third_party/stb, public domain)
+#define STB_DXT_IMPLEMENTATION
+#define STB_DXT_STATIC
+#include "../../third_party/stb/stb_dxt.h"
 
 #ifdef _WIN32
 using Microsoft::WRL::ComPtr;
@@ -68,6 +75,8 @@ struct Latched {
     bool replacing = false;
     bool dumping = false;
     uint32_t format = 0;
+    uint32_t ai = 0;  // mechassault-recomp patch (from Breakdown): AI textures, 0 off, 2 or 4 times each way
+    std::string pack;  // mechassault-recomp patch (from Breakdown): the texture pack's folder in textures\replacement, empty: all of it
     bool operator==(const Latched&) const = default;
 };
 
@@ -92,6 +101,19 @@ struct Pack {
     std::unordered_set<uint64_t> asked;
     std::unordered_map<uint64_t, std::optional<Image>> loaded;  // empty: the file did not load
     std::unordered_set<uint64_t> dumped;
+    // mechassault-recomp patch (from Breakdown, j 2026-12-17): AI textures (F1 > Textures). A known texture's key
+    // (KnownForAi) becomes the AI key (AiKey), drawn from textures\ai\<2x|4x>\<key>.dds once that is made (on the AI
+    // thread) or loaded
+    fs::path ai_dir;
+    std::unordered_set<uint64_t> ai_files;  // the AI keys with a file in ai_dir; written by Update alone
+    std::unordered_set<uint64_t> ai_keep;   // bytes keys left as the console's (kAiKeepOriginal, keep-original.txt)
+    std::unordered_set<uint64_t> ai_keys;   // every AI key Key handed out since the setting was latched
+    std::unordered_map<uint64_t, uint64_t> ai_from;  // an AI key's console texture key, which Dump names it by
+    std::unordered_map<uint64_t, Image> ai_src;  // the console's image (RGBA8) of an AI key with no file yet
+    std::deque<std::function<void()>> ai_jobs;
+    std::condition_variable ai_wake;
+    std::once_flag ai_worker;
+    bool ai_failed = false;
 };
 
 Pack g;
@@ -121,6 +143,29 @@ void Post(std::function<void()> job) {
         g.jobs.push_back(std::move(job));
     }
     g.wake.notify_one();
+}
+
+// mechassault-recomp patch (from Breakdown): the AI thread, upscales one texture at a time beside the pack's loading
+void AiWork() {
+    for (;;) {
+        std::function<void()> job;
+        {
+            std::unique_lock l(g.lock);
+            g.ai_wake.wait(l, [] { return !g.ai_jobs.empty(); });
+            job = std::move(g.ai_jobs.front());
+            g.ai_jobs.pop_front();
+        }
+        job();
+    }
+}
+
+void PostAi(std::function<void()> job) {
+    std::call_once(g.ai_worker, [] { std::thread(AiWork).detach(); });
+    {
+        std::lock_guard l(g.lock);
+        g.ai_jobs.push_back(std::move(job));
+    }
+    g.ai_wake.notify_one();
 }
 
 // Formats
@@ -557,19 +602,359 @@ Image Decode(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette
     return img;
 }
 
+// mechassault-recomp patch (from Breakdown's, j 2026-12-17): AI textures
+
+// the game's own textures, by their level 0 bytes without the palette (the key's first part), sorted: only these
+// are upscaled. Made from the game files by tools/ai_textures/ai_textures_scan.py (1,955 textures, 219 of them linear)
+constexpr uint64_t kAiKnown[] = {
+#include "gpu/ai_textures.inc"
+};
+// textures to leave as the console's. j reviewed every texture (2026-12-17) and chose to keep none, fonts and HUD
+// included: players who prefer the originals turn AI textures off. Players can still list their own in
+// textures\ai\keep-original.txt, one key in hex a line. A key is the texture's bytes key or, for a P8 texture, the
+// key with its palette (its dump's name).
+constexpr uint64_t kAiKeepOriginal[] = {
+    0,  // none
+};
+constexpr uint32_t kAiMinSide = 32;
+
+// key: with a P8 texture's palette (the name its dump has), which the list may give instead of the bytes key
+bool KnownForAi(const TextureDesc& d, uint64_t bytes, uint64_t key) {
+    if (d.width < kAiMinSide || d.height < kAiMinSide) return false;
+    // XBE_AI_ANY=1 (development, before the list is made): every texture of the size, render targets aside
+    static const bool any = std::getenv("XBE_AI_ANY") != nullptr;
+    if (!any && !std::binary_search(std::begin(kAiKnown), std::end(kAiKnown), bytes)) return false;
+    std::lock_guard l(g.lock);
+    return !g.ai_keep.count(bytes) && !g.ai_keep.count(key);
+}
+
+// the key a known texture's AI image goes by: its own key (palette and all) and the scale
+uint64_t AiKey(uint64_t key) {
+    uint32_t tag[] = {0x41495432u, g.set.ai};  // "AIT2": grain added (older caches are not reused)
+    uint64_t k = Hash(tag, sizeof(tag), key);
+    return k ? k : 2;
+}
+
+fs::path AiPath(uint64_t key) {
+    char name[32];
+    std::snprintf(name, sizeof(name), "%016llx.dds", static_cast<unsigned long long>(key));
+    return g.ai_dir / name;
+}
+
+uint32_t Rgb565(uint16_t c, int shift, int bits) {
+    uint32_t v = (c >> shift) & ((1u << bits) - 1);
+    return bits == 5 ? (v << 3 | v >> 2) : (v << 2 | v >> 4);
+}
+
+// one BC1 colour block into a 4x4 RGBA8 tile; three colour mode only for BC1 itself
+void ColourBlock(const uint8_t* b, bool bc1, uint8_t out[16][4]) {
+    uint16_t c0 = uint16_t(b[0] | b[1] << 8), c1 = uint16_t(b[2] | b[3] << 8);
+    uint32_t pal[4][4];
+    for (int i = 0; i < 2; i++) {
+        uint16_t c = i ? c1 : c0;
+        pal[i][0] = Rgb565(c, 11, 5), pal[i][1] = Rgb565(c, 5, 6), pal[i][2] = Rgb565(c, 0, 5), pal[i][3] = 255;
+    }
+    for (int k = 0; k < 3; k++) {
+        if (!bc1 || c0 > c1) {
+            pal[2][k] = (2 * pal[0][k] + pal[1][k]) / 3;
+            pal[3][k] = (pal[0][k] + 2 * pal[1][k]) / 3;
+        } else {
+            pal[2][k] = (pal[0][k] + pal[1][k]) / 2;
+            pal[3][k] = 0;
+        }
+    }
+    pal[2][3] = 255;
+    pal[3][3] = bc1 && c0 <= c1 ? 0 : 255;
+    uint32_t bits = uint32_t(b[4] | b[5] << 8 | b[6] << 16 | uint32_t(b[7]) << 24);
+    for (int i = 0; i < 16; i++)
+        for (int k = 0; k < 4; k++) out[i][k] = uint8_t(pal[(bits >> (2 * i)) & 3][k]);
+}
+
+// BC3's alpha block over a tile's alpha
+void AlphaBlock(const uint8_t* b, uint8_t out[16][4]) {
+    uint32_t a[8] = {b[0], b[1]};
+    for (int i = 2; i < 8; i++) {
+        if (a[0] > a[1]) a[i] = ((8 - i) * a[0] + (i - 1) * a[1]) / 7;
+        else if (i < 6) a[i] = ((6 - i) * a[0] + (i - 1) * a[1]) / 5;
+        else a[i] = i == 6 ? 0 : 255;
+    }
+    uint64_t bits = 0;
+    for (int i = 0; i < 6; i++) bits |= uint64_t(b[2 + i]) << (8 * i);
+    for (int i = 0; i < 16; i++) out[i][3] = uint8_t(a[(bits >> (3 * i)) & 7]);
+}
+
+// level 0 of a texture as RGBA8, tightly packed (format R8G8B8A8); width 0 when its format is not one handled
+Image DecodeRgba(const TextureDesc& d, const uint8_t* guest, const uint32_t* palette) {
+    TextureDesc top = d;
+    top.levels = 1;
+    Image src = Decode(top, guest, palette), out;
+    if (src.levels.empty()) return out;
+    const Level& l = src.levels[0];
+    uint32_t w = d.width, h = d.height;
+    std::vector<uint8_t> px(size_t(w) * h * 4);
+    if (src.format == DXGI_FORMAT_B8G8R8A8_UNORM) {
+        for (uint32_t y = 0; y < h; y++)
+            for (uint32_t x = 0; x < w; x++) {
+                const uint8_t* p = &l.px[size_t(y) * l.pitch + x * 4];
+                uint8_t* o = &px[(size_t(y) * w + x) * 4];
+                o[0] = p[2], o[1] = p[1], o[2] = p[0], o[3] = p[3];
+            }
+    } else if (src.format == DXGI_FORMAT_BC1_UNORM || src.format == DXGI_FORMAT_BC2_UNORM ||
+               src.format == DXGI_FORMAT_BC3_UNORM) {
+        uint32_t step = src.format == DXGI_FORMAT_BC1_UNORM ? 8 : 16;
+        for (uint32_t by = 0; by < (h + 3) / 4; by++)
+            for (uint32_t bx = 0; bx < (w + 3) / 4; bx++) {
+                const uint8_t* b = &l.px[size_t(by) * l.pitch + bx * step];
+                uint8_t tile[16][4];
+                if (src.format == DXGI_FORMAT_BC1_UNORM) {
+                    ColourBlock(b, true, tile);
+                } else {
+                    ColourBlock(b + 8, false, tile);
+                    if (src.format == DXGI_FORMAT_BC3_UNORM) AlphaBlock(b, tile);
+                    else
+                        for (int i = 0; i < 16; i++) tile[i][3] = uint8_t(((b[i / 2] >> (4 * (i & 1))) & 15) * 17);
+                }
+                for (uint32_t i = 0; i < 16; i++) {
+                    uint32_t x = bx * 4 + i % 4, y = by * 4 + i / 4;
+                    if (x < w && y < h) std::memcpy(&px[(size_t(y) * w + x) * 4], tile[i], 4);
+                }
+            }
+    } else {
+        return out;
+    }
+    out.format = DXGI_FORMAT_R8G8B8A8_UNORM;
+    out.width = w;
+    out.height = h;
+    out.levels.push_back({std::move(px), w * 4});
+    return out;
+}
+
+// half each way, a box of four
+std::vector<uint8_t> HalveRgba(const std::vector<uint8_t>& px, uint32_t w, uint32_t h) {
+    uint32_t hw = std::max(w / 2, 1u), hh = std::max(h / 2, 1u);
+    std::vector<uint8_t> out(size_t(hw) * hh * 4);
+    for (uint32_t y = 0; y < hh; y++)
+        for (uint32_t x = 0; x < hw; x++)
+            for (uint32_t c = 0; c < 4; c++) {
+                uint32_t x0 = std::min(2 * x, w - 1), x1 = std::min(2 * x + 1, w - 1);
+                uint32_t y0 = std::min(2 * y, h - 1), y1 = std::min(2 * y + 1, h - 1);
+                uint32_t sum = px[(size_t(y0) * w + x0) * 4 + c] + px[(size_t(y0) * w + x1) * 4 + c] +
+                               px[(size_t(y1) * w + x0) * 4 + c] + px[(size_t(y1) * w + x1) * 4 + c];
+                out[(size_t(y) * hw + x) * 4 + c] = uint8_t((sum + 2) / 4);
+            }
+    return out;
+}
+
+// RGBA8 into BC1 (opaque) or BC3 blocks, edge blocks filled with their last row and column
+Level CompressRgba(const std::vector<uint8_t>& px, uint32_t w, uint32_t h, bool alpha) {
+    uint32_t bw = std::max(1u, (w + 3) / 4), bh = std::max(1u, (h + 3) / 4), step = alpha ? 16 : 8;
+    Level l{std::vector<uint8_t>(size_t(bw) * bh * step), bw * step};
+    for (uint32_t by = 0; by < bh; by++)
+        for (uint32_t bx = 0; bx < bw; bx++) {
+            uint8_t tile[64];
+            for (uint32_t i = 0; i < 16; i++) {
+                uint32_t x = std::min(bx * 4 + i % 4, w - 1), y = std::min(by * 4 + i / 4, h - 1);
+                std::memcpy(&tile[i * 4], &px[(size_t(y) * w + x) * 4], 4);
+            }
+            stb_compress_dxt_block(&l.px[size_t(by) * l.pitch + bx * step], tile, alpha ? 1 : 0, STB_DXT_HIGHQUAL);
+        }
+    return l;
+}
+
+// RGB of the console's image (sw x sh) at w x h, Catmull-Rom, edges clamped
+std::vector<float> ResizeRgbCubic(const uint8_t* src, uint32_t sw, uint32_t sh, uint32_t w, uint32_t h) {
+    auto taps = [](uint32_t n, uint32_t sn, std::vector<int>& idx, std::vector<float>& wt) {
+        idx.resize(size_t(n) * 4), wt.resize(size_t(n) * 4);
+        for (uint32_t i = 0; i < n; i++) {
+            float f = (i + 0.5f) * sn / n - 0.5f, b = std::floor(f), t = f - b;
+            float k[4] = {((-0.5f * t + 1.0f) * t - 0.5f) * t, (1.5f * t - 2.5f) * t * t + 1.0f,
+                          ((-1.5f * t + 2.0f) * t + 0.5f) * t, (0.5f * t - 0.5f) * t * t};
+            for (int j = 0; j < 4; j++) {
+                idx[i * 4 + j] = std::clamp(int(b) - 1 + j, 0, int(sn) - 1);
+                wt[i * 4 + j] = k[j];
+            }
+        }
+    };
+    std::vector<int> xi, yi;
+    std::vector<float> xw, yw;
+    taps(w, sw, xi, xw);
+    taps(h, sh, yi, yw);
+    std::vector<float> row(size_t(w) * sh * 3), out(size_t(w) * h * 3);
+    for (uint32_t y = 0; y < sh; y++)
+        for (uint32_t x = 0; x < w; x++)
+            for (uint32_t c = 0; c < 3; c++) {
+                float v = 0;
+                for (int j = 0; j < 4; j++) v += xw[x * 4 + j] * src[(size_t(y) * sw + xi[x * 4 + j]) * 4 + c];
+                row[(size_t(y) * w + x) * 3 + c] = v;
+            }
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++)
+            for (uint32_t c = 0; c < 3; c++) {
+                float v = 0;
+                for (int j = 0; j < 4; j++) v += yw[y * 4 + j] * row[(size_t(yi[y * 4 + j]) * w + x) * 3 + c];
+                out[(size_t(y) * w + x) * 3 + c] = v;
+            }
+    return out;
+}
+
+// the AI smooths away the console's fine grain: the original's fine detail (its cubic upscale less a blur of it)
+// is added back, softened where it is strong so hard edges and bold patterns do not get harsh
+void AddGrain(std::vector<uint8_t>& px, uint32_t w, uint32_t h, const uint8_t* src, uint32_t sw, uint32_t sh) {
+    std::vector<float> up = ResizeRgbCubic(src, sw, sh, w, h), tmp(up.size()), blur(up.size());
+    float sigma = float(w) / sw;  // 2 pixels at 2x, 4 at 4x
+    int r = int(std::ceil(sigma * 3));
+    std::vector<float> k(size_t(r) * 2 + 1);
+    float sum = 0;
+    for (int i = -r; i <= r; i++) sum += k[i + r] = std::exp(-0.5f * i * i / (sigma * sigma));
+    for (float& v : k) v /= sum;
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++)
+            for (uint32_t c = 0; c < 3; c++) {
+                float v = 0;
+                for (int i = -r; i <= r; i++)
+                    v += k[i + r] * up[(size_t(y) * w + std::clamp(int(x) + i, 0, int(w) - 1)) * 3 + c];
+                tmp[(size_t(y) * w + x) * 3 + c] = v;
+            }
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++)
+            for (uint32_t c = 0; c < 3; c++) {
+                float v = 0;
+                for (int i = -r; i <= r; i++)
+                    v += k[i + r] * tmp[(size_t(std::clamp(int(y) + i, 0, int(h) - 1)) * w + x) * 3 + c];
+                blur[(size_t(y) * w + x) * 3 + c] = v;
+            }
+    constexpr float kStrength = 0.7f, kSoft = 24.0f;
+    for (size_t i = 0, n = size_t(w) * h; i < n; i++)
+        for (uint32_t c = 0; c < 3; c++) {
+            float g = up[i * 3 + c] - blur[i * 3 + c];
+            g *= kStrength * kSoft / (kSoft + std::fabs(g));
+            px[i * 4 + c] = uint8_t(std::clamp(px[i * 4 + c] + g + 0.5f, 0.0f, 255.0f));
+        }
+}
+
+// on the AI thread: the console's image upscaled (scale 2 or 4), block compressed with its whole mip chain, saved to
+// path, then handed to Take
+void MakeAiImage(uint64_t key, Image src, uint32_t scale, fs::path path, uint32_t revision) {
+    const Level& top = src.levels[0];
+    std::vector<uint8_t> px;
+    bool ok = ai::Upscale4x(top.px.data(), src.width, src.height, px);
+    std::optional<Image> made;
+    if (ok) {
+        uint32_t w = src.width * 4, h = src.height * 4;
+        if (scale == 2) px = HalveRgba(px, w, h), w /= 2, h /= 2;
+        AddGrain(px, w, h, top.px.data(), src.width, src.height);
+        bool alpha = false;
+        for (size_t i = 3; i < px.size() && !alpha; i += 4) alpha = px[i] != 255;
+        // mechassault-recomp patch: a block compressed texture's size must be a multiple of 4; the linear pictures
+        // that are not (a 571x223 logo at 2x, 35x35 icons) stay uncompressed, as BGRA, the order the .dds holds
+        bool bc = w % 4 == 0 && h % 4 == 0;
+        Image img;
+        img.format = !bc ? DXGI_FORMAT_B8G8R8A8_UNORM : alpha ? DXGI_FORMAT_BC3_UNORM : DXGI_FORMAT_BC1_UNORM;
+        img.width = w;
+        img.height = h;
+        auto bgra = [](std::vector<uint8_t> v) {
+            for (size_t i = 0; i + 3 < v.size(); i += 4) std::swap(v[i], v[i + 2]);
+            return v;
+        };
+        for (;;) {
+            img.levels.push_back(bc ? CompressRgba(px, w, h, alpha) : Level{bgra(px), w * 4});
+            if (w == 1 && h == 1) break;
+            px = HalveRgba(px, w, h);
+            w = std::max(w / 2, 1u), h = std::max(h / 2, 1u);
+        }
+        // a file part written (the game closed) would load as a broken image: written aside, then named
+        fs::path part = path;
+        part += ".part";
+        std::error_code ec;
+        fs::remove(part, ec);
+        WriteDds(part, img);
+        fs::rename(part, path, ec);
+        made = std::move(img);
+    }
+    std::lock_guard l(g.lock);
+    if (!ok && !g.ai_failed) {
+        g.ai_failed = true;
+        LOGE("ai textures: the upscaler did not run; textures stay the console's");
+    }
+    if (revision != g.revision) return;
+    g.loaded[key] = std::move(made);  // the renderer asks each draw while it loads
+}
+
+// textures\ai\<scale>x: the files made before, and the keys players asked to keep
+void ListAi(const fs::path& root) {
+    g.ai_files.clear();
+    std::error_code ec;
+    if (!g.set.ai) return;
+    g.ai_dir = root / "ai" / (g.set.ai == 4 ? "4x" : "2x");
+    fs::create_directories(g.ai_dir, ec);
+    for (fs::directory_iterator it(g.ai_dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+        const fs::path& p = it->path();
+        if (!ExtIs(p, ".dds")) continue;
+        if (uint64_t key = KeyInName(p.stem().wstring())) g.ai_files.insert(key);
+    }
+    std::unordered_set<uint64_t> keep(std::begin(kAiKeepOriginal), std::end(kAiKeepOriginal));
+    keep.erase(0);  // the list's placeholder, no key
+    std::ifstream list(root / "ai" / "keep-original.txt");
+    for (std::string line; std::getline(list, line);) {
+        uint64_t k = std::strtoull(line.c_str(), nullptr, 16);
+        if (k) keep.insert(k);
+    }
+    LOGR("ai textures: %ux, %zu made before in %s, %zu kept original", g.set.ai, g.ai_files.size(),
+         Utf8(g.ai_dir).c_str(), keep.size());
+    std::lock_guard l(g.lock);
+    g.ai_keep = std::move(keep);
+}
+
 // the settings into g.set; false when none changed
 bool LatchSettings() {
     const app::Settings& s = app::Get();
-    Latched now{s.custom_textures, s.dump_textures, s.texture_dump_format};
+    Latched now{s.custom_textures, s.dump_textures, s.texture_dump_format,
+                s.ai_textures == 2 || s.ai_textures == 4 ? s.ai_textures : 0u, s.custom_textures ? s.texture_pack : ""};
     if (now == g.set) return false;
+    bool ai_changed = now.ai != g.set.ai;
+    // mechassault-recomp patch (from Breakdown): pack images already on the GPU go when packs are turned on or off or another is picked
+    // (the same texture has the same name in every pack)
+    if (now.replacing != g.set.replacing || now.pack != g.set.pack) Invalidate();
     g.set = now;
     fs::path root = app::Paths().textures;  // breakdown-recomp patch: Paths()
-    g.pack_dir = root / "replacement";
+    // mechassault-recomp patch (from Breakdown) (j, 2026-12-10): one pack's folder, or all of textures\replacement
+    fs::path pack_dir = root / "replacement";
+    if (!now.pack.empty()) pack_dir /= fs::path(std::u8string(now.pack.begin(), now.pack.end()));
+    if (pack_dir != g.pack_dir) {
+        g.pack_dir = pack_dir;
+        // the old folder's watch goes; the new one is watched (and listed) at the next Update, at once
+#ifdef _WIN32
+        if (g.watch != INVALID_HANDLE_VALUE) FindCloseChangeNotification(g.watch);
+        g.watch = INVALID_HANDLE_VALUE;
+#else
+        if (g.watch >= 0) close(g.watch);
+        g.watch = -1;
+#endif
+        g.watch_tries = 0;
+        g.changed.reset();
+        g.files.clear();  // nothing from the old pack, also while the new folder is missing
+        LOGR("texture pack: %s", now.pack.empty() ? "all of textures\\replacement" : now.pack.c_str());
+        std::lock_guard l(g.lock);
+        g.revision++;
+        g.asked.clear();
+        g.loaded.clear();
+    }
+    if (ai_changed) {  // mechassault-recomp patch (from Breakdown): AI textures
+        ListAi(root);
+        std::lock_guard l(g.lock);
+        g.ai_keys.clear();
+        g.ai_from.clear();
+        g.ai_src.clear();
+        g.revision++;  // an image made for the old scale is dropped
+        g.asked.clear();
+        g.loaded.clear();
+        Invalidate();  // the GPU copies of the old scale go
+    }
     if (now.dumping) {
         g.dump_dir = root / "dumps";
         std::error_code ec;
         fs::create_directories(g.dump_dir, ec);
-        fs::create_directories(g.pack_dir, ec);  // ready for the edited images
+        fs::create_directories(root / "replacement", ec);  // ready for the edited images
         LOGR("texture dump: %s into %s", now.format == kDumpDds ? "DDS" : "PNG", Utf8(g.dump_dir).c_str());
     }
     // a texture dumped in the other format is dumped again
@@ -686,32 +1071,68 @@ bool Update() {
 
 uint32_t Generation() { return g.generation; }
 
-bool Replacing() { return (g.set.replacing && !g.files.empty()) || ProviderSlot().load(); }
+// mechassault-recomp patch: and AI textures
+bool Replacing() { return (g.set.replacing && !g.files.empty()) || ProviderSlot().load() || g.set.ai != 0; }
 
 uint64_t Key(const TextureDesc& d, const FormatInfo& fi, const uint8_t* guest, const uint32_t* palette) {
     if (!Replacing() && !g.set.dumping) return 0;
-    // cube maps, volumes and depth stay the console's; linear ones are movie frames and the game's own copies
-    if (d.cube || d.depth > 1 || d.linear || UploadFormat(fi.host) == DXGI_FORMAT_UNKNOWN) return 0;
-    uint32_t shape[] = {d.format, d.width, d.height};
-    uint64_t key = Hash(guest, LevelSize(d, 0), Hash(shape, sizeof(shape)));
-    if (palette) key = Hash(palette, kPaletteBytes, key);
+    // cube maps, volumes and depth stay the console's
+    if (d.cube || d.depth > 1 || UploadFormat(fi.host) == DXGI_FORMAT_UNKNOWN) return 0;
     // mechassault-recomp patch: XBE_KEYLOG=1 logs each texture's key once with its address and size, to find a
     // texture's key from a frame capture's address
     static const bool keylog = std::getenv("XBE_KEYLOG") != nullptr;
+    // linear textures are mostly movie frames and the game's own copies, which packs and dumps leave alone. AI
+    // textures take the ones the game loads from its files (loading screens, menu cards, the title art: j chose to
+    // upscale those too, 2026-12-17), by the known list below
+    if (d.linear && !g.set.ai && !keylog) return 0;
+    uint32_t shape[] = {d.format, d.width, d.height};
+    uint64_t key = Hash(guest, LevelSize(d, 0), Hash(shape, sizeof(shape)));
+    uint64_t bytes = key;  // mechassault-recomp patch: the key without the palette (AI textures' list)
+    if (palette) key = Hash(palette, kPaletteBytes, key);
     if (keylog) {
         static std::mutex m;
         static std::unordered_set<uint64_t> seen;
         std::lock_guard l(m);
         if (seen.insert(key).second)
-            LOGR("texture key %016llx at %08X %ux%u", (unsigned long long)key, d.data, d.width, d.height);
+            LOGR("texture key %016llx at %08X %ux%u format %02X bytes %016llx pitch %u", (unsigned long long)key,
+                 d.data, d.width, d.height, d.format, (unsigned long long)(bytes ? bytes : 1),
+                 d.linear ? d.pitch : 0);  // bytes: AI textures' list; pitch: linear ones
     }
-    return key ? key : 1;
+    key = key ? key : 1;
+    if (d.linear && !(g.set.ai && KnownForAi(d, bytes, key))) return 0;
+    // mechassault-recomp patch (from Breakdown, j 2026-12-17): AI textures, for the game's own textures that neither
+    // the game layer's images (the keyboard and mouse prompts, which win over AI as they do over packs) nor a pack
+    // image replace
+    if (g.set.ai && !(g.set.replacing && g.files.count(key)) && KnownForAi(d, bytes, key)) {
+        if (Provider p = ProviderSlot().load()) {
+            Image mine;
+            if (p(key, mine)) return key;
+        }
+        uint64_t ai_key = AiKey(key);
+        {
+            std::lock_guard l(g.lock);
+            if (g.ai_keys.count(ai_key)) return ai_key;
+        }
+        Image src = g.ai_files.count(ai_key) ? Image{} : DecodeRgba(d, guest, palette);
+        if (g.ai_files.count(ai_key) || !src.levels.empty()) {
+            std::lock_guard l(g.lock);
+            g.ai_keys.insert(ai_key);
+            g.ai_from[ai_key] = key;
+            if (!src.levels.empty()) g.ai_src[ai_key] = std::move(src);
+            return ai_key;
+        }
+    }
+    return key;
 }
 
 void Dump(uint64_t key, const TextureDesc& d, const uint8_t* guest, const uint32_t* palette) {
-    if (!key || !g.set.dumping || g.files.count(key)) return;
+    if (!key || !g.set.dumping || d.linear) return;  // linear: only AI textures key them, dumps stay as they were
     {
         std::lock_guard l(g.lock);
+        // mechassault-recomp patch (from Breakdown): a texture drawn AI upscaled is dumped as the console's, by its own name
+        if (auto it = g.ai_from.find(key); it != g.ai_from.end()) key = it->second;
+        else if (g.ai_keys.count(key)) return;
+        if (g.files.count(key)) return;
         if (!g.dumped.insert(key).second) return;
     }
     bool dds = g.set.format == kDumpDds;
@@ -734,6 +1155,34 @@ Lookup Take(uint64_t key, Image& out) {
             return Lookup::Ready;
         }
         ProvidedKeys().erase(key);
+    }
+    // mechassault-recomp patch (from Breakdown): an AI key: its file, or made on the AI thread, the console's till then
+    if (g.set.ai) {
+        std::unique_lock l(g.lock);
+        if (g.ai_keys.count(key)) {
+            auto it = g.loaded.find(key);
+            if (it != g.loaded.end()) {
+                if (!it->second) return Lookup::None;
+                out = std::move(*it->second);
+                g.loaded.erase(it);
+                return Lookup::Ready;
+            }
+            if (!g.asked.insert(key).second) return Lookup::Loading;
+            uint32_t revision = g.revision;
+            auto src = g.ai_src.find(key);
+            if (src == g.ai_src.end()) {  // made before
+                l.unlock();
+                Post([key, path = AiPath(key), revision] { Load(key, path, revision); });
+            } else {
+                Image img = std::move(src->second);
+                g.ai_src.erase(src);
+                l.unlock();
+                PostAi([key, img = std::move(img), scale = g.set.ai, path = AiPath(key), revision]() mutable {
+                    MakeAiImage(key, std::move(img), scale, std::move(path), revision);
+                });
+            }
+            return Lookup::Loading;
+        }
     }
     auto file = g.files.find(key);
     if (!g.set.replacing || file == g.files.end()) return Lookup::None;

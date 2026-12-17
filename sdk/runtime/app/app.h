@@ -34,7 +34,7 @@ struct Settings {
     bool custom_textures = true;     // images in textures\replacement\ beside the exe replace the game's
     bool dump_textures = false;      // each texture once into textures\dumps\ beside the exe
     uint32_t texture_dump_format = 0;  // 0 PNG, 1 DDS
-    std::string join_ip;                   // co-op: a host past the LAN the system link search also asks
+    std::string join_ip;                  // co-op: a host past the LAN the system link search also asks
     // breakdown-recomp patch: PC settings shared by every title
     uint32_t render_scale = 0;       // 0: render_percent of the output height; N: N times the title's own height
     uint32_t perf_overlay = 0;       // 0 off, 1 FPS counter, 2 FPS counter and frame timing diagnostics
@@ -71,6 +71,11 @@ struct Settings {
     // mechassault-recomp patch: the imported downloadable content in use (app/dlc.cpp). Off, the game finds no packs
     // the next time it looks (kernel/files.cpp), so a host's games need none and anyone can join them. Last, as internet_peers
     bool use_dlc = true;
+    // mechassault-recomp patch (from Breakdown, j 2026-12-17): F1 > Textures. The texture pack in use, a folder in
+    // textures\replacement\ (empty: all of it), and the game's own textures AI upscaled: 0 off, 2 or 4 times. Last,
+    // as internet_peers
+    std::string texture_pack;
+    uint32_t ai_textures = 0;
 };
 // mechassault-recomp patch: the displays to choose from (Settings::monitor), and the chosen one (an HMONITOR: the
 // setting's display if it is connected, else the window's)

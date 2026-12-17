@@ -11,6 +11,7 @@
 #endif
 
 #include <algorithm>
+#include <cstdlib>  // mechassault-recomp patch: XBE_AI_TEXTURES
 #include <atomic>
 #include <filesystem>  // mechassault-recomp patch (overnight audit)
 #include <fstream>
@@ -57,6 +58,14 @@ void Load() {
     s.custom_textures = t["custom_textures"].value_or(s.custom_textures);
     s.dump_textures = t["dump_textures"].value_or(s.dump_textures);
     s.texture_dump_format = std::min(t["texture_dump_format"].value_or(s.texture_dump_format), 1u);
+    // mechassault-recomp patch (from Breakdown, j 2026-12-17): a pack folder's own name, never a path out of
+    // textures\replacement; AI textures 2 or 4, else off (XBE_AI_TEXTURES=N for a test run)
+    s.texture_pack = t["texture_pack"].value_or(s.texture_pack);
+    if (s.texture_pack.find_first_of("/\\:") != std::string::npos || s.texture_pack == "." || s.texture_pack == "..")
+        s.texture_pack.clear();
+    s.ai_textures = t["ai_textures"].value_or(s.ai_textures);
+    if (const char* ai = std::getenv("XBE_AI_TEXTURES")) s.ai_textures = uint32_t(std::strtoul(ai, nullptr, 10));
+    if (s.ai_textures != 2 && s.ai_textures != 4) s.ai_textures = 0;
     s.join_ip = t["join_ip"].value_or(s.join_ip);
     // breakdown-recomp patch
     s.render_scale = std::min(t["render_scale"].value_or(s.render_scale), kMaxRenderScale);
@@ -101,6 +110,8 @@ toml::table Table() {
                   {"custom_textures", s.custom_textures},
                   {"dump_textures", s.dump_textures},
                   {"texture_dump_format", int64_t(s.texture_dump_format)},
+                  {"texture_pack", s.texture_pack},  // mechassault-recomp patch (from Breakdown)
+                  {"ai_textures", int64_t(s.ai_textures)},
                   {"join_ip", s.join_ip},
                   // breakdown-recomp patch
                   {"render_scale", int64_t(s.render_scale)},
