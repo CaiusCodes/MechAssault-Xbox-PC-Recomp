@@ -28,12 +28,14 @@
 #include "core/log.h"
 #include "cpu/x86_context.h"
 #include "kernel/kernel.h"
+#include "common/release.h"
 
 namespace {
 
-constexpr uint32_t kDirs = 0x37ECB8;     // int x, y per slot (0 any controller, 1..4)
-constexpr uint32_t kLast = 0x37ECE0;     // last frame's pairs, as kDirs
-constexpr uint32_t kFloats = 0x37EEB8;   // controller 1's stick floats (x +0, y +0xC), each controller 0xF0 on
+// Rev 1's; the 2002 release's are 0x29040 lower (its pass, 0x1CAC0, is the same code)
+#define kDirs (mechassault::ByRelease(0x37ECB8, 0x355C78))   // int x, y per slot (0 any controller, 1..4)
+#define kLast (mechassault::ByRelease(0x37ECE0, 0x355CA0))   // last frame's pairs, as kDirs
+#define kFloats (mechassault::ByRelease(0x37EEB8, 0x355E78))  // controller 1's stick floats (x +0, y +0xC), each controller 0xF0 on
 constexpr float kRelease = 0.3f;         // the game points at 0.5
 constexpr auto kFirstRepeat = std::chrono::milliseconds(400);
 

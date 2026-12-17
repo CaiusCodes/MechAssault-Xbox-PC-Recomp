@@ -22,11 +22,16 @@
 #include "core/log.h"
 #include "cpu/x86_context.h"
 #include "kernel/kernel.h"
+#include "common/release.h"
 
 namespace mechassault {
 extern bool g_stick_up_looks_up;  // src/common/mouse_aim.cpp: only read here, from older settings files
 
-constexpr uint32_t kInvertP1 = 0x3B2114, kInvertP2 = 0x3B08A4;
+// the profile structs (the 2002 release: player 1's 0x386260, player 2's 0x3849F0, the same code around them)
+uint32_t ProfileP1() { return Current().progress; }
+uint32_t ProfileP2() { return ByRelease(0x3B0788, 0x3849F0); }
+#define kInvertP1 (mechassault::ProfileP1() + 0x11C)
+#define kInvertP2 (mechassault::ProfileP2() + 0x11C)
 
 // a controller's right stick up looks up for this port's player (the keyboard's look keys keep their direction)
 bool StickUpLooksUp(int port) {
@@ -35,14 +40,14 @@ bool StickUpLooksUp(int port) {
 }
 }  // namespace mechassault
 
-void MechAssaultInvertDefault(X86Context&, uint8_t*) { kernel::G<uint8_t>(mechassault::kInvertP1) = 0; }
+void MechAssaultInvertDefault(X86Context&, uint8_t*) { kernel::G<uint8_t>(kInvertP1) = 0; }
 
 // just after a profile's save was copied into its struct, edi at the struct's end (on 0x8BAE1's failed paths it is
 // elsewhere)
 void MechAssaultProfileLoaded(X86Context& ctx, uint8_t*) {
     if (!mechassault::g_stick_up_looks_up) return;
     const uint32_t profile = ctx.edi - 0x186C;
-    if (profile != 0x3B1FF8 && profile != 0x3B0788) return;
+    if (profile != mechassault::ProfileP1() && profile != mechassault::ProfileP2()) return;
     uint8_t& invert = kernel::G<uint8_t>(profile + 0x11C);
     if (invert) LOGR("controls: the old \"Right stick up looks up\" was on: this profile's Invert Y Axis set Off");
     invert = 0;
@@ -50,7 +55,7 @@ void MechAssaultProfileLoaded(X86Context& ctx, uint8_t*) {
 
 // 0x8B7C9: a profile's save is being written, ebp the struct
 void MechAssaultProfileSaving(X86Context& ctx, uint8_t*) {
-    if (!mechassault::g_stick_up_looks_up || (ctx.ebp != 0x3B1FF8 && ctx.ebp != 0x3B0788)) return;
+    if (!mechassault::g_stick_up_looks_up || (ctx.ebp != mechassault::ProfileP1() && ctx.ebp != mechassault::ProfileP2())) return;
     LOGR("controls: the profile's save keeps Invert Y Axis %s: the old \"Right stick up looks up\" is cleared",
          kernel::G<uint8_t>(ctx.ebp + 0x11C) ? "On" : "Off");
     mechassault::g_stick_up_looks_up = false;

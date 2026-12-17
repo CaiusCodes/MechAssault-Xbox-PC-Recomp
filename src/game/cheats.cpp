@@ -1,6 +1,8 @@
 // mechassault-recomp: five more cheats in F1 > Cheats (j 2026-12-12): infinite health, infinite ammo, upgraded weapons,
 // instant weapon charge and no weapon cooldown, for player 1's 'Mech (the pilot's +0x10) in campaign missions only, never in a
-// multiplayer game (j: "no cheats can be enabled in multiplayer"): not in Local, LAN or online games. Rev 1 only: the
+// multiplayer game (j: "no cheats can be enabled in multiplayer"): not in Local, LAN or online games. Rev 1's addresses
+// below; the original 2002 release has the same code at its own addresses (config/2002/mechassault.toml), its level
+// setup 0xC smaller (the networked flag at +0x84) and the 'Mech's heat fields 4 bytes lower (+0x590..+0x59C). The
 // hooks are in its config (config/mechassault.toml). Each one takes a step the game itself has:
 //
 // - The level scripts' attribute action (vtable 0x331118, its switch at 0x182680 on the modifier +0x7C) has an
@@ -54,12 +56,16 @@ bool CheatsOff();
 }  // namespace mechassault
 
 namespace {
-constexpr uint32_t kGameState = 0x3B3B00;  // 0xF0F90's object; +0x91 a networked game
-constexpr uint32_t kClock = 0x38D750;      // the game's clock (ms) the barrels time their shots by
-constexpr uint32_t kSetHeat = 0xFABD0;     // 'Mech: set its heat (thiscall, a float; clamped to its most, +0x594)
-constexpr uint32_t kRefill = 0xCD8D0;      // loadout: refill a fire class's ammo (thiscall, the class)
-constexpr uint32_t kUpgradeTo = 0xF52E0;   // 'Mech: upgrade the three ammo classes to a level (thiscall, 0 to 2)
-constexpr uint32_t kSelectWeapon = 0xF4C70;  // 'Mech: choose a fire class's weapon, +0x104, and tell the HUD (thiscall)
+using mechassault::ByRelease;
+#define kGameState ByRelease(0x3B3B00, 0x387D68)  // 0xF0F90's object (2002: 0xE5620's)
+#define kNetworked ByRelease(0x91, 0x84)          // its networked game flag (2002: as 0x103960 reads it)
+#define kClock (mechassault::Current().clock_ms)  // the game's clock (ms) the barrels time their shots by
+#define kSetHeat ByRelease(0xFABD0, 0xEF050)      // 'Mech: set its heat (thiscall, a float; clamped to its most, +0x594)
+#define kRefill ByRelease(0xCD8D0, 0xC6370)       // loadout: refill a fire class's ammo (thiscall, the class)
+#define kUpgradeTo ByRelease(0xF52E0, 0xE96D0)    // 'Mech: upgrade the three ammo classes to a level (thiscall, 0 to 2)
+#define kSelectWeapon ByRelease(0xF4C70, 0xE90B0)  // 'Mech: choose a fire class's weapon, +0x104, and tell the HUD (thiscall)
+// the 'Mech's heat fields, Rev 1's offset: the most (+0x594), the heat (+0x59C), the HUD's percent (+0x5A0)
+uint32_t Heat(uint32_t rev1) { return ByRelease(rev1, rev1 - 4); }
 constexpr int kAmmoClasses = 3;            // primary, secondary, tactical
 
 bool Readable(uint32_t va, uint32_t size) {
@@ -87,7 +93,7 @@ uint32_t PlayerMech() {
 bool Networked() {
     const uint32_t state = kernel::R32(kGameState);
     if (!Readable(state, 0x92)) return true;  // not made yet: nothing to cheat in
-    return kernel::G<uint8_t>(state + 0x91) != 0;
+    return kernel::G<uint8_t>(state + kNetworked) != 0;
 }
 
 // the level's name (the setup's +0), its first n characters at most, or "" before there is one
@@ -198,7 +204,7 @@ void MechAssaultCheats(X86Context& ctx, uint8_t*) {
                 len += std::snprintf(ammo + len, sizeof ammo - len, " %u:%d/%d", cls, int32_t(kernel::R32(bar + 0x128)),
                                      int32_t(kernel::R32(bar + 0x124)));
             }
-            const uint32_t heat = Readable(mech + 0x590, 0x14) ? kernel::R32(mech + 0x5A0) : 0;  // the HUD's percent
+            const uint32_t heat = Readable(mech + Heat(0x590), 0x14) ? kernel::R32(mech + Heat(0x5A0)) : 0;  // the HUD's percent
             LOGR("cheats: t %u hp %d/%d heat %u%% invulnerable %u levels %06X off %d ammo%s", now, hp, most, heat,
                  kernel::G<uint8_t>(mech + 0x94), Levels(loadout), off ? 1 : 0, ammo);
         }
@@ -215,7 +221,7 @@ void MechAssaultCheats(X86Context& ctx, uint8_t*) {
         }
         // and no heat: the 'Mech's own setter, as its cooling calls it each update (+0x59C the heat, a float; +0x5A0
         // the HUD's percent), then its heat effect (+0x1C8, 0 at the setter's threshold, which it leaves below that)
-        if (Readable(mech + 0x590, 0x14) && kernel::R32(mech + 0x59C) != 0) {
+        if (Readable(mech + Heat(0x590), 0x14) && kernel::R32(mech + Heat(0x59C)) != 0) {
             ctx.ecx = mech;
             kernel::CallGuest(ctx, kSetHeat, {0});
             kernel::W32(mech + 0x1C8, 0);
