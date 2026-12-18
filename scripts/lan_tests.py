@@ -179,11 +179,13 @@ def reenter(args, run):
         for i in range(args.count):
             c.mark()
             c.press("a")
-            c.wait_screen(T.PROFILE, 15)
-            end = time.time() + 20
-            while time.time() < end and (c.screen == T.PROFILE or not c.screen.startswith("GoGui Form")):
-                c.press("a", after=0.9)
+            # the profile screen the first time, then straight to the games list (lan_menu.cpp)
+            c.wait(r"(straight to the games list|menulog: screen 'GoGui Form' vt 00313B18)", 15)
+            for _ in range(20):
                 c.read()
+                if c.screen != T.PROFILE:
+                    break
+                c.press("a", after=0.9)
             c.wait(r"xnet: bind .* to .*:21001", 20)
             time.sleep(3.0)
             if i == 0:

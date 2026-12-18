@@ -321,6 +321,9 @@ uint32_t PrimaryAddress() {
 }
 
 void Pump();
+// mechassault-recomp patch (j, 2026-12-18): the pump runs only while the title has a socket or a receive waiting, so
+// single player after a multiplayer visit has no network thread (scripts/net_isolation.ps1); with g_lock held
+bool g_pump_running = false;
 
 // mechassault-recomp patch (j, 2026-12-09): the networks this PC's adapters are on, again
 void RefreshNets() {
@@ -338,7 +341,6 @@ void Init(bool refresh = false) {
         WSADATA wsa;
         WSAStartup(MAKEWORD(2, 2), &wsa);
         g_instance = app::Instance();
-        std::thread(Pump).detach();
     });
     // mechassault-recomp patch: the address again at every startup (entering System Link), so a change of adapter in
     // F1 > Network applies from the next visit
@@ -880,6 +882,10 @@ void Pump() {
         FD_ZERO(&set);
         {
             std::lock_guard<std::mutex> lock(g_lock);
+            if (g_sockets.empty() && g_pending.empty()) {  // mechassault-recomp patch: nothing left to wait on
+                g_pump_running = false;
+                return;
+            }
             for (auto& p : g_pending) {
                 auto it = g_sockets.find(p.sock);
                 if (it != g_sockets.end() && set.fd_count < FD_SETSIZE) FD_SET(it->second.s, &set);
@@ -1162,6 +1168,10 @@ static uint32_t AddSocket(SOCKET s, bool udp) {
     uint32_t id = g_next_socket;
     g_next_socket += 4;
     g_sockets[id] = {s, udp, false, 0};
+    if (!g_pump_running) {  // mechassault-recomp patch: the pump starts with the first socket
+        g_pump_running = true;
+        std::thread(Pump).detach();
+    }
     return id;
 }
 
