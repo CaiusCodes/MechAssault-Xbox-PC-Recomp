@@ -14,6 +14,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from online_harness import Copy, Timeout  # noqa: E402
 import online_tests as T  # noqa: E402
 
+EXTRA = {}  # more environment for every copy (--netlog 2: each datagram's bytes in the logs, for captures)
 DROP = re.compile(r"xnet: dropped a (\d+) byte datagram from (\S+) to port (\d+): (.*) \((\d+) so far\)")
 
 
@@ -94,8 +95,8 @@ def report_drops(run, copies):
 
 
 def destruction(args, run):
-    host = Copy(args.root, args.inst_a, "host", exe=args.exe)
-    join = Copy(args.root, args.inst_b, "join", exe=args.exe)
+    host = Copy(args.root, args.inst_a, "host", exe=args.exe, env=EXTRA)
+    join = Copy(args.root, args.inst_b, "join", exe=args.exe, env=EXTRA)
     ok = False
     try:
         host.start()
@@ -104,7 +105,7 @@ def destruction(args, run):
         T.to_lan(host, run)
         T.to_lan(join, run)
         time.sleep(1.0)
-        host_new_game(host, run, rights=1, tag="des_new_game")
+        host_new_game(host, run, rights=args.rights, tag="des_new_game")
         t = time.time()
         join_listed(join, run)
         run.say(f"the joiner is in the host's Staging {time.time() - t:.1f} s after the game was made")
@@ -126,7 +127,7 @@ def destruction(args, run):
 
 def grinder4(args, run):
     insts = [args.inst_a, args.inst_b, args.inst_a + 2, args.inst_b + 2]
-    copies = [Copy(args.root, n, f"p{i + 1}", exe=args.exe) for i, n in enumerate(insts)]
+    copies = [Copy(args.root, n, f"p{i + 1}", exe=args.exe, env=EXTRA) for i, n in enumerate(insts)]
     host, joiners = copies[0], copies[1:]
     ok = False
     try:
@@ -165,7 +166,7 @@ def grinder4(args, run):
 def reenter(args, run):
     """The Multiplayer menu (LOCAL, LAN / VIRTUAL LAN, ONLINE greyed), the games list, back out to the title and into
     the games list again --count times: the network cleanup logged each time, no restart, the list comes back."""
-    c = Copy(args.root, args.inst_a, "solo", exe=args.exe)
+    c = Copy(args.root, args.inst_a, "solo", exe=args.exe, env=EXTRA)
     ok = True
     try:
         c.start()
@@ -211,7 +212,7 @@ def reenter(args, run):
 def profile(args, run):
     """The profile screen only the first time: then Multiplayer > LAN / Virtual LAN goes straight to the games list
     with the profile used last; B in the games list (PROFILE) brings the profile screen back."""
-    c = Copy(args.root, args.inst_a, "solo", exe=args.exe)
+    c = Copy(args.root, args.inst_a, "solo", exe=args.exe, env=EXTRA)
     try:
         os.remove(os.path.join(args.root, f"lan_profile-{args.inst_a}.txt"))
     except OSError:
@@ -271,8 +272,8 @@ def profile(args, run):
 def browser(args, run):
     """The games list with a game listed (its ping after the players), X (searched again, list cleared), Staging's
     players line on both copies, and the second player leaving and coming back."""
-    host = Copy(args.root, args.inst_a, "host", exe=args.exe)
-    join = Copy(args.root, args.inst_b, "join", exe=args.exe)
+    host = Copy(args.root, args.inst_a, "host", exe=args.exe, env=EXTRA)
+    join = Copy(args.root, args.inst_b, "join", exe=args.exe, env=EXTRA)
     ok = True
     try:
         host.start()
@@ -329,8 +330,8 @@ def two_on_profile(c, run, tag=None):
 def local2(args, run):
     """A second local player over LAN: the host copy takes two profiles (pads 1 and 2) and hosts a Destruction game;
     a one-player copy joins it. The games list says 2 players, Staging lists 3, the match starts on both."""
-    host = Copy(args.root, args.inst_a, "host2", exe=args.exe)
-    join = Copy(args.root, args.inst_b, "join", exe=args.exe)
+    host = Copy(args.root, args.inst_a, "host2", exe=args.exe, env=EXTRA)
+    join = Copy(args.root, args.inst_b, "join", exe=args.exe, env=EXTRA)
     try:
         os.remove(os.path.join(args.root, f"lan_profile-{args.inst_a}.txt"))
     except OSError:
@@ -373,8 +374,8 @@ def local2(args, run):
 def local2join(args, run):
     """A second local player over LAN, joining: a one-player copy hosts Destruction; a copy with two profiles (pads 1
     and 2) joins it. Staging lists 3, both of the joining copy's players get Ready (X on each pad), the match starts."""
-    host = Copy(args.root, args.inst_a, "host", exe=args.exe)
-    join = Copy(args.root, args.inst_b, "join2", exe=args.exe)
+    host = Copy(args.root, args.inst_a, "host", exe=args.exe, env=EXTRA)
+    join = Copy(args.root, args.inst_b, "join2", exe=args.exe, env=EXTRA)
     try:
         os.remove(os.path.join(args.root, f"lan_profile-{args.inst_b}.txt"))
     except OSError:
@@ -422,8 +423,12 @@ def main():
     ap.add_argument("--inst-b", type=int, default=4)
     ap.add_argument("--play", type=int, default=30)
     ap.add_argument("--count", type=int, default=1)
+    ap.add_argument("--rights", type=int, default=1, help="destruction: the game type, Rights from the first")
+    ap.add_argument("--netlog", default=None, help="XBE_NETLOG for every copy (2: datagram bytes)")
     args = ap.parse_args()
     run = T.Run(args.out)
+    if args.netlog:
+        EXTRA["XBE_NETLOG"] = args.netlog
     ok = globals()[args.test](args, run)
     run.say("PASS" if ok else "FAIL")
     sys.exit(0 if ok else 1)

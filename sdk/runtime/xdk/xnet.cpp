@@ -580,7 +580,7 @@ bool Allowed(uint32_t peer) {
     return app::Get().internet_peers;
 }
 
-// XBE_NETLOG=2: each datagram's port, size and bytes too (the first 512)
+// XBE_NETLOG=2: each datagram's port, size and bytes too (all of them, up to 1472)
 bool NetDump() {
     static const bool on = [] {
         const char* e = std::getenv("XBE_NETLOG");
@@ -592,7 +592,7 @@ void Dump(const char* what, uint16_t port, const uint8_t* p, int n) {
     if (!NetDump() || n < 0) return;
     std::string hex;
     char b[4];
-    for (int i = 0; i < n && i < 512; i++) {
+    for (int i = 0; i < n && i < 1472; i++) {
         std::snprintf(b, sizeof(b), "%02X", p[i]);
         hex += b;
         if (i % 4 == 3) hex += ' ';

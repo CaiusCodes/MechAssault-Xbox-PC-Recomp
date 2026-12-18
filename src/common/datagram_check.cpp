@@ -13,8 +13,8 @@
 // for the 273 bytes of the first captures hid most games.
 //
 // The game's traffic is checked through its packet framing: the header the game unpacks onto its stack, and the
-// lengths of the messages it carries, which must add up to the datagram exactly (GameMessageOk below). What each
-// message says is not checked yet.
+// lengths of the messages it carries, which must add up to the datagram exactly, and then each message, field by
+// field, as the game reads it (GameMessageOk and MessageOk below).
 #include "common/datagram_check.h"
 
 #include <cstring>
@@ -151,12 +151,237 @@ bool Block(const uint8_t* d, int size, int& at, int& length) {
     return true;
 }
 
+// (2026-12-18) What each message says. The game reads a message's bytes in a loop until none are left
+// (sub_001D9DD0 calls sub_001D9770 while any remain), each one its type byte, then the fields that type's class reads
+// (its vtable's second entry), in the byte stream's own sizes (vtable 0x337E30: 1, 2 and 4 bytes as they are, a text
+// as its length, 1 byte or 2 with the top bit set, and its bytes). So one length the datagram gives can hold several
+// messages (5 of type 22, or type 0 then type 2), and the next message starts where the last one's fields end: its
+// type byte is read with no check but the factory's, so every message must be walked field by field to know where
+// the next one starts. The fields below are each class's read, in order, from the game's code; where a count or a
+// text's length from the datagram picks how far the game writes into a fixed object, the limit is that object's room.
+struct Reader {
+    const uint8_t* d;
+    int at, end;
+    bool Skip(int n) {
+        if (n < 0 || end - at < n) return false;
+        at += n;
+        return true;
+    }
+    bool U8(int& v) {
+        if (at >= end) return false;
+        v = d[at++];
+        return true;
+    }
+    bool U16(int& v) {
+        if (end - at < 2) return false;
+        v = d[at] | d[at + 1] << 8;
+        at += 2;
+        return true;
+    }
+    bool U32(uint32_t& v) {
+        if (end - at < 4) return false;
+        v = uint32_t(d[at]) | uint32_t(d[at + 1]) << 8 | uint32_t(d[at + 2]) << 16 | uint32_t(d[at + 3]) << 24;
+        at += 4;
+        return true;
+    }
+    // a text (vtable +0x50, sub_001DBEC0) into an object's field of `room` bytes: the game reads the length (sub_001DBC20)
+    // and copies that many bytes, then a terminator, with no limit when it is read into a message (type 1 and 31 pass
+    // none), so the length must leave room for the terminator
+    bool Text(int room, int unit = 1) {
+        int length = 0, low = 0;
+        if (!U8(length)) return false;
+        if (length & 0x80) {
+            if (!U8(low)) return false;
+            length = (length & 0x7F) << 8 | low;
+        }
+        return (length + 1) * unit <= room && Skip(length * unit);
+    }
+    // a wide text (vtable +0x54, sub_001DBFF0): the same, in 2-byte characters
+    bool WideText(int room) { return Text(room, 2); }
+};
+
+// a player's machine as the lobby sends it (class vtable 0x339FA0, read by sub_001E7EF0): flags and its slot bytes,
+// two numbers, one more byte (vtable 0x33A320), then one record for each of its four controllers that the mask's low
+// bits name; the game keeps four, so higher bits name none. A controller's record (vtable 0x337520, sub_001D3200):
+// a flag, the player's name (a wide text into 66 bytes, 0x26 to 0x68), two numbers, four bytes, then its base
+// class's 30 bytes (sub_001E7D10)
+bool PeerOk(Reader& r) {
+    int v = 0, mask = 0;
+    uint32_t n = 0;
+    if (!r.U8(v) || !r.U8(v) || !r.U8(v) || !r.U8(mask) || !r.U8(v) || !r.U32(n) || !r.U32(n) || !r.U8(v))
+        return false;
+    if (mask > 0x0F) return false;
+    for (int i = 0; i < 4; i++)
+        if (mask & (1 << i) && !(r.U8(v) && r.WideText(0x68 - 0x26) && r.Skip(4 + 4 + 4 + 30))) return false;
+    return true;
+}
+
+// a game's settings (class vtable 0x339A5C, read by sub_001E4440): four numbers, 36 + 8 + 16 bytes, then the
+// game's 12 settings (its count, sub_001C3A80), each an id whose bits 20 to 23 say what follows: 0 a number (7 bits a
+// byte, the top bit set on all but the last, sub_001DBA20; 64 bits take 10 bytes at most), 1 a text and 2 bytes (each
+// a 32-bit length, which the game allocates, then the bytes), 15 nothing. Any other kind reads on into the last
+// setting's memory, so it is refused, and a text is a wide string the game later reads to its terminator, so it must
+// end with one (the host's name, the mission's file and name in every capture).
+bool SettingsOk(Reader& r) {
+    if (!r.Skip(16 + 36 + 8 + 16)) return false;
+    for (int i = 0; i < 12; i++) {
+        uint32_t id = 0, length = 0;
+        int b = 0x80;
+        if (!r.U32(id)) return false;
+        switch (id & 0xF00000) {
+            case 0x000000:
+                for (int k = 0; b & 0x80; k++)
+                    if (k == 10 || !r.U8(b)) return false;
+                break;
+            case 0x100000:
+                if (!r.U32(length) || length < 2 || length % 2 || length > uint32_t(r.end - r.at)) return false;
+                if (r.d[r.at + length - 1] || r.d[r.at + length - 2]) return false;
+                r.at += int(length);
+                break;
+            case 0x200000:
+                if (!r.U32(length) || length > uint32_t(r.end - r.at)) return false;
+                r.at += int(length);
+                break;
+            case 0xF00000:
+                break;
+            default:
+                return false;
+        }
+    }
+    return true;
+}
+
+// one message: its type byte, then its class's fields (types 15 to 30 begin with their base class's 32-bit number,
+// sub_001CE6C0). B = 1 byte, W = 2, D = 4.
+//
+// A controller: types 0, 2, 3 and 8 name a player by their machine's slot and one of its 4 controllers, and the game's
+// handlers for them (table 0x376FE8: sub_001C5E20, 1C5DF0, 1C5DC0 and 1C5D20) look the controller up with no check
+// but the one that stops the game (sub_001C4B20, "invalid controller ID", two fuzz stops), so it must be 0 to 3. A
+// slot no machine has is skipped by the game itself (sub_001C5CE0 finds none). The host also speaks for other slots
+// (type 5, every capture), so a slot is not tied to its sender here.
+constexpr int kControllers = 4;
+
+bool MessageOk(Reader& r) {
+    int type = 0, v = 0, count = 0;
+    uint32_t n = 0;
+    if (!r.U8(type)) return false;
+    auto fixed = [&](int bytes) { return r.Skip(bytes); };
+    switch (type) {
+        case 0:  // D, the controller, the slot
+        case 2:
+            return r.U32(n) && r.U8(v) && v < kControllers && fixed(1);
+        case 1:  // D, the player's name (32 bytes of room), the mission's file (260)
+            return r.U32(n) && r.Text(0x3C - 0x1C) && r.Text(0x140 - 0x3C);
+        case 3:  // a flag, the controller, the slot
+            return r.U8(v) && r.U8(v) && v < kControllers && fixed(1);
+        case 8:  // the controller, the slot, B
+            return r.U8(v) && v < kControllers && fixed(2);
+        case 27:  // B B B
+            return fixed(3);
+        case 4:  // a count, then 4 W for each, into four arrays of 8 (0x1E to 0x5E)
+            return r.U8(count) && count <= 8 && fixed(8 * count);
+        case 5:  // B
+            return fixed(1);
+        case 6:  // nothing
+        case 14:
+            return true;
+        case 7:  // B B
+            return fixed(2);
+        case 9:  // B B, a count, then 4 W for each, into four arrays of 8 (0x1C to 0x5C)
+            return r.U8(v) && r.U8(v) && r.U8(count) && count <= 8 && fixed(8 * count);
+        case 10:  // B D
+            return fixed(5);
+        case 11:  // D D D B B
+            return fixed(14);
+        case 12:  // W B W
+            return fixed(5);
+        case 13:  // W B
+            return fixed(3);
+        case 15:  // D
+            return fixed(4);
+        case 16:  // D D D
+            return fixed(12);
+        case 17:  // W x7, D, B x5, W, and a D when that W is 0
+            if (!fixed(14 + 4 + 5) || !r.U16(v)) return false;
+            return v != 0 || fixed(4);
+        case 18:  // D, W and a D when it is 0, B B, a count, B B, then 19 bytes for each, into arrays of 4
+            if (!fixed(4) || !r.U16(v) || (v == 0 && !fixed(4))) return false;
+            if (!r.U8(v) || !r.U8(v) || !r.U8(count) || !r.U8(v) || !r.U8(v)) return false;
+            return count <= 4 && fixed(19 * count);
+        case 19:  // D W W W W B B
+            return fixed(4 + 8 + 2);
+        case 20:  // D W D D B B B B D D D
+            return fixed(4 + 2 + 8 + 4 + 12);
+        case 21:  // D D D D D D D D B
+            return fixed(4 + 28 + 1);
+        case 22:  // D D D W W W B B B
+            return fixed(4 + 8 + 6 + 3);
+        case 23:  // D W D B
+            return fixed(4 + 2 + 4 + 1);
+        case 24:  // W W W W
+            return fixed(8);
+        case 25:  // D B D W x12
+            return fixed(4 + 1 + 4 + 24);
+        case 26:  // D D B x8
+            return fixed(4 + 4 + 8);
+        case 28:  // D W W W W B B
+            return fixed(4 + 8 + 2);
+        case 29:  // D W B
+            return fixed(4 + 2 + 1);
+        case 30:  // D B B B
+            return fixed(4 + 3);
+        case 31:  // a flag, a text (35 bytes of room, 0x19 to 0x3C), and D D when the flag is set
+            if (!r.U8(v) || !r.Text(0x3C - 0x19)) return false;
+            return v == 0 || fixed(8);
+        case 32:  // D D
+        case 36:
+            return fixed(8);
+        case 33:  // a player's machine, B
+            return PeerOk(r) && fixed(1);
+        case 34:  // D, and when it is not negative: 36 bytes, a player's machine, B, the game's settings
+            if (!r.U32(n)) return false;
+            if (int32_t(n) < 0) return true;
+            return fixed(36) && PeerOk(r) && fixed(1) && SettingsOk(r);
+        case 35:  // a player's machine
+            return PeerOk(r);
+        case 37:  // B B B
+            return fixed(3);
+        case 38:  // D
+            return fixed(4);
+        case 39:  // D B B B B B
+            return fixed(4 + 5);
+        case 40:  // D D B
+            return fixed(9);
+        case 41:  // B, 36 + 8 + 16 bytes
+            return fixed(1 + 36 + 8 + 16);
+        case 42:  // 8 bytes, D
+            return fixed(12);
+        case 43:  // 8 bytes, B, D, the game's settings
+            return fixed(8 + 1 + 4) && SettingsOk(r);
+        case 44:  // B W
+            return fixed(3);
+        default:  // no such type: the game stops (sub_001DA130, "No factory for this message type")
+            return false;
+    }
+}
+
+// the messages one length holds, back to back, to its last byte
+bool MessagesOk(const uint8_t* d, int at, int length) {
+    Reader r{d, at, at + length};
+    while (r.at < r.end)
+        if (!MessageOk(r)) return false;
+    return true;
+}
+
 }  // namespace
 
+// (2026-12-18) the header's count: the game's receive (sub_001D5FC0) walks the messages by bits 1 to 3 of byte 5, not
+// by n, so the two must agree: when they did not, it read lengths past the 4 it keeps (PayloadLengths.h, "Attempted
+// access beyond the end of a CPayloadLengths") and messages from the wrong place (two fuzz stops each). In every
+// capture they agree.
 bool GameMessageOk(const uint8_t* d, int size) {
     constexpr int kHeader = 6;  // the length and the 4 bytes
     constexpr int kMaxMessages = 4;
-    constexpr int kMessageTypes = 45;
     if (size < kHeader || (d[0] | d[1] << 8) != size - 2) return false;
     const int kind = (d[5] & 0x0E) ? 7 : d[5] >> 4;
     int at = kHeader, length = 0;
@@ -165,7 +390,7 @@ bool GameMessageOk(const uint8_t* d, int size) {
     } else if (kind == 7) {
         if (size < at + 3) return false;
         const int n = d[at + 1];
-        if (n < 1 || n > kMaxMessages) return false;
+        if (n < 1 || n > kMaxMessages || n != ((d[5] >> 1) & 7)) return false;
         const uint8_t high = d[at + 2];
         at += 3;
         if (size < at + n + 1) return false;
@@ -178,7 +403,7 @@ bool GameMessageOk(const uint8_t* d, int size) {
         at += n + 1;  // the low bytes and the byte after them
         if (!Block(d, size, at, length) || length != total) return false;
         for (int i = 0, m = at - length; i < n; m += messages[i++])
-            if (d[m] >= kMessageTypes) return false;
+            if (!MessagesOk(d, m, messages[i])) return false;
     }
     if (d[5] & 1) {
         if (!Block(d, size, at, length)) return false;

@@ -64,7 +64,7 @@ Data from anywhere else is dropped before the game sees it. Data that is not in 
 
 When you leave multiplayer, the game closes all its network connections. Single player and the menus outside multiplayer have nothing listening on the network.
 
-The games list's announcements are checked field by field before the game reads them: the host's name, the mission's file (a path inside the game's own folder only), the game type and the number of players must all be in the ranges the game itself uses. Messages during a game are checked for their framing (every byte accounted for, only message types the game knows), but not yet for what each message says.
+The games list's announcements are checked field by field before the game reads them: the host's name, the mission's file (a path inside the game's own folder only), the game type and the number of players must all be in the ranges the game itself uses. Messages during a game are checked the same way: each of the game's 45 kinds of message, field by field, as the game itself reads it. Every byte must be accounted for, and counts, names, controller numbers and settings must fit where the game puts them.
 
 The game's log doesn't contain other players' addresses: it names each PC by a short tag such as `lan-1a2b` (home networks), `vpn-1a2b` (virtual LANs) or `net-1a2b`, which changes every time you start the game. So you can attach a log to a bug report without showing anyone's address.
 
