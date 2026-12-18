@@ -117,18 +117,26 @@ std::vector<Step> Load() {
 
 // XBE_PAD_LIVE (developers' tests, 2026-12-15): a file the test harness (scripts/online_harness.py) appends lines to
 // while the game runs: "<control> [hold ms] [value]" presses that control at once, as a script step would; "char <n>"
-// is one typed character (WM_CHAR n, as the window would pass it: keyboard_pad.cpp). Read a few times a second
+// is one typed character (WM_CHAR n, as the window would pass it: keyboard_pad.cpp). Read a few times a second.
+// A control written "2:a" goes to controller port 2, which shows as connected from the first such line on.
 struct LivePress {
     std::chrono::steady_clock::time_point until;
     std::string control;
     int value = 0;
+    int port = 0;
 };
-void LivePad(input::Pad& pad) {
+void LivePad(int port, input::Pad& pad) {
     static const char* const path = std::getenv("XBE_PAD_LIVE");
     if (!path || !*path) return;
+    static bool second = false;  // a "2:" line was seen
+    if (port == 1) {
+        if (!second) return;
+    } else if (port != 0) {
+        return;
+    }
     pad.connected = true;
     static int playing = -1;  // the harness waits on these: a match (or mission) under way, or a menu or pause menu
-    if (const int now_playing = InPlay() ? 1 : 0; now_playing != playing) {
+    if (const int now_playing = InPlay() ? 1 : 0; port == 0 && now_playing != playing) {
         playing = now_playing;
         LOGI("menulog: %s", playing ? "in play" : "not in play");
     }
@@ -138,7 +146,7 @@ void LivePad(input::Pad& pad) {
     static clock::time_point read_at{};
     static std::string partial;
     const auto now = clock::now();
-    if (now - read_at > std::chrono::milliseconds(50)) {
+    if (port == 0 && now - read_at > std::chrono::milliseconds(50)) {
         read_at = now;
         std::ifstream f(path, std::ios::binary);
         if (f) {
@@ -164,6 +172,11 @@ void LivePad(input::Pad& pad) {
                         if (c > 0) OnChar(uint32_t(c));
                         continue;
                     }
+                    if (p.control.rfind("2:", 0) == 0) {
+                        p.control.erase(0, 2);
+                        p.port = 1;
+                        second = true;
+                    }
                     in >> hold >> p.value;
                     p.until = now + std::chrono::milliseconds(int64_t(std::clamp(hold, 10.0, 60000.0)));
                     held.push_back(p);
@@ -175,6 +188,7 @@ void LivePad(input::Pad& pad) {
     static const char* kAnalog[] = {"a", "b", "x", "y", "black", "white", "lt", "rt"};
     held.erase(std::remove_if(held.begin(), held.end(), [&](const LivePress& p) { return now >= p.until; }), held.end());
     for (const LivePress& p : held) {
+        if (p.port != port) continue;
         for (int b = 0; b < 8; b++) {
             if (p.control == kButtons[b]) pad.buttons |= uint16_t(1u << b);
             if (p.control == kAnalog[b]) pad.analog[b] = 0xFF;
@@ -190,7 +204,7 @@ void LivePad(input::Pad& pad) {
 }  // namespace
 
 void ScriptPad(int port, input::Pad& pad) {
-    if (port == 0) LivePad(pad);
+    LivePad(port, pad);
     static const std::vector<Step> steps = Load();
     static const bool second = [] {
         for (const Step& st : steps)

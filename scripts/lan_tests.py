@@ -310,6 +310,106 @@ def browser(args, run):
     return ok
 
 
+def two_on_profile(c, run, tag=None):
+    """The profile screen with a second controller: pad 1 takes Player 1 (A, A), pad 2 Player 2 (A, A), Start."""
+    c.hold("2:lx", 50, 0)  # controller 2 plugged in (a centred stick) before its first press
+    c.wait_screen(T.PROFILE, 15)
+    time.sleep(1.0)
+    for control in ["a", "a", "2:a", "2:a"]:
+        c.press(control, after=2.0)  # each slot's profile list takes a moment to come up
+    if tag:
+        run.shot(c, tag)
+    c.mark()
+    c.press("start", after=1.0)
+    c.wait(r"xnet: bind .*:21001", 15)
+
+
+def local2(args, run):
+    """A second local player over LAN: the host copy takes two profiles (pads 1 and 2) and hosts a Destruction game;
+    a one-player copy joins it. The games list says 2 players, Staging lists 3, the match starts on both."""
+    host = Copy(args.root, args.inst_a, "host2", exe=args.exe)
+    join = Copy(args.root, args.inst_b, "join", exe=args.exe)
+    try:
+        os.remove(os.path.join(args.root, f"lan_profile-{args.inst_a}.txt"))
+    except OSError:
+        pass
+    ok = True
+    try:
+        host.start()
+        time.sleep(1.0)
+        join.start()
+        T.to_multiplayer(host, run)
+        host.press("down")
+        host.press("a")
+        two_on_profile(host, run, "local2_profile")
+        T.to_lan(join, run)
+        time.sleep(1.0)
+        host_new_game(host, run, rights=1, tag="local2_new_game")
+        time.sleep(4.0)
+        run.shot(join, "local2_listed")
+        join_listed(join, run)
+        time.sleep(2.0)
+        run.shot(host, "local2_host_staging")
+        run.shot(join, "local2_join_staging")
+        took = start_match_all(host, [join], run)
+        run.say(f"in play after {took:.1f} s")
+        T.play_a_little(host, args.play)
+        run.shot(host, "local2_host_play")
+        run.shot(join, "local2_join_play")
+        ok = report_drops(run, [host, join]) and host.alive() and join.alive()
+        # the next visit shows the profile screen again (two players are not remembered)
+        ok = ok and not os.path.exists(os.path.join(args.root, f"lan_profile-{args.inst_a}.txt"))
+    except Timeout as e:
+        run.say(f"FAILED: {e}")
+        ok = False
+    finally:
+        host.stop()
+        join.stop()
+    return ok
+
+
+def local2join(args, run):
+    """A second local player over LAN, joining: a one-player copy hosts Destruction; a copy with two profiles (pads 1
+    and 2) joins it. Staging lists 3, both of the joining copy's players get Ready (X on each pad), the match starts."""
+    host = Copy(args.root, args.inst_a, "host", exe=args.exe)
+    join = Copy(args.root, args.inst_b, "join2", exe=args.exe)
+    try:
+        os.remove(os.path.join(args.root, f"lan_profile-{args.inst_b}.txt"))
+    except OSError:
+        pass
+    ok = True
+    try:
+        host.start()
+        time.sleep(1.0)
+        join.start()
+        T.to_lan(host, run)
+        T.to_multiplayer(join, run)
+        join.press("down")
+        join.press("a")
+        two_on_profile(join, run)
+        time.sleep(1.0)
+        host_new_game(host, run, rights=1)
+        time.sleep(4.0)
+        join_listed(join, run)
+        time.sleep(2.0)
+        join.press("2:x", after=0.5)  # the second player's Ready (start_match_all presses X for the first)
+        run.shot(host, "local2join_host_staging")
+        run.shot(join, "local2join_join_staging")
+        took = start_match_all(host, [join], run)
+        run.say(f"in play after {took:.1f} s")
+        T.play_a_little(join, args.play)
+        run.shot(host, "local2join_host_play")
+        run.shot(join, "local2join_join_play")
+        ok = report_drops(run, [host, join]) and host.alive() and join.alive()
+    except Timeout as e:
+        run.say(f"FAILED: {e}")
+        ok = False
+    finally:
+        host.stop()
+        join.stop()
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
