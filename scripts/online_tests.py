@@ -107,7 +107,13 @@ def to_lan(c, run):
     c.press("down")
     c.mark()
     c.press("a")
-    c.wait_screen(PROFILE, 15)
+    # the profile screen (skipped once a profile was used: src/game/lan_menu.cpp), then the games list
+    k, _ = c.wait_any([r"menulog: screen '.*' vt 00313B18", r"straight to the games list"], 15)
+    if k == 1:
+        c.wait(r"xnet: bind .*:21001", 15)
+        time.sleep(0.5)
+        c.read()
+        return
     # the profile screen leads to the games list; A on it would join a listed game, so stop at the list
     end = time.time() + 20
     while time.time() < end:

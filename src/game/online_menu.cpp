@@ -39,6 +39,11 @@
 #include "xdk/online.h"
 
 namespace mechassault {
+// src/game/lan_menu.cpp: LAN / Virtual LAN in the same screens
+void LanProfileChosen(X86Context& ctx);
+void LanGamesListFrame(X86Context& ctx, uint32_t self);
+bool LanStatusText(X86Context& ctx);
+void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next);
 void TypingFrame();       // src/common/keyboard_pad.cpp: the game's keyboard takes typed keys this frame
 std::string TakeTyped();  // and what was typed since: A-Z 0-9, '\b' Backspace, '\r' Enter, '\x7f' Delete, '\x16' paste
 std::string TakePasted();  // a paste's text (printable ASCII)
@@ -511,6 +516,7 @@ uint32_t ListCount(uint32_t list) {
 
 // the profile screen (0x95170) leaves for System Link's games list (eax its hash, 0x9582D): Online Play's screen instead
 void MechAssaultOnlineProfileDone(X86Context& ctx, uint8_t*) {
+    mechassault::LanProfileChosen(ctx);
     if (!Active() || ctx.eax != R32(kLanListHash)) return;
     if (const uint32_t lobby = R32(kOnlineLobbyHash)) ctx.eax = lobby;
 }
@@ -996,6 +1002,7 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
                 LOGI("online menu: after the LAN match: joining the host's game again once it is listed");
             }
         }
+        mechassault::LanGamesListFrame(ctx, self);
         const uint32_t list = R32(self + 0x128);
         if (list && R32(self + 0x124) != 1) {
             const int32_t at = int32_t(R32(list + 0x144));
@@ -1074,6 +1081,9 @@ void MechAssaultGamesListStatus(X86Context& ctx, uint8_t*) {
         W32(ctx.esp, Wide(3, WaitingHostText()));
         return;
     }
+    if (!Coding() && R32(ctx.esi + 0x124) != 1 && ListCount(R32(ctx.esi + 0x128)) == 0 &&
+        mechassault::LanStatusText(ctx))
+        return;
     if (!Coding() || R32(ctx.esi + 0x124) == 1) return;
     if (ListCount(R32(ctx.esi + 0x128)) == 0)
         W32(ctx.esp, Rejoining() ? Wide(3, WaitingHostText()) : GameText(ctx, kAnswering));
@@ -1104,11 +1114,16 @@ void StagingBoxTest(X86Context& ctx, uint32_t self) {
 bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
     static bool inside = false;
     if (inside) return false;
+    const uint32_t self = ctx.ecx;
     if (!Active()) {
         LanStagingFrame();
-        return false;
+        inside = true;
+        const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
+        inside = false;
+        mechassault::LanStagingAfter(ctx, self, r);
+        ctx.eax = r;
+        return true;
     }
-    const uint32_t self = ctx.ecx;
     if (!online::HostingNow()) {
         // a player who joined by code: the code on the line the host's shows it on (blank for a player otherwise),
         // and leaving this screen goes back to Online Play's screen rather than to a list of the one game

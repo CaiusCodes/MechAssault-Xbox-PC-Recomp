@@ -206,6 +206,110 @@ def reenter(args, run):
     return ok
 
 
+def profile(args, run):
+    """The profile screen only the first time: then Multiplayer > LAN / Virtual LAN goes straight to the games list
+    with the profile used last; B in the games list (PROFILE) brings the profile screen back."""
+    c = Copy(args.root, args.inst_a, "solo", exe=args.exe)
+    try:
+        os.remove(os.path.join(args.root, f"lan_profile-{args.inst_a}.txt"))
+    except OSError:
+        pass
+    ok = True
+    try:
+        c.start()
+        T.to_multiplayer(c, run)
+        c.press("down")
+        c.mark()
+        c.press("a")
+        c.wait_screen(T.PROFILE, 15)
+        run.say("first visit: the profile screen")
+        time.sleep(1.0)
+        run.shot(c, "profile_first_time")
+        c.mark()
+        for _ in range(6):
+            c.press("a", after=0.9)
+            c.read()
+            if any("remembered for LAN" in l for l in c.lines[c.cursor:]):
+                break
+        c.wait(r"xnet: bind .*:21001", 15)
+        time.sleep(2.0)
+        run.shot(c, "games_list_profile_button")
+        # B: back to the profile screen (PROFILE)
+        c.mark()
+        c.press("b", after=1.5)
+        c.wait_screen(T.PROFILE, 10)
+        run.say("B in the games list: the profile screen again")
+        c.press("b", after=1.5)
+        c.wait_screen(T.MULTIPLAYER, 10)
+        run.say("B on the profile screen: the Multiplayer menu")
+        for visit in range(args.count):
+            c.press("down", after=0.5)
+            c.mark()
+            c.press("a")
+            c.wait(r"straight to the games list", 10)
+            c.wait(r"xnet: bind .*:21001", 15)
+            time.sleep(1.5)
+            c.read()
+            seen = [s for t, s in c.screens if t >= 0]
+            run.say(f"visit {visit + 2}: straight to the games list (screen {c.screen})")
+            if visit == 0:
+                run.shot(c, "games_list_skipped_profile")
+            c.mark()
+            c.press("b", after=1.5)  # the profile screen
+            c.press("b", after=1.5)  # the Multiplayer menu
+            c.wait_screen(T.MULTIPLAYER, 10)
+    except Timeout as e:
+        run.say(f"FAILED: {e}")
+        ok = False
+    finally:
+        c.stop()
+    return ok
+
+
+def browser(args, run):
+    """The games list with a game listed (its ping after the players), X (searched again, list cleared), Staging's
+    players line on both copies, and the second player leaving and coming back."""
+    host = Copy(args.root, args.inst_a, "host", exe=args.exe)
+    join = Copy(args.root, args.inst_b, "join", exe=args.exe)
+    ok = True
+    try:
+        host.start()
+        time.sleep(1.0)
+        join.start()
+        T.to_lan(host, run)
+        T.to_lan(join, run)
+        time.sleep(1.0)
+        run.shot(join, "browser_empty")
+        host_new_game(host, run, rights=1)
+        time.sleep(4.0)
+        run.shot(join, "browser_listed")
+        join.mark()
+        join.press("x", after=0.15)
+        join.wait(r"lan menu: X: searching again", 5)
+        run.shot(join, "browser_after_x")
+        time.sleep(2.5)
+        run.shot(join, "browser_after_x_2s")
+        join_listed(join, run)
+        time.sleep(2.0)
+        run.shot(host, "staging_host")
+        run.shot(join, "staging_join")
+        # the player leaves (B) and joins again
+        join.mark()
+        join.press("b", after=3.5)
+        run.shot(host, "staging_host_after_leave")
+        join_listed(join, run)
+        time.sleep(2.0)
+        run.shot(host, "staging_host_back")
+        ok = report_drops(run, [host, join])
+    except Timeout as e:
+        run.say(f"FAILED: {e}")
+        ok = False
+    finally:
+        host.stop()
+        join.stop()
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")

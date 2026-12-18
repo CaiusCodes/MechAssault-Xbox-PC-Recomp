@@ -168,6 +168,17 @@ on_true = "ret"
 at = 0x85250
 call = "MechAssaultMenuFrame"
 on_true = "ret"
+# LAN / Virtual LAN (src/game/lan_menu.cpp, docs/LAN_BROWSER.md). 2002: none. The profile screen's update (0x95170,
+# thiscall, plain ret: the next screen's hash): coming from the Multiplayer menu with a profile remembered, straight
+# on to the games list (on_true returns the games list's hash)
+[[hook]]
+at = 0x95170
+call = "MechAssaultLanProfileFrame"
+on_true = "ret"
+# the games list's row filler (0x92CD0), just after it set a row's players (0x92E4E): the game's ping after them
+[[hook]]
+at = 0x92E53
+call = "MechAssaultGamesListRow"
 # MAMenuNetLanList's update (0x93130, plain ret): its entry; its buttons (0x932F8, on to the join at 0x933C8); its Y
 # (New, 0x9333E, on past it to 0x9334E); its status line's text at [esp] before the setter (0x93792)
 [[hook]]

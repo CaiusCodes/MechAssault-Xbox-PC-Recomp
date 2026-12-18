@@ -1,0 +1,303 @@
+// LAN / Virtual LAN in the game's own screens (j 2026-12-18: LAN / Virtual LAN is the supported multiplayer). Rev 1
+// only; with Online Play chosen (a build with it) none of this runs. What the screens are and where their parts come
+// from: docs/LAN_BROWSER.md.
+//
+// The profile screen (Rev 1 0x95170, two slots: a player per pad) is skipped on the way in: Multiplayer > LAN / Virtual
+// LAN goes straight to the games list with the profile player 1 used last, as the screen itself would set it up (the
+// profile loaded for player 1 by 0x8B510, its name at 0x3AEDC8, pad 0 at the session's +0x368, no second player at
+// +0x36C, the pads' mask at 0x376F3C). It still shows when no profile was used yet (none remembered), when the one
+// remembered can't be loaded any more, after a game with two players on this PC (so the second can sit down again),
+// and from the games list: its B reads PROFILE and leads back to the profile screen, as B always did, where B again
+// goes back to the Multiplayer menu. The profile is remembered beside the settings (lan_profile.txt), whenever the
+// profile screen sends player 1 alone on pad 0 to the games list.
+//
+// The games list (MAMenuNetLanList): each game's ping after its players ("2/8  12 ms", the time from this PC's search
+// to the host's answer: xdk/lan_ping.h); X searches again at once, the list cleared first (the game searches once a
+// second by itself and drops a game not heard from for 2 seconds); a plainer line while no game is found.
+// Staging (MAMenuNetLanLobby): its free line shows how many players are in ("3 / 8 players"), and on the host's own
+// screen that it is the host. Each is a [[hook]] in config/mechassault.toml or runs from one in online_menu.cpp.
+#include <cstdint>
+#include <cstdio>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <string>
+
+#include "app/app.h"
+#include "common/release.h"
+#include "core/input.h"
+#include "core/log.h"
+#include "cpu/x86_context.h"
+#include "kernel/kernel.h"
+#include "kernel/memory.h"
+#include "xdk/online.h"
+
+namespace xnet {
+int LanPingMs(const uint8_t* key);  // xdk/xnet.cpp
+int LanGameMaxPlayers();
+}
+
+namespace {
+
+using kernel::R32;
+using kernel::W32;
+
+// Rev 1
+constexpr uint32_t kLocalChosen = 0x3AE8B8;   // byte: the profile screen serves Local (split screen), not System Link
+constexpr uint32_t kLanListHash = 0x3AD89C;   // the games list's screen hash
+constexpr uint32_t kPadMask = 0x376F3C;       // the pads playing on this console (0x1C4150 sets it)
+constexpr uint32_t kPlayer1Name = 0x3AEDC8;   // player 1's profile name (wide, 64 characters)
+constexpr uint32_t kProfilePath = 0x3120C4;   // the profiles' folder, as the profile screen passes it
+constexpr uint32_t kLoadProfile = 0x8B510;    // cdecl (folder, name, player) -> true when loaded
+constexpr uint32_t kSetPads = 0x1C4150;       // cdecl (mask)
+constexpr uint32_t kSession = 0x1CB280;       // cdecl () -> the network session
+constexpr uint32_t kGameText = 0x84D30;       // cdecl (string id) -> the language's wide string
+constexpr uint32_t kSetCell = 0xB1220;        // thiscall (list; row, column, wide text)
+constexpr uint32_t kFindWidget = 0x6A230;     // thiscall (tree; id)
+constexpr uint32_t kLobby = 0x3B5F88;         // the lobby (CLobby): its game slots from +0x38, 0x268 bytes each
+constexpr uint32_t kSlots = 0x3B5FC0, kSlotSize = 0x268, kSlotCount = 30, kSlotKey = 0x2C;
+constexpr uint32_t kLastSearch = 0x5250, kSearchEvery = 0x5254, kGameTimeout = 0x5258, kLastHeard = 0x525C;
+constexpr uint32_t kStagingLine = 306, kStagingPanel = 1000;
+constexpr uint32_t kBackWord = 16;
+
+bool g_armed = false;  // the Multiplayer menu was up: the next profile screen may be skipped
+
+std::string Say(const char* en, const char* de, const char* fr) {
+    const uint32_t lang = app::Get().language;
+    return lang == 3 ? de : lang == 4 ? fr : en;
+}
+
+uint32_t CallThis(X86Context& ctx, uint32_t self, uint32_t fn, std::initializer_list<uint32_t> args) {
+    const uint32_t ecx = ctx.ecx;
+    ctx.ecx = self;
+    const uint32_t r = kernel::CallGuest(ctx, fn, args);
+    ctx.ecx = ecx;
+    return r;
+}
+
+// guest memory for our wide strings, a slot each
+uint32_t Scratch(int slot) {
+    static uint32_t base = 0;
+    if (!base) base = mem::AllocSystem(6 * 256);
+    return base ? base + 256 * uint32_t(slot % 6) : 0;
+}
+uint32_t WideOf(int slot, const std::u16string& s) {
+    const uint32_t out = Scratch(slot);
+    if (!out) return 0;
+    size_t i = 0;
+    for (; i < s.size() && i < 126; i++) kernel::W16(out + 2 * uint32_t(i), uint16_t(s[i]));
+    kernel::W16(out + 2 * uint32_t(i), 0);
+    return out;
+}
+std::u16string FromUtf8(const std::string& s) {
+    std::u16string w;
+    for (size_t i = 0; i < s.size();) {
+        uint32_t c = uint8_t(s[i]);
+        size_t len = c < 0x80 ? 1 : c < 0xE0 ? 2 : 3;
+        if (len == 2 && i + 1 < s.size()) c = ((c & 0x1F) << 6) | (uint8_t(s[i + 1]) & 0x3F);
+        if (len == 3 && i + 2 < s.size())
+            c = ((c & 0x0F) << 12) | ((uint8_t(s[i + 1]) & 0x3F) << 6) | (uint8_t(s[i + 2]) & 0x3F);
+        i += len;
+        w += char16_t(c);
+    }
+    return w;
+}
+std::string ToUtf8(const std::u16string& w) {
+    std::string s;
+    for (char16_t c : w) {
+        if (c < 0x80) s += char(c);
+        else if (c < 0x800) s += char(0xC0 | (c >> 6)), s += char(0x80 | (c & 0x3F));
+        else s += char(0xE0 | (c >> 12)), s += char(0x80 | ((c >> 6) & 0x3F)), s += char(0x80 | (c & 0x3F));
+    }
+    return s;
+}
+std::u16string ReadWide(uint32_t va, size_t max) {
+    std::u16string s;
+    for (size_t i = 0; i < max && mem::IsCommitted(va + 2 * uint32_t(i)); i++) {
+        const uint16_t c = kernel::G<uint16_t>(va + 2 * uint32_t(i));
+        if (!c) break;
+        s += char16_t(c);
+    }
+    return s;
+}
+
+// the profile remembered for LAN / Virtual LAN, one per copy (--instance N keeps its own, as its hddN)
+std::filesystem::path ProfileFile() {
+    const int n = app::Instance();
+    return app::Paths().settings / (n > 1 ? "lan_profile-" + std::to_string(n) + ".txt" : std::string("lan_profile.txt"));
+}
+std::u16string Remembered() {
+    std::string line;
+    if (std::ifstream in(ProfileFile(), std::ios::binary); in) std::getline(in, line);
+    while (!line.empty() && (line.back() == '\r' || line.back() == '\n')) line.pop_back();
+    std::u16string name = FromUtf8(line);
+    if (name.size() > 32) return {};
+    for (char16_t c : name)
+        if (c < 32) return {};
+    return name;
+}
+void Remember(const std::u16string& name) {
+    std::error_code ec;
+    if (name.empty()) {
+        std::filesystem::remove(ProfileFile(), ec);
+        return;
+    }
+    if (std::ofstream out(ProfileFile(), std::ios::binary | std::ios::trunc); out) out << ToUtf8(name) << '\n';
+}
+
+bool Lan() { return mechassault::Rev1() && !online::Enabled(); }
+
+}  // namespace
+
+namespace mechassault {
+
+// the Multiplayer menu is up (src/game/multiplayer_menu.cpp, every frame)
+void LanProfileArm() { g_armed = true; }
+
+// the profile screen leaves for the games list (0x9582D, eax the games list's hash, ebp the session): who was chosen
+void LanProfileChosen(X86Context& ctx) {
+    if (!Lan() || ctx.eax != R32(kLanListHash) || kernel::G<uint8_t>(kLocalChosen)) return;
+    const uint32_t session = ctx.ebp;
+    const uint32_t pad1 = R32(session + 0x368), pad2 = R32(session + 0x36C);
+    const std::u16string name = ReadWide(kPlayer1Name, 32);
+    if (pad1 == 0 && pad2 == 0xFFFFFFFFu && !name.empty()) {
+        Remember(name);
+        LOGI("lan menu: the profile screen chose '%s' on pad 0: remembered for LAN / Virtual LAN", ToUtf8(name).c_str());
+    } else {
+        Remember({});
+        LOGI("lan menu: the profile screen chose pads %d and %d: it shows again next time", int(pad1), int(pad2));
+    }
+}
+
+// the games list's line under the list (0x93792, its text at [esp]), while no game is found
+bool LanStatusText(X86Context& ctx) {
+    if (!Lan()) return false;
+    W32(ctx.esp, WideOf(0, FromUtf8(Say("No games found yet. Still searching your networks. . .",
+                                        "Noch keine Spiele gefunden. Suche in deinen Netzwerken. . .",
+                                        "Aucune partie trouvée. Recherche sur vos réseaux. . ."))));
+    return true;
+}
+
+// the games list, each frame before its update (0x93130): B reads PROFILE; X searches again at once
+void LanGamesListFrame(X86Context& ctx, uint32_t self) {
+    if (!Lan()) return;
+    const bool joining = R32(self + 0x124) == 1;
+    static uint32_t labelled = 0;
+    static bool labelled_joining = false;
+    const uint32_t tree = R32(self + 0x50);
+    if (tree && (tree != labelled || joining != labelled_joining)) {
+        labelled = tree;
+        labelled_joining = joining;
+        // the B button's word (layout name "back text"): B while joining still cancels the join
+        uint32_t w = R32(tree + 0x30);
+        for (int guard = 0; w && guard < 256 && mem::IsCommitted(w + 0x94); guard++, w = R32(w + 0x40)) {
+            const uint32_t n = R32(w + 0x24);
+            if (n && mem::IsCommitted(n) && kernel::ReadCString(n, 16) == "back text") {
+                const uint32_t text = joining ? kernel::CallGuest(ctx, kGameText, {kBackWord})
+                                              : WideOf(1, FromUtf8(Say("Profile", "Profil", "Profil")));
+                CallThis(ctx, w, mechassault::Current().set_widget_text, {text});
+                break;
+            }
+        }
+    }
+    // X on any pad, as it goes down
+    static bool was = false;
+    bool x = false;
+    for (int p = 0; p < 4; p++) x = x || input::LastTitleRead(p).analog[2] > 0x20;
+    const bool pressed = x && !was;
+    was = x;
+    if (!pressed || joining) return;
+    // the lobby's search interval and timeout as session setup (0x1CC210) gives them: else this is not the lobby
+    if (R32(kLobby + kSearchEvery) != 1000 || R32(kLobby + kGameTimeout) != 2000) {
+        LOG_FIRST(3, "lan menu: X: the lobby's timings are not 1000/2000 ms (%u/%u): no refresh",
+                  R32(kLobby + kSearchEvery), R32(kLobby + kGameTimeout));
+        return;
+    }
+    W32(kLobby + kLastSearch, 0);  // the next search goes out at the lobby's next turn
+    for (uint32_t i = 0; i < kSlotCount; i++) W32(kLobby + kLastHeard + 4 * i, 0);  // every game dropped until it answers
+    LOGI("lan menu: X: searching again, the list cleared");
+}
+
+}  // namespace mechassault
+
+// the profile screen's update (0x95170, thiscall, plain ret: the next screen's hash, 0 to stay): coming from the
+// Multiplayer menu to LAN / Virtual LAN with a profile remembered, straight on to the games list with it
+bool MechAssaultLanProfileFrame(X86Context& ctx, uint8_t*) {
+    if (!g_armed) return false;
+    g_armed = false;
+    if (!Lan() || kernel::G<uint8_t>(kLocalChosen)) return false;
+    const std::u16string name = Remembered();
+    if (name.empty()) {
+        LOGI("lan menu: no profile used yet for LAN / Virtual LAN: the profile screen");
+        return false;
+    }
+    const uint32_t text = WideOf(2, name);
+    if (!text) return false;
+    const uint32_t session = kernel::CallGuest(ctx, kSession, {});
+    kernel::CallGuest(ctx, kSetPads, {1});
+    if ((kernel::CallGuest(ctx, kLoadProfile, {kProfilePath, text, 0}) & 0xFF) == 0) {
+        LOGI("lan menu: the remembered profile '%s' would not load: the profile screen", ToUtf8(name).c_str());
+        Remember({});
+        return false;
+    }
+    for (size_t i = 0; i <= name.size(); i++)
+        kernel::W16(kPlayer1Name + 2 * uint32_t(i), i < name.size() ? uint16_t(name[i]) : 0);
+    W32(session + 0x368, 0);
+    W32(session + 0x36C, 0xFFFFFFFFu);
+    LOGI("lan menu: LAN / Virtual LAN with the profile '%s': straight to the games list", ToUtf8(name).c_str());
+    ctx.eax = R32(kLanListHash);
+    return true;
+}
+
+// a games list row's players were just set (0x92E53, after 0x92E4E: edi the row, [esp+0x14] the lobby slot, the
+// players' text at [esp+0x58], esi the menu): the game's ping after them
+void MechAssaultGamesListRow(X86Context& ctx, uint8_t*) {
+    if (!Lan()) return;
+    const uint32_t i = R32(ctx.esp + 0x14);
+    if (i >= kSlotCount) return;
+    const uint32_t key = kSlots + i * kSlotSize + kSlotKey;
+    if (!mem::IsCommitted(key + 8)) return;
+    const int ms = xnet::LanPingMs(static_cast<const uint8_t*>(kernel::HostPtr(key)));
+    if (ms < 0) return;
+    std::u16string text = ReadWide(ctx.esp + 0x58, 16);
+    char tail[24];
+    std::snprintf(tail, sizeof(tail), "  %d ms", ms > 999 ? 999 : ms);
+    text += FromUtf8(tail);
+    CallThis(ctx, R32(ctx.esi + 0x128), kSetCell, {ctx.edi, 2, WideOf(3 + int(i % 3), text)});
+}
+
+namespace mechassault {
+
+// Staging, after its update ran (from MechAssaultStagingFrame): the free line shows the players, while the screen is
+// neither leaving nor counting down (its panel 1000 shows then)
+void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next) {
+    static uint32_t shown_on = 0;
+    static std::string shown;  // the line as last set (the game sets its own words on it while leaving or counting)
+    const uint32_t tree = R32(self + 0x50);
+    const uint32_t panel = tree ? CallThis(ctx, tree, kFindWidget, {kStagingPanel}) : 0;
+    if (!Lan() || next != 0 || kernel::G<uint8_t>(self + 0x160) || !panel || !(R32(panel + 0x70) & 2)) {
+        shown.clear();
+        return;
+    }
+    const uint32_t list = R32(self + 0x164);
+    if (!list || !mem::IsCommitted(list + 0x98)) return;
+    const uint32_t b = R32(list + 0x94), e = R32(list + 0x98);
+    const uint32_t players = e > b ? (e - b) >> 5 : 0;
+    const int most = xnet::LanGameMaxPlayers();  // the game's own most players, as its announcement says
+    const bool host = online::HostingNow();
+    char line[128];
+    const std::string what = Say("players", "Spieler", "joueurs");
+    const std::string you = host ? Say(" - you are the host", " - du bist der Gastgeber", " - vous êtes l'hôte") : "";
+    if (most > 0)
+        std::snprintf(line, sizeof(line), "%u / %d %s%s", players, most, what.c_str(), you.c_str());
+    else
+        std::snprintf(line, sizeof(line), "%u %s%s", players, what.c_str(), you.c_str());
+    if (shown_on == self && shown == line) return;
+    const uint32_t w = CallThis(ctx, tree, kFindWidget, {kStagingLine});
+    if (!w) return;
+    CallThis(ctx, w, mechassault::Current().set_widget_text, {WideOf(5, FromUtf8(line))});
+    shown_on = self;
+    shown = line;
+}
+
+}  // namespace mechassault

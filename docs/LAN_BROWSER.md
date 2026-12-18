@@ -1,0 +1,91 @@
+# The LAN / Virtual LAN games list and Staging
+
+How the game's own System Link screens work in the Rev 1 build, and what the recomp adds to them. Everything is
+drawn by the game's own widgets; nothing here is an overlay. Addresses are Rev 1 guest addresses. "Confirmed" means
+read from the code and seen in a test; "likely" means read from the code only.
+
+Code: `src/game/lan_menu.cpp` (the additions), `src/game/online_menu.cpp` (the hooks that call it),
+`sdk/runtime/xdk/lan_ping.h` (ping and most players, tested by `tests/lan_ping_test.cpp`), hooks in
+`config/mechassault.toml` (0x95170, 0x92E53). Tests: `scripts/lan_tests.py` (`profile`, `browser`).
+
+## What a player sees now
+
+| Where | Before | Now |
+|---|---|---|
+| Multiplayer > LAN / Virtual LAN | the profile screen every time | the profile screen the first time only; after that straight to the games list with the last profile used (per copy: `lan_profile.txt`, `lan_profile-N.txt` for `--instance N`, next to `settings.toml`) |
+| Games list, B | back to the Multiplayer menu | back to the profile screen ("Profile" / "Profil" / "Profil" on the B hint), where B again leaves for the Multiplayer menu: this is the native Change Profile |
+| Games list, Players column | `1/6` | `1/6  4 ms`: the game's ping, from this PC's last search to the host's answer, halved (the game's own one-way figure) |
+| Games list, X | nothing | searches again at once and clears the list (games come back as they answer) |
+| Games list, nothing found | "No games currently available." | "No games found yet. Still searching your networks. . ." (DE, FR too) |
+| Staging, the free line under Time Limit | blank | `2 / 6 players`, and for the host `2 / 6 players - you are the host` (DE, FR too) |
+
+The search still runs once a second and a game not heard from for 2 seconds still drops off the list: the recomp
+checks the game's own settings (lobby +0x5254 = 1000 ms, +0x5258 = 2000 ms) before touching them and changes neither.
+
+## The games list (MAMenuNetLanList; layout `menus\multi\multi_lanlist.ggf`; activate 0x92EF0, update 0x93130)
+
+- Columns: Game (string 32022, the host's profile name, announcement field 1), Type (32023, field 5, the game type),
+  Players (32290, `%d/%d` = players in the game / field 6, the game's most players). Widths 200 + 200 + 100 of the
+  list's 512 px, so there is no room for a fourth column: the ping goes after the players' figure in the same cell.
+- Rows are rebuilt every frame (0x92CD0) from the lobby's 30 game slots (lobby 0x3B5F88, slots at 0x3B5FC0, 0x268
+  bytes each, session key at +0x2C). The ping hook (0x92E53, right after the Players cell is set) looks the slot's key
+  up in `LanPing` and rewrites the cell. Confirmed.
+- Status line (widget 700): "Joining. . ." while joining, the missing-DLC text, or the no-games text. The recomp
+  replaces only the no-games text, and only on LAN when not joining.
+- Buttons: A / Start join, Y New Game, B back. The game reads no X, Black or White here and the layout has no X
+  widget, so X is free; the recomp reads it from the title's own pad read for every port (keyboard `1` is X).
+- Search timing: a search every 1000 ms (lobby +0x5250 last search); each slot's last-heard time at +0x525C[i]. X
+  zeroes both so the next lobby pump searches at once and times every listed game out. On one PC the games answer
+  within the same frame, so the clear is not visible there; across a real network the list empties and refills.
+
+## Ping
+
+The game works out (now - the echoed search clock) / 2 when an announcement arrives (0x1DD580) and then never reads
+it. The recomp times it in its own network layer instead (`xnet.cpp`): every search this PC sends on port 1001
+(17 bytes: title magic 88E164C8, 0x2A, an 8-byte search id, a 32-bit clock at byte 13) is noted with its send time;
+an answer (0x2B, the search id at bytes 5-12, the echoed clock at 14-17, the session key at 70-77) that matches one
+of this copy's own searches gives the round trip. Only searches this copy sent count, so another copy's search on
+the same network cannot fake a ping. A game not heard from for 10 s has no ping; at most 32 games are kept.
+
+## Most players
+
+Announcement fields start at byte 94: each is a 16-bit tag and a 16-bit type, then a 7-bit-per-byte number (type 0)
+or a 32-bit byte count and UTF-16 text (type 0x10). Field 6 is the game's most players (6 for Destruction in the
+tests). `LanPing::MaxPlayersOf` reads it from the host's own announcements (sent) and from those it hears, kept by
+session key; Staging asks for the key of the game this PC hosts (XNetCreateKey) or joined (XNetRegisterKey). If none
+was seen the line shows the player count alone.
+
+Fields: 1 name, 2 mission, 3 points, 4 rseed, 5 game, 6 players, 7 timelimit, 8 version, 9 display (map title),
+10 exever, 11 user1 (DLC mask), 12 user2.
+
+## Lobby / in-progress
+
+Not possible without changing the game's protocol: a host answers searches only while its lobby is advertised
+(lobby state 3). StartGame 0x1C7980 calls Advertise(0) and closes the port-1001 socket when the match launches, so a
+game in progress is never listed, and no announcement field could carry the state. Every game in the list is in its
+lobby (Staging or its 6 s countdown). Confirmed from the code.
+
+## Staging (MAMenuNetLanLobby; layout `menus\multi\multi_staging.ggf`; activate 0xA6960, update 0xA6360)
+
+- Widget 201 already reads "host name - game type": that is the game's own host marker. The rows have no host mark
+  (host first in the list: likely).
+- Widget 306 is a free line under Time Limit: blank in the lobby, "Leaving game. . ." while leaving, "Waiting for
+  other players. . ." in the countdown. The recomp writes the players line there only while panel 1000 is shown and
+  the screen is not leaving, so the game's own texts are untouched.
+- Host controls are Launch only: no kick (only the kick of unready players on Launch), no map or mode change.
+- Player B leaves after 2 s; host B ends the game and goes back to New Game; the players get "The host Xbox has left
+  the game." and (since this branch) are put back into a lobby with the same settings (`docs/multiplayer.md`).
+
+## The profile screen (0x95170)
+
+Two slots (+0x148, +0x15C: port, name, chosen). Leaving it: 0x1C4150(pad mask) stores the local players' mask,
+0x8B510(profiles folder, name, player) loads a profile, the names go to 0x3AEDC8 (player 1) and 0x3AED48 (player 2),
+session +0x368 / +0x36C are the pads (-1 none). The recomp's hook at the screen's update (0x95170) does the same with
+the remembered name on the first frame after LAN / Virtual LAN is chosen, then returns the games list's screen. It
+remembers only a one-player choice made on pad 1; a two-player choice (pad 2 joined) is not remembered, so the screen
+shows again next time. Local (splitscreen) never skips it.
+
+## Not determined
+
+- Where the 8 slot bytes and the peer byte sit in the announcement header.
+- Whether a full game is hidden or refused when joined (no check seen in the row building; the session refuses).

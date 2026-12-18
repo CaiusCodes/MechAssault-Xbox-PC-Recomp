@@ -59,7 +59,12 @@ void SetLabel(X86Context& ctx, uint32_t button, uint32_t text) {
 
 }  // namespace
 
+namespace mechassault {
+void LanProfileArm();  // src/game/lan_menu.cpp: the next profile screen may be skipped (LAN / Virtual LAN)
+}
+
 void MechAssaultMultiMenuShown(X86Context& ctx, uint8_t*) {
+    mechassault::LanProfileArm();
     const uint32_t menu = ctx.esi, live = kernel::R32(menu + kLive), link = kernel::R32(menu + kSystemLink);
     if (!live || !link) return;
     // the menu is made anew each visit: its labels once for each

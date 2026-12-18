@@ -36,6 +36,9 @@ c++ -std=c++20 -O1 -Isdk/runtime tests/sender_cap_test.cpp -o /tmp/sender_cap_te
 /tmp/sender_cap_test
 c++ -std=c++20 -O1 -Isdk/runtime tests/net_redact_test.cpp -o /tmp/net_redact_test
 /tmp/net_redact_test
+# the games list's ping per game (sdk/runtime/xdk/lan_ping.h)
+c++ -std=c++20 -O1 -Isdk/runtime tests/lan_ping_test.cpp -o /tmp/lan_ping_test
+/tmp/lan_ping_test
 # game import: needs a folder with the game's default.xbe (GAME_DIR, default /home/claude/game); builds small
 # images from a subset with make_xiso.py
 GAME_DIR=${GAME_DIR:-/home/claude/game}

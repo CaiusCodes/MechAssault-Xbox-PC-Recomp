@@ -43,6 +43,7 @@
 #include "app/app.h"
 #include "xdk/datagram_queue.h"  // mechassault-recomp patch
 #include "xdk/hle.h"
+#include "xdk/lan_ping.h"  // mechassault-recomp patch
 #include "xdk/net_redact.h"  // mechassault-recomp patch
 #include "xdk/online.h"  // mechassault-recomp patch
 #include "xdk/sender_cap.h"  // mechassault-recomp patch
@@ -136,6 +137,13 @@ std::condition_variable g_arrived;
 // mechassault-recomp patch (j, 2026-12-18): a datagram limit per sender over LAN / Virtual LAN (sender_cap.h), under
 // g_lock; CloseSockets clears it
 xnet::SenderCap g_cap;
+// mechassault-recomp patch (j, 2026-12-18): each listed game's ping (lan_ping.h), under g_lock
+xnet::LanPing g_ping;
+uint64_t SteadyMs() {
+    return uint64_t(
+        std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+            .count());
+}
 
 bool NetLog();
 // mechassault-recomp patch (j, 2026-12-18): Ip and Addr only name addresses in the log, which players attach to public
@@ -706,16 +714,15 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
         }
         // mechassault-recomp patch (j, 2026-12-18): a sender over its generous limit (sender_cap.h) is dropped unread
         const char* why = nullptr;
-        if (!from_online) {
-            const uint64_t now_ms = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
-                                                 std::chrono::steady_clock::now().time_since_epoch())
-                                                 .count());
-            if (!g_cap.Allow(src.sin_addr.s_addr, size_t(n), now_ms)) why = "over the per-sender cap";
-        }
+        if (!from_online && !g_cap.Allow(src.sin_addr.s_addr, size_t(n), SteadyMs())) why = "over the per-sender cap";
         if (!why) why = Refused(src, port, buf.data(), n, from_online);
         Dump("in ", port, buf.data(), n);
         if (!why) break;
         LogDrop(src, port, n, why);
+    }
+    if (port == 1001 && !from_online) {  // mechassault-recomp patch: lan_ping.h
+        g_ping.Answered(buf.data(), n, SteadyMs());
+        g_ping.Noted(buf.data(), n, SteadyMs());
     }
     // mechassault-recomp patch (j, 2026-12-11): this PC's other addresses, as players on those networks know it (a
     // host's player list), made the title's own again, which is how the title finds itself in a list (xnaddr_swap.h)
@@ -823,6 +830,16 @@ int Send(uint32_t sock, SOCKET s, const uint8_t* data, int len, const sockaddr_i
     }
     int n = SendOnce(s, data, len, to, k.peer.sin_addr.s_addr);
     if (NetLog()) LOGR("xnet: %X sent %d of %d to %s", sock, n, len, to ? Addr(*to).c_str() : "its peer");
+    // mechassault-recomp patch (j, 2026-12-18): when the games list's search went out, for its games' pings
+    if (n > 0 && k.udp && ntohs(GuestPort(k.port)) == 1001) {
+        if (xnet::LanPing::IsSearch(data, len)) {
+            std::lock_guard<std::mutex> lock(g_lock);
+            g_ping.Searched(data, len, SteadyMs());
+        } else if (xnet::LanPing::IsAnnouncement(data, len)) {  // this PC's own game (its most players)
+            std::lock_guard<std::mutex> lock(g_lock);
+            g_ping.Noted(data, len, SteadyMs());
+        }
+    }
     SendStack(len);
     if (n < 0) LOG_FIRST(20, "xnet: send %X failed (%d)", sock, WSAGetLastError());
     return n;
@@ -954,7 +971,22 @@ void CloseSockets() {
     g_pending.clear();
     g_inbox.clear();
     g_cap.Clear();
+    g_ping.Clear();
     g_arrived.notify_all();
+}
+
+// mechassault-recomp patch (j, 2026-12-18): a listed game's ping by its session key (8 bytes), -1 if not known; the
+// games list shows it beside the game's players (src/game/lan_menu.cpp)
+int LanPingMs(const uint8_t* key) {
+    std::lock_guard<std::mutex> lock(g_lock);
+    return g_ping.Ms(key, SteadyMs());
+}
+
+// mechassault-recomp patch (j, 2026-12-18): the most players of the game this PC hosts or joined (its session key:
+// XNetCreateKey's, else XNetRegisterKey's), from its announcements; -1 if none was seen
+int LanGameMaxPlayers() {
+    std::lock_guard<std::mutex> lock(g_lock);
+    return g_ping.MaxPlayers(g_hosting ? g_hosted.data() : g_kid.data());
 }
 
 // mechassault-recomp patch (j, 2026-12-18): the title's network cleanup (XNetCleanup/WSACleanup, src/game/
