@@ -81,6 +81,24 @@ static bool Ok(const Bytes& b) {
 }
 
 int main() {
+    {  // per field (2026-12-18): the host's name, the game type and the most players in the game's own ranges
+        auto with = [](uint32_t type, uint32_t most) {
+            Bytes b = Header();
+            Text(b, 1, u"Pilot One");
+            Text(b, 2, u"\\Maps\\Arena.map");
+            Number(b, 3, 20), Number(b, 4, 1), Number(b, 5, type), Number(b, 6, most), Number(b, 7, 10);
+            Number(b, 8, 14);
+            Text(b, 9, u"Arena");
+            Number(b, 10, 1), Number(b, 11, 0), Number(b, 12, 0);
+            return b;
+        };
+        CHECK(Ok(with(0, 1)) && Ok(with(15, 16)) && Ok(with(6, 4)));
+        CHECK(!Ok(with(16, 6)) && !Ok(with(200, 6)) && !Ok(with(0xFFFFFFFFu, 6)));
+        CHECK(!Ok(with(1, 0)) && !Ok(with(1, 17)) && !Ok(with(1, 1000)));
+        CHECK(Ok(Announcement(std::u16string(31, u'N'))));    // 31 characters and the terminator: the most
+        CHECK(!Ok(Announcement(std::u16string(32, u'N'))));   // one more
+    }
+
     // searches
     Bytes search = {0x88, 0xE1, 0x64, 0xC8, 0x2A, 1, 2, 3, 4, 5, 6, 7, 8, 0x55, 0x66, 0, 0};
     CHECK(SearchOk(search.data(), int(search.size())) && Ok(search));
@@ -100,7 +118,7 @@ int main() {
     CHECK(AnnouncementOk(good.data(), int(good.size())) && Ok(good));
     CHECK(Ok(Announcement(u"A", u"\\M\\B.c", u"B")));
     CHECK(Ok(Announcement(u"P\u00e9lot \u00d8ne", u"\\Maps\\Long_Name-2.map", u"Long Name 2")));
-    CHECK(Ok(Announcement(std::u16string(63, u'x'))));  // 128 bytes with its terminator
+    CHECK(Ok(Announcement(u"Pilot", u"\\Maps\\Arena.map", std::u16string(63, u'x'))));  // a 128-byte map title
     CHECK(Announcement().size() != Announcement(u"Somebody Else").size());
 
     // header
@@ -114,7 +132,7 @@ int main() {
     CHECK(!Ok(Bytes(good.begin(), good.begin() + 94)));  // no fields at all
 
     // texts
-    CHECK(!Ok(Announcement(std::u16string(64, u'x'))));  // 130 bytes
+    CHECK(!Ok(Announcement(u"Pilot", u"\\Maps\\Arena.map", std::u16string(64, u'x'))));  // 130 bytes
     CHECK(!Ok(Announcement(u"bell\u0007")));
     CHECK(!Ok(Announcement(u"half \xD800 a pair")));
     CHECK(!Ok(Announcement(u"Pilot", u"\\Maps\\..\\..\\x.map")));

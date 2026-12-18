@@ -57,7 +57,7 @@ static Bytes Announcement() {
     b.insert(b.end(), xnaddr, xnaddr + 36);
     for (int i = 0; i < 24; i++) b.push_back(uint8_t(i));
     Text(b, 1, u"Pilot"), Text(b, 2, u"\\Maps\\Arena.map");
-    for (uint16_t t = 3; t <= 8; t++) Number(b, t, t * 1000u);
+    for (uint16_t t = 3; t <= 8; t++) Number(b, t, t == 5 ? 1u : t == 6 ? 6u : t * 1000u);  // game type 1, at most 6
     Text(b, 9, u"Arena");
     for (uint16_t t = 10; t <= 12; t++) Number(b, t, 0);
     return b;

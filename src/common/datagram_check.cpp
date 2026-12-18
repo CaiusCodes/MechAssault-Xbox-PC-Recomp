@@ -37,6 +37,12 @@ constexpr char kCore[] = "TTNNNNNNTNNN";
 constexpr int kCoreTags = 12;
 constexpr int kMaxTag = 32;
 constexpr uint32_t kMaxText = 128;  // bytes of a text field, its terminator included; the longest seen is 58
+// (2026-12-18) per field: the host's name (tag 1) at most 0x20 characters with its terminator, the most the game's own
+// field list allows it (0x256820); the game type (tag 5) one of the game's own 16 (its name table, 0x109A60, takes 0 to
+// 15); the most players (tag 6) 1 to 16 (shown as "players / most", and Staging's line)
+constexpr uint32_t kMaxNameBytes = 2 * 0x20;
+constexpr uint32_t kGameTypes = 16;
+constexpr uint32_t kMaxPlayers = 16;
 
 // a character a name or a file name shows: no control characters, no lone surrogate halves
 bool Printable(uint16_t c) {
@@ -80,19 +86,25 @@ bool AnnouncementOk(const uint8_t* d, int size) {
         last_tag = tag;
         if (type == 0x00) {  // a number, 7 bits a byte, low first; at most 32 bits
             int n = 0;
+            uint32_t value = 0;
             while (true) {
                 if (at + n >= size || n == 5) return false;
-                const uint8_t b = d[at + n++];
+                const uint8_t b = d[at + n];
+                value |= uint32_t(b & 0x7F) << 7 * n;
+                n++;
                 if (n == 5 && b > 0x0F) return false;
                 if (!(b & 0x80)) break;
             }
             at += n;
+            if (tag == 5 && value >= kGameTypes) return false;
+            if (tag == 6 && (value < 1 || value > kMaxPlayers)) return false;
         } else if (type == 0x10) {  // text: 32-bit byte count, then UTF-16 ending in one terminator
             if (size - at < 4) return false;
             const uint32_t bytes = uint32_t(d[at]) | uint32_t(d[at + 1]) << 8 | uint32_t(d[at + 2]) << 16 |
                                    uint32_t(d[at + 3]) << 24;
             at += 4;
             if (bytes < 2 || bytes > kMaxText || (bytes & 1) || bytes > uint32_t(size - at)) return false;
+            if (tag == 1 && bytes > kMaxNameBytes) return false;
             const uint32_t units = bytes / 2 - 1;
             const uint8_t* text = d + at;
             if (text[bytes - 2] != 0 || text[bytes - 1] != 0) return false;
