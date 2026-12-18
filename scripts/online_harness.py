@@ -206,8 +206,11 @@ class Copy:
                     "XBE_LOG_LEVEL": "info", "XBE_PERF": "1"})
         env.pop("XBE_PAD_SCRIPT", None)
         env.update(self.env)
-        self.proc = subprocess.Popen([os.path.join(self.root, self.exe), "--instance", str(self.inst)], cwd=self.root,
-                                     env=env)
+        for k in [k for k, v in env.items() if v is None]:  # env={"XBE_NETLOG": None} leaves a switch off
+            env.pop(k)
+        # instance 0: no --instance, so the copy uses this PC's real network adapters (one such copy per PC)
+        args = [os.path.join(self.root, self.exe)] + (["--instance", str(self.inst)] if self.inst else [])
+        self.proc = subprocess.Popen(args, cwd=self.root, env=env)
         self.pids.add(self.proc.pid)
         self.pos, self.lines, self.cursor, self.screen, self.screens = 0, [], 0, "", []
         self.t0 = time.time()

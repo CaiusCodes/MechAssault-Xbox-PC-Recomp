@@ -57,8 +57,12 @@ class Run:
 
 def to_main_menu(c, run):
     c.wait(r"menulog: screen 'Main Menu", 120)
-    time.sleep(1.0)
-    c.press("start", after=1.5)
+    time.sleep(2.5)  # the title takes no press in its first moments
+    for _ in range(6):  # Start until the title leaves (a press in its first moments can be lost)
+        c.press("start", hold=200, after=1.5)
+        c.read()
+        if not c.screen.startswith("Main Menu"):
+            break
     c.read()
     if "Profile Select" in c.screen:  # Start on the title also chose Campaign
         c.mark()

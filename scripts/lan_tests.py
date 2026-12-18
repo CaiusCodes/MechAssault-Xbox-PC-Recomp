@@ -1,0 +1,227 @@
+# mechassault-recomp (developers' tests only, 2026-12-18): LAN / Virtual LAN tests that drive real game copies on this
+# PC through the game's own menus (scripts/online_harness.py, the flows in scripts/online_tests.py). Copies run with
+# --instance 3, 4, ... (127.0.0.N, the one-PC System Link of xnet.cpp); instance 0 is a copy on the real adapters.
+#
+#   python scripts/lan_tests.py <test folder (absolute)> <out folder> <test> [options]
+# tests: destruction (2 copies, a Destruction match), grinder4 (4 copies, a Grinder game), menu (the Multiplayer menu)
+import argparse
+import os
+import re
+import sys
+import time
+
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from online_harness import Copy, Timeout  # noqa: E402
+import online_tests as T  # noqa: E402
+
+DROP = re.compile(r"xnet: dropped a (\d+) byte datagram from (\S+) to port (\d+): (.*) \((\d+) so far\)")
+
+
+def drops(c):
+    """Every datagram drop the copy's log reports, by reason."""
+    c.read()
+    out = {}
+    for l in c.lines:
+        m = DROP.search(l)
+        if m:
+            out[m.group(4)] = out.get(m.group(4), 0) + 1
+    return out
+
+
+def host_new_game(host, run, rights=0, tag=None):
+    """Host from the games list: Y, New Game with the game type `rights` presses Right from the first (Grinder), A."""
+    host.mark()
+    host.press("y")
+    host.wait_screen(T.NEW_GAME, 15)
+    time.sleep(0.6)
+    for _ in range(rights):
+        host.press("right", after=0.5)
+    if tag:
+        run.shot(host, tag)
+    host.press("a")
+    host.wait_screen(T.STAGING, 15)
+
+
+def join_listed(c, run, timeout=40):
+    """A on the games list until the copy is in a Staging (another listed game: the next row)."""
+    end = time.time() + timeout
+    tries = 0
+    while time.time() < end:
+        c.read()
+        if c.screen.endswith(T.STAGING):
+            return
+        if tries % 2:
+            c.press("down", after=0.5)
+        c.press("a", after=1.5)
+        if tries % 2:
+            c.press("a", after=0.5)
+        tries += 1
+    c.wait_screen(T.STAGING, 5)
+
+
+def start_match_all(host, joiners, run, timeout=120):
+    for j in joiners:
+        j.press("x", after=0.3)
+    time.sleep(1.5)
+    for c in [host] + joiners:
+        c.mark()
+    host.press("a")
+    t = time.time()
+    pressed = 1
+    playing = set()
+    while time.time() < t + timeout and len(playing) < 1 + len(joiners):
+        for c in [host] + joiners:
+            c.read()
+            if any("menulog: in play" in l for l in c.lines[c.cursor:]):
+                playing.add(c.name)
+        if host.name not in playing and time.time() - t > 8 * pressed and pressed < 3 and host.screen.endswith(T.STAGING):
+            host.press("a")
+            pressed += 1
+        time.sleep(0.3)
+    if len(playing) < 1 + len(joiners):
+        raise Timeout(f"match did not start: in play {sorted(playing)}")
+    return time.time() - t
+
+
+def report_drops(run, copies):
+    bad = False
+    for c in copies:
+        d = drops(c)
+        cap = d.get("over the per-sender cap", 0)
+        run.say(f"{c.name}: drops {d if d else 'none'}")
+        bad = bad or cap > 0
+    return not bad
+
+
+def destruction(args, run):
+    host = Copy(args.root, args.inst_a, "host", exe=args.exe)
+    join = Copy(args.root, args.inst_b, "join", exe=args.exe)
+    ok = False
+    try:
+        host.start()
+        time.sleep(1.0)
+        join.start()
+        T.to_lan(host, run)
+        T.to_lan(join, run)
+        time.sleep(1.0)
+        host_new_game(host, run, rights=1, tag="des_new_game")
+        t = time.time()
+        join_listed(join, run)
+        run.say(f"the joiner is in the host's Staging {time.time() - t:.1f} s after the game was made")
+        time.sleep(1.5)
+        run.shot(host, "des_host_staging")
+        run.shot(join, "des_join_staging")
+        took = start_match_all(host, [join], run)
+        run.say(f"in play after {took:.1f} s")
+        T.play_a_little(host, args.play)
+        T.play_a_little(join, 8)
+        run.shot(host, "des_host_play")
+        run.shot(join, "des_join_play")
+        ok = report_drops(run, [host, join])
+    finally:
+        host.stop()
+        join.stop()
+    return ok
+
+
+def grinder4(args, run):
+    insts = [args.inst_a, args.inst_b, args.inst_a + 2, args.inst_b + 2]
+    copies = [Copy(args.root, n, f"p{i + 1}", exe=args.exe) for i, n in enumerate(insts)]
+    host, joiners = copies[0], copies[1:]
+    ok = False
+    try:
+        for c in copies:
+            c.start()
+            time.sleep(1.0)
+        for c in copies:
+            T.to_lan(c, run)
+        time.sleep(1.0)
+        host_new_game(host, run, rights=0, tag="grinder_new_game")
+        for j in joiners:
+            t = time.time()
+            join_listed(j, run)
+            run.say(f"{j.name} in the host's Staging after {time.time() - t:.1f} s")
+        time.sleep(2.0)
+        run.shot(host, "grinder_host_staging")
+        took = start_match_all(host, joiners, run, timeout=180)
+        run.say(f"all 4 in play after {took:.1f} s")
+        end = time.time() + args.play
+        while time.time() < end:
+            for c in copies:
+                c.hold("ly", 1500, 30000)
+                c.hold("rt", 600)
+            time.sleep(2.0)
+        for c in copies:
+            run.shot(c, f"grinder_{c.name}_play")
+        alive = [c.name for c in copies if c.alive()]
+        run.say(f"still running: {alive}")
+        ok = report_drops(run, copies) and len(alive) == 4
+    finally:
+        for c in copies:
+            c.stop()
+    return ok
+
+
+def reenter(args, run):
+    """The Multiplayer menu (LOCAL, LAN / VIRTUAL LAN, ONLINE greyed), the games list, back out to the title and into
+    the games list again --count times: the network cleanup logged each time, no restart, the list comes back."""
+    c = Copy(args.root, args.inst_a, "solo", exe=args.exe)
+    ok = True
+    try:
+        c.start()
+        T.to_multiplayer(c, run)
+        time.sleep(1.0)
+        run.shot(c, "multiplayer_menu")
+        c.press("down", after=0.6)
+        run.shot(c, "multiplayer_menu_lan")
+        c.press("down", after=0.6)  # ONLINE is greyed: the cursor stays on LAN / VIRTUAL LAN
+        run.shot(c, "multiplayer_menu_down_again")
+        for i in range(args.count):
+            c.mark()
+            c.press("a")
+            c.wait_screen(T.PROFILE, 15)
+            end = time.time() + 20
+            while time.time() < end and (c.screen == T.PROFILE or not c.screen.startswith("GoGui Form")):
+                c.press("a", after=0.9)
+                c.read()
+            c.wait(r"xnet: bind .* to .*:21001", 20)
+            time.sleep(3.0)
+            if i == 0:
+                run.shot(c, "games_list_empty")
+            c.mark()
+            for _ in range(4):  # back to the Multiplayer menu, past the profile screen
+                c.read()
+                if c.screen.startswith(T.MULTIPLAYER):
+                    break
+                c.press("b", after=1.2)
+            m = c.wait(r"xnet: (network cleanup: no sockets left open|\d+ of the title's sockets)", 10)
+            c.read()
+            restarted = any("Relaunch" in l for l in c.lines[c.cursor - 50:])
+            run.say(f"visit {i + 1}: back on {c.screen}; cleanup: '{m.group(1)}'; restarted: {restarted}")
+            ok = ok and not restarted and c.screen.startswith(T.MULTIPLAYER)
+            c.press("down", after=0.5)  # the cursor back on LAN / VIRTUAL LAN (it may have reset)
+            c.read()
+    finally:
+        c.stop()
+    return ok
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("root")
+    ap.add_argument("out")
+    ap.add_argument("test")
+    ap.add_argument("--exe", default="MechAssault.exe")
+    ap.add_argument("--inst-a", type=int, default=3)
+    ap.add_argument("--inst-b", type=int, default=4)
+    ap.add_argument("--play", type=int, default=30)
+    ap.add_argument("--count", type=int, default=1)
+    args = ap.parse_args()
+    run = T.Run(args.out)
+    ok = globals()[args.test](args, run)
+    run.say("PASS" if ok else "FAIL")
+    sys.exit(0 if ok else 1)
+
+
+if __name__ == "__main__":
+    main()
