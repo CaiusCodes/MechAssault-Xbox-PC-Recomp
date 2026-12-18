@@ -42,6 +42,7 @@ Free and open-source.
 
 - **Split-screen:** two players on one PC, the second with a controller
 - **LAN / Virtual LAN** (the Xbox's System Link): over a home network, or online with a virtual LAN (Radmin VPN, ZeroTier, Hamachi: no settings needed; Tailscale with a join address) or direct address ([how to play online](docs/multiplayer.md)); 'Mechs update 20 times a second instead of 5
+- **A friendlier games list:** your profile is asked for once, each game shows its ping, X searches again at once, and the lobby shows how many players are in. Two players on one PC can join a LAN game together (second controller), and when the host quits a match everyone gets back into a lobby with the same settings
 - **Grinder for up to 4 players:** the co-op mode against waves of enemy 'Mechs, now over LAN / Virtual LAN too
 - **Cheats (F1 > Cheats):** unlock the whole campaign, any 'Mech in missions, infinite health and ammo, upgraded weapons, instant weapon charge and no weapon cooldown. Campaign only, never in multiplayer
 - **Three languages:** text and speech in English, Français and Deutsch

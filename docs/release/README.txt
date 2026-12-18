@@ -53,6 +53,10 @@ the internet two ways:
     and turns on F1 > Network > Players from the internet; turn it off again after), then Multiplayer > LAN /
     Virtual LAN.
 ONLINE shows greyed out in the Multiplayer menu: it is not part of this build.
+Your profile is asked for the first time only (B in the games list, "Profile", picks another). The games list shows
+each game's ping; X (keyboard 1) searches again at once. The lobby shows how many players are in. Two players on one
+PC can host or join together: on the profile screen the second player presses A twice on a second controller. When
+the host quits a match, the host gets a lobby with the same settings and the others rejoin it after one A.
 The game only hears LAN / Virtual LAN data from your own networks (LAN, virtual LAN) and your join address, or anyone
 while Players from the internet is on; anything else, anything not shaped like the game's own data, or more than a
 generous limit per PC, is dropped. Leaving multiplayer closes every network connection. The log names other PCs by

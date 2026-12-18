@@ -8,6 +8,32 @@
 - **LAN / VIRTUAL LAN**: host a game or join one from the games list, on your home network or a virtual LAN.
 - **ONLINE**: greyed out. It is not part of this build.
 
+## Hosting and joining
+
+The first time you pick **LAN / VIRTUAL LAN**, the game asks for your profile, as it did on the Xbox. After that it goes straight to the games list with the profile you used last. To use another profile, press **B** in the games list (its button reads **Profile**): that's the profile screen again, and **B** there goes back to the Multiplayer menu.
+
+In the games list:
+
+- each game shows its players, the most it takes and its ping, such as `2/6  4 ms`;
+- **X** (keyboard **1**) searches again at once and clears the list; games come back as soon as they answer;
+- **Y** (keyboard **2**) hosts a new game, **A** joins the game under the cursor.
+
+The list searches every second by itself and drops a game it hasn't heard from in 2 seconds. Only games still in their lobby are listed: once a host launches the match, the game stops answering searches, so you can't join a match that's already under way (as on the Xbox).
+
+In the lobby (Staging), the line under the settings shows how many players are in and the most the game takes, such as `3 / 6 players`, and tells the host `you are the host`. The host's name is at the top, before the game type. The host launches with **A**; the others press **X** to be Ready.
+
+When the host quits a match (pause menu → Quit Mission), the host goes back to a lobby with the same game type and mission, ready for the next round. The other players see the game's own "host has left" message; after they press **A**, they join the host's new lobby by themselves.
+
+## Two players on one PC, over LAN
+
+Two players on one PC can host or join a LAN / Virtual LAN game together, as two players on one Xbox could over System Link:
+
+1. Plug in a second controller.
+2. On the profile screen, the first player presses **A** twice (their profile, Ready), then the second player presses **A** twice on the second controller.
+3. Press **Start**, then host or join as usual.
+
+Both players appear in the lobby and play split-screen in the match. The game remembers only one-player choices, so the profile screen comes back next time for you to choose again.
+
 ## With a virtual LAN
 
 1. Everyone joins the same virtual LAN, such as Radmin VPN, ZeroTier or Hamachi.
@@ -37,6 +63,8 @@ The game only listens to LAN / Virtual LAN data from:
 Data from anywhere else is dropped before the game sees it. Data that is not in the shape the game itself sends is dropped too. Each PC also has a generous limit on how much it may send (far above what a real game sends, even with 8 players), so one PC flooding the game can't drown out the others. The game never opens ports on your router by itself.
 
 When you leave multiplayer, the game closes all its network connections. Single player and the menus outside multiplayer have nothing listening on the network.
+
+The games list's announcements are checked field by field before the game reads them: the host's name, the mission's file (a path inside the game's own folder only), the game type and the number of players must all be in the ranges the game itself uses. Messages during a game are checked for their framing (every byte accounted for, only message types the game knows), but not yet for what each message says.
 
 The game's log doesn't contain other players' addresses: it names each PC by a short tag such as `lan-1a2b` (home networks), `vpn-1a2b` (virtual LANs) or `net-1a2b`, which changes every time you start the game. So you can attach a log to a bug report without showing anyone's address.
 
