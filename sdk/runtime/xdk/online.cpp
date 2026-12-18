@@ -898,10 +898,13 @@ Lookup LookupState() {
 
 uint32_t StandIn() { return 0; }
 void Send(uint16_t, uint32_t, uint16_t, const uint8_t*, int) {}
-void Hosting(bool) {}
+// mechassault-recomp patch (j, 2026-12-18): without Online Play this PC's System Link hosting is still known (LAN /
+// Virtual LAN's return to the lobby after a match tells host from player by it: src/game/online_menu.cpp)
+std::atomic<bool> g_lan_hosting{false};
+void Hosting(bool on) { g_lan_hosting = on; }
 void Left() {}
 std::string HostCode() { return {}; }
-bool HostingNow() { return false; }
+bool HostingNow() { return g_lan_hosting.load(); }
 void LookUp(const std::string&) {}
 Lookup LookupState() { return Lookup::None; }
 
