@@ -44,23 +44,27 @@ to the Xbox's 4:3 picture.
 
 Multiplayer
 -----------
-LAN / Virtual LAN (the Xbox's System Link) works on a LAN, and over the internet two ways:
-  - a virtual LAN (Radmin VPN, ZeroTier, Hamachi, Tailscale): pick its adapter in F1 > Network, then Multiplayer >
-    LAN / Virtual LAN;
+LAN / Virtual LAN (the Xbox's System Link) is the way to play together over a network. It works on a LAN, and over
+the internet two ways:
+  - a virtual LAN (Radmin VPN, ZeroTier, Hamachi): Multiplayer > LAN / Virtual LAN, no setting needed (F1 > Network >
+    Network adapter only if a game doesn't show up); Tailscale has no broadcasts, so joiners put the host's
+    Tailscale address in F1 > Network > Join address;
   - a direct address: the host's public address in F1 > Network > Join address (the host forwards UDP 21000-21002
     and turns on F1 > Network > Players from the internet; turn it off again after), then Multiplayer > LAN /
     Virtual LAN.
-Online Play (playing over the internet by a code, without a virtual LAN) shows greyed out in the Multiplayer menu
-for now: it comes in a later update.
+ONLINE shows greyed out in the Multiplayer menu: it is not part of this build.
 The game only hears LAN / Virtual LAN data from your own networks (LAN, virtual LAN) and your join address, or anyone
-while Players from the internet is on; anything else, or anything not shaped like the game's own data, is dropped.
+while Players from the internet is on; anything else, anything not shaped like the game's own data, or more than a
+generous limit per PC, is dropped. Leaving multiplayer closes every network connection. The log names other PCs by
+a tag (lan-1a2b, vpn-1a2b) that changes each start, never by their address.
+Windows Firewall: allow MechAssault on Private networks; Radmin VPN and ZeroTier may show up as Public networks.
 Play online only with people you trust.
 Each 'Mech's movement goes to the other players 20 times a second instead of the Xbox's 5, so other 'Mechs and their
 shots show up about 150 ms sooner.
 Grinder (fighting waves of enemy 'Mechs together) can now be hosted from LAN / Virtual LAN too, for up to 4
 players; it is the first game type in New Game. The host's PC runs the waves and every enemy. Everyone needs
 this version: an older copy that joins a Grinder game stops with an error.
-Xbox Live itself is gone; Online Play takes its place in the menu, greyed out until a later update.
+Xbox Live itself is gone; ONLINE takes its place in the menu, greyed out.
 
 Downloaded content
 ------------------

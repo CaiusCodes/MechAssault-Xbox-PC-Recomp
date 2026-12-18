@@ -9,12 +9,20 @@
 // games list again restarted the game (measured with two runs, one before this fix and one after, which binds its
 // sockets again and carries on). The game has closed its sockets before it calls these. A [[hook]] at each
 // (config/mechassault.toml).
+// mechassault-recomp patch (j, 2026-12-18): before answering, any socket the title left open is closed and xnet forgets
+// the other PCs (xnet::CloseLeftoverSockets), so nothing listens on the network between multiplayer visits.
+#include <cstddef>
 #include <cstdint>
 
 #include "cpu/x86_context.h"
 
+namespace xnet {
+size_t CloseLeftoverSockets();  // xdk/xnet.cpp
+}
+
 // entry, stdcall, no arguments: true returns at once (on_true "ret") with 0, success
 bool MechAssaultNetCleanup(X86Context& ctx, uint8_t*) {
+    xnet::CloseLeftoverSockets();
     ctx.eax = 0;
     return true;
 }

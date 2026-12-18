@@ -1,10 +1,10 @@
-// Multiplayer: Local Xbox, System Link and Online Play (j 2026-12-08: "rename Xbox Live to Online play"). The
+// Multiplayer: Local, LAN / Virtual LAN and Online (j 2026-12-08: "rename Xbox Live to Online play"). The
 // multiplayer menu (menus\multi\multi_multi.ggf) keeps its three buttons at +0x124 (Local Xbox, id 100), +0x128
 // (System Link, 200) and +0x12C (Xbox Live, 300); its update (Rev 1 0x87780, 2002 0x849C0) greys out the last two
 // with no network and brings them back with one, then reaches 0x877BD (2002 0x849FD) every frame, where a [[hook]]
 // (config/mechassault.toml) runs this.
 //
-// With online games on and a list service to use (xdk/online.h), the Xbox Live button is Online Play: its text is set
+// With online games on and a list service to use (xdk/online.h), the Xbox Live button is Online (Online Play): its text is set
 // through the game's own text setter (as EXIT GAME's, src/game/main_menu_exit.cpp) and it leads where System Link does.
 // A chosen button's next screen is its link at +0x90 (the menu base's choose, Rev 1 0x851E2: the menu's handler,
 // which returns 0 for this menu, else the link), so Online Play takes System Link's link and the game's own System
@@ -12,10 +12,10 @@
 // played over the internet (Online Play) or stay on this network (System Link, Local Xbox). After the profile screen,
 // Online Play goes to its own screen (Host Game, Join Game) instead of the games list: src/game/online_menu.cpp.
 //
-// Without Online Play (no server: online::kServer, the build's switch, or the player turned online games off) the
-// Xbox Live button still reads ONLINE PLAY, greyed out (state 5: the cursor passes it by, as without a network), so
-// the menu shows LOCAL, LAN / VIRTUAL LAN and a greyed ONLINE PLAY (j 2026-12-11: "gray out the online option for
-// now"). It was moved off the screen before (+0x5C, its top: j 2026-11-26, Xbox Live's service is gone).
+// Without Online Play (a standard build: MECHASSAULT_ONLINE is off since j 2026-12-18, LAN / Virtual LAN is the supported
+// multiplayer; or no server: online::kServer, or the player turned online games off) the Xbox Live button reads ONLINE,
+// greyed out (state 5: the cursor passes it by, as without a network), so the menu shows LOCAL, LAN / VIRTUAL LAN and a
+// greyed ONLINE (j 2026-12-11: "gray out the online option for now"; it read ONLINE PLAY until 2026-12-18). It was moved off the screen before (+0x5C, its top: j 2026-11-26, Xbox Live's service is gone).
 //
 // Local Xbox reads LOCAL (j 2026-12-11: "Remove the word Xbox so it should just read Local"), with or without online
 // games: German LOKAL (the game's LOKALE XBOX), French LOCAL (its CONSOLE XBOX LOCALE). System Link reads LAN / VIRTUAL
@@ -69,7 +69,7 @@ void MechAssaultMultiMenuShown(X86Context& ctx, uint8_t*) {
     if (fresh) {
         SetLabel(ctx, kernel::R32(menu + kLocal), Label(0, "LOCAL", "LOKAL", "LOCAL"));
         SetLabel(ctx, link, Label(2, "LAN / VIRTUAL LAN", "LAN / VIRTUELLES LAN", "LAN / LAN VIRTUEL"));
-        SetLabel(ctx, live, Label(1, "ONLINE PLAY", "ONLINE-SPIEL", "JEU EN LIGNE"));
+        SetLabel(ctx, live, Label(1, "ONLINE", "ONLINE", "EN LIGNE"));
     }
     if (!online::Offered()) {
         online::Choose(false);

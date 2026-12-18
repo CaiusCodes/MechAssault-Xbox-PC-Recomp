@@ -66,7 +66,10 @@ add_xbe_image(MechAssault default.xbe main.toml ${GAME_PARTITIONS} game)
 # (libdatachannel, Mbed TLS), fetched and built with the game; sdk/runtime/xdk/online.cpp uses them. Windows only by
 # default: elsewhere the game builds without Online Play. MECHASSAULT_ONLINE_LINUX=ON tries it in the native Linux
 # build (not built or tested yet: online/ARCHITECTURE.md, "Linux")
-option(MECHASSAULT_ONLINE "Online Play over the internet (online/)" ON)
+# Off by default (j 2026-12-18): LAN / Virtual LAN is the supported multiplayer. The standard build has no signalling
+# client and no peer connections at all, so settings.toml's lobby_url cannot turn Online Play on either (online::Offered
+# is false without XBE_ONLINE). Configure with -DMECHASSAULT_ONLINE=ON for Online work.
+option(MECHASSAULT_ONLINE "Online Play over the internet (online/); off: LAN / Virtual LAN only" OFF)
 option(MECHASSAULT_ONLINE_LINUX "Online Play in the native Linux build too (untested)" OFF)
 if(MECHASSAULT_ONLINE AND (WIN32 OR MECHASSAULT_ONLINE_LINUX))
     add_subdirectory(online EXCLUDE_FROM_ALL)

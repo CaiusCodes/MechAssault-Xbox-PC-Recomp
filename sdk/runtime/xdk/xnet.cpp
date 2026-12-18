@@ -43,7 +43,9 @@
 #include "app/app.h"
 #include "xdk/datagram_queue.h"  // mechassault-recomp patch
 #include "xdk/hle.h"
+#include "xdk/net_redact.h"  // mechassault-recomp patch
 #include "xdk/online.h"  // mechassault-recomp patch
+#include "xdk/sender_cap.h"  // mechassault-recomp patch
 #include "xdk/xnaddr_swap.h"  // mechassault-recomp patch
 
 using kernel::HostPtr;
@@ -131,10 +133,19 @@ constexpr int kMaxDrops = 64;  // datagrams one receive may drop before it repor
 std::unordered_map<uint32_t, xnet::DatagramQueue> g_inbox;
 std::condition_variable g_arrived;
 
+// mechassault-recomp patch (j, 2026-12-18): a datagram limit per sender over LAN / Virtual LAN (sender_cap.h), under
+// g_lock; CloseSockets clears it
+xnet::SenderCap g_cap;
+
+bool NetLog();
+// mechassault-recomp patch (j, 2026-12-18): Ip and Addr only name addresses in the log, which players attach to public
+// reports: a per-run tag ("lan-1a2b", net_redact.h) unless XBE_NETLOG shows them in full
 std::string Ip(uint32_t a) {
-    char s[32];
-    std::snprintf(s, sizeof(s), "%u.%u.%u.%u", a & 0xFF, (a >> 8) & 0xFF, (a >> 16) & 0xFF, a >> 24);
-    return s;
+    static const uint64_t salt = [] {
+        std::random_device rd;
+        return (uint64_t(rd()) << 32) ^ rd();
+    }();
+    return NetLog() ? xnet::FullIp(a) : xnet::RedactedIp(a, salt);
 }
 std::string Addr(const sockaddr_in& a) { return Ip(a.sin_addr.s_addr) + ":" + std::to_string(ntohs(a.sin_port)); }
 
@@ -693,7 +704,15 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
             }
             from_online = false;
         }
-        const char* why = Refused(src, port, buf.data(), n, from_online);
+        // mechassault-recomp patch (j, 2026-12-18): a sender over its generous limit (sender_cap.h) is dropped unread
+        const char* why = nullptr;
+        if (!from_online) {
+            const uint64_t now_ms = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                                 std::chrono::steady_clock::now().time_since_epoch())
+                                                 .count());
+            if (!g_cap.Allow(src.sin_addr.s_addr, size_t(n), now_ms)) why = "over the per-sender cap";
+        }
+        if (!why) why = Refused(src, port, buf.data(), n, from_online);
         Dump("in ", port, buf.data(), n);
         if (!why) break;
         LogDrop(src, port, n, why);
@@ -934,7 +953,32 @@ void CloseSockets() {
     g_sockets.clear();
     g_pending.clear();
     g_inbox.clear();
+    g_cap.Clear();
     g_arrived.notify_all();
+}
+
+// mechassault-recomp patch (j, 2026-12-18): the title's network cleanup (XNetCleanup/WSACleanup, src/game/
+// net_cleanup.cpp) as it leaves multiplayer: any of its sockets still open are closed, and what was learnt about the
+// other PCs (the last remote, ports a NAT rewrote, public addresses) is forgotten, so nothing stays listening between
+// multiplayer visits and the next games list starts clean. Returns how many sockets were still open.
+size_t CloseLeftoverSockets() {
+    size_t open = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        open = g_sockets.size();
+    }
+    CloseSockets();
+    g_remote = 0;
+    {
+        std::lock_guard<std::mutex> lock(g_nat_lock);
+        g_nat.clear();
+        g_public.clear();
+    }
+    if (open)
+        LOGI("xnet: %zu of the title's sockets were still open at its network cleanup: closed", open);
+    else
+        LOGI("xnet: network cleanup: no sockets left open");
+    return open;
 }
 
 }  // namespace xnet

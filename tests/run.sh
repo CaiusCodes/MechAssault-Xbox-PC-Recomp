@@ -31,6 +31,11 @@ c++ -std=c++20 -O1 -Isdk/runtime tests/xnaddr_swap_test.cpp -o /tmp/xnaddr_swap_
 # Online Play's per-socket datagram queue (sdk/runtime/xdk/datagram_queue.h): order, bounds, threads
 c++ -std=c++20 -O1 -Isdk/runtime tests/datagram_queue_test.cpp -o /tmp/datagram_queue_test -lpthread
 /tmp/datagram_queue_test
+# LAN / Virtual LAN's per-sender limit (sdk/runtime/xdk/sender_cap.h) and addresses as tags in the log (net_redact.h)
+c++ -std=c++20 -O1 -Isdk/runtime tests/sender_cap_test.cpp -o /tmp/sender_cap_test
+/tmp/sender_cap_test
+c++ -std=c++20 -O1 -Isdk/runtime tests/net_redact_test.cpp -o /tmp/net_redact_test
+/tmp/net_redact_test
 # game import: needs a folder with the game's default.xbe (GAME_DIR, default /home/claude/game); builds small
 # images from a subset with make_xiso.py
 GAME_DIR=${GAME_DIR:-/home/claude/game}

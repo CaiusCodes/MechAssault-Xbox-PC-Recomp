@@ -41,7 +41,7 @@ Free and open-source.
 ### Multiplayer & Extras
 
 - **Split-screen:** two players on one PC, the second with a controller
-- **LAN / Virtual LAN** (the Xbox's System Link): over a home network, or online with a virtual LAN (Radmin VPN, ZeroTier, Hamachi: no settings needed) or direct address ([how to play online](docs/multiplayer.md)); 'Mechs update 20 times a second instead of 5
+- **LAN / Virtual LAN** (the Xbox's System Link): over a home network, or online with a virtual LAN (Radmin VPN, ZeroTier, Hamachi: no settings needed; Tailscale with a join address) or direct address ([how to play online](docs/multiplayer.md)); 'Mechs update 20 times a second instead of 5
 - **Grinder for up to 4 players:** the co-op mode against waves of enemy 'Mechs, now over LAN / Virtual LAN too
 - **Cheats (F1 > Cheats):** unlock the whole campaign, any 'Mech in missions, infinite health and ammo, upgraded weapons, instant weapon charge and no weapon cooldown. Campaign only, never in multiplayer
 - **Three languages:** text and speech in English, Français and Deutsch
@@ -118,7 +118,7 @@ Use **F1 → Check for updates**. The update installs in a click and keeps your 
 - Not every campaign mission has been played through on this version yet.
 - The Linux version has mostly been tested on the Steam Deck, and its menus show controller prompts only.
 - LAN / Virtual LAN only finds games hosted with the same version of this port.
-- Online Play (joining by code, without a virtual LAN) is greyed out until a later update.
+- LAN / Virtual LAN is the supported way to play together over a network. Online in the Multiplayer menu is greyed out and not part of this build.
 - Windows SmartScreen or your antivirus may warn about the unsigned executable; `ANTIVIRUS.txt` in the folder explains how to allow it.
 
 ## Reporting Issues
