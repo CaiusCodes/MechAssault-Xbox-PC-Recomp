@@ -1086,6 +1086,7 @@ private:
     DrawBinds binds_;
     std::unordered_map<uint64_t, Tex> textures_;  // by data address, a P8 texture's with its palette's above
     std::unordered_map<uint64_t, Tex> pack_textures_;  // texture pack images by key, kept for the run
+    size_t pack_upload_ = 0;  // mechassault-recomp patch: pack and AI image bytes uploaded this frame
     std::unordered_map<uint64_t, ComPtr<ID3D12PipelineState>> blit_psos_;
     Extension* ext_ = nullptr;
     // one frame capture: every draw in a text file, each target as the frame leaves it, the textures it read
@@ -3304,6 +3305,10 @@ void D3D12Backend::LatchPackKey(Tex& tx, const TextureDesc& d, const FormatInfo&
 void D3D12Backend::LatchPackImage(Tex& tx) {
     auto it = pack_textures_.find(tx.pack_key);
     if (it == pack_textures_.end()) {
+        // mechassault-recomp patch (j, 2026-12-19): a few dozen MB a frame at most. After a switch to AI 4x every
+        // cached image arrived at once and one frame uploaded them all (over a second); the rest wait a frame
+        constexpr size_t kPackUploadBudget = 32u << 20;
+        if (pack_upload_ >= kPackUploadBudget) return;
         texturedumper::Image img;
         texturedumper::Lookup got = texturedumper::Take(tx.pack_key, img);
         if (got == texturedumper::Lookup::Loading) return;
@@ -3313,6 +3318,7 @@ void D3D12Backend::LatchPackImage(Tex& tx) {
         }
         it = pack_textures_.emplace(tx.pack_key, Tex{}).first;
         CreatePackTexture(it->second, img);
+        for (const texturedumper::Level& l : img.levels) pack_upload_ += l.px.size();
     }
     if (it->second.res) {
         tx.swap = &it->second;
@@ -5516,6 +5522,7 @@ void D3D12Backend::Present(const Surface& front) {
     frame_++;
     ReleaseOldTextures();
     ResetFrame();
+    pack_upload_ = 0;
     CountFps();
     if (diag::Perf()) LogPerf();
     ApplySettings();

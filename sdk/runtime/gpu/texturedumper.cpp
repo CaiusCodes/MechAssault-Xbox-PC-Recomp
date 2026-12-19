@@ -86,6 +86,10 @@ struct Pack {
     fs::path pack_dir;
     fs::path dump_dir;
     std::unordered_map<uint64_t, fs::path> files;  // by the key in their names; written by Update alone
+    // mechassault-recomp patch (2026-12-19): the pack is listed on the worker (ListPack); its result waits here, under
+    // lock, for the next Update. pack_list is the listing asked for last: an older one's result is dropped
+    std::optional<std::unordered_map<uint64_t, fs::path>> pack_found;
+    uint32_t pack_list = 0;
 #ifdef _WIN32
     HANDLE watch = INVALID_HANDLE_VALUE;           // changes under pack_dir
 #else
@@ -105,8 +109,10 @@ struct Pack {
     // (KnownForAi) becomes the AI key (AiKey), drawn from textures\ai\<2x|4x>\<key>.dds once that is made (on the AI
     // thread) or loaded
     fs::path ai_dir;
-    std::unordered_set<uint64_t> ai_files;  // the AI keys with a file in ai_dir; written by Update alone
+    std::unordered_set<uint64_t> ai_files;  // the AI keys with a file in ai_dir, listed on the worker
     std::unordered_set<uint64_t> ai_keep;   // bytes keys left as the console's (kAiKeepOriginal, keep-original.txt)
+    bool ai_listed = false;                 // ai_files and ai_keep are this scale's: no AI key before that
+    uint32_t ai_list = 0;                   // the listing asked for last; an older one's result is dropped
     std::unordered_set<uint64_t> ai_keys;   // every AI key Key handed out since the setting was latched
     std::unordered_map<uint64_t, uint64_t> ai_from;  // an AI key's console texture key, which Dump names it by
     std::unordered_map<uint64_t, Image> ai_src;  // the console's image (RGBA8) of an AI key with no file yet
@@ -243,17 +249,31 @@ bool ExtIs(const fs::path& p, const char* ext) {
     return e == ext;
 }
 
+// mechassault-recomp patch (2026-12-19): listed on the worker, as textures\ai is (ListAi): listing a folder can wait
+// on the disk, once 52 s, and on the render thread the game froze that long. The list is taken in at the next Update
 void ListPack(const fs::path& dir) {
-    g.files.clear();
-    std::error_code ec;
-    fs::recursive_directory_iterator it(dir, ec);
-    for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
-        const fs::path& p = it->path();
-        bool image = ExtIs(p, ".dds") || ExtIs(p, ".png");
-        uint64_t key = image ? KeyInName(p.stem().wstring()) : 0;
-        if (key) g.files.emplace(key, p);
+    uint32_t list;
+    {
+        std::lock_guard l(g.lock);
+        list = ++g.pack_list;
+        g.pack_found.reset();
     }
-    LOGR("texture pack: %zu images in %s", g.files.size(), Utf8(dir).c_str());
+    Post([dir, list] {
+        auto t0 = Clock::now();
+        std::unordered_map<uint64_t, fs::path> files;
+        std::error_code ec;
+        fs::recursive_directory_iterator it(dir, ec);
+        for (; !ec && it != fs::recursive_directory_iterator(); it.increment(ec)) {
+            const fs::path& p = it->path();
+            bool image = ExtIs(p, ".dds") || ExtIs(p, ".png");
+            uint64_t key = image ? KeyInName(p.stem().wstring()) : 0;
+            if (key) files.emplace(key, p);
+        }
+        LOGR("texture pack: %zu images in %s (listed in %.0f ms)", files.size(), Utf8(dir).c_str(),
+             std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+        std::lock_guard l(g.lock);
+        if (list == g.pack_list) g.pack_found = std::move(files);
+    });
 }
 
 // DDS files
@@ -625,7 +645,7 @@ bool KnownForAi(const TextureDesc& d, uint64_t bytes, uint64_t key) {
     static const bool any = std::getenv("XBE_AI_ANY") != nullptr;
     if (!any && !std::binary_search(std::begin(kAiKnown), std::end(kAiKnown), bytes)) return false;
     std::lock_guard l(g.lock);
-    return !g.ai_keep.count(bytes) && !g.ai_keep.count(key);
+    return g.ai_listed && !g.ai_keep.count(bytes) && !g.ai_keep.count(key);
 }
 
 // the key a known texture's AI image goes by: its own key (palette and all) and the scale
@@ -881,28 +901,49 @@ void MakeAiImage(uint64_t key, Image src, uint32_t scale, fs::path path, uint32_
 }
 
 // textures\ai\<scale>x: the files made before, and the keys players asked to keep
+// mechassault-recomp patch (j, 2026-12-19): textures\ai\<scale>x is listed on the worker, never on the render thread.
+// Listing a folder (and making it) can wait on the disk: once 52 s on a live switch to AI 2x, and the game froze that
+// long; 3.4 s has been seen on the worker since. The console's textures show until the list is in, then every
+// texture asks for its AI image again (Invalidate)
 void ListAi(const fs::path& root) {
-    g.ai_files.clear();
-    std::error_code ec;
+    uint32_t list;
+    {
+        std::lock_guard l(g.lock);
+        g.ai_files.clear();
+        g.ai_keep.clear();
+        g.ai_listed = false;
+        list = ++g.ai_list;
+    }
     if (!g.set.ai) return;
     g.ai_dir = root / "ai" / (g.set.ai == 4 ? "4x" : "2x");
-    fs::create_directories(g.ai_dir, ec);
-    for (fs::directory_iterator it(g.ai_dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
-        const fs::path& p = it->path();
-        if (!ExtIs(p, ".dds")) continue;
-        if (uint64_t key = KeyInName(p.stem().wstring())) g.ai_files.insert(key);
-    }
-    std::unordered_set<uint64_t> keep(std::begin(kAiKeepOriginal), std::end(kAiKeepOriginal));
-    keep.erase(0);  // the list's placeholder, no key
-    std::ifstream list(root / "ai" / "keep-original.txt");
-    for (std::string line; std::getline(list, line);) {
-        uint64_t k = std::strtoull(line.c_str(), nullptr, 16);
-        if (k) keep.insert(k);
-    }
-    LOGR("ai textures: %ux, %zu made before in %s, %zu kept original", g.set.ai, g.ai_files.size(),
-         Utf8(g.ai_dir).c_str(), keep.size());
-    std::lock_guard l(g.lock);
-    g.ai_keep = std::move(keep);
+    Post([root, dir = g.ai_dir, scale = g.set.ai, list] {
+        auto t0 = Clock::now();
+        std::error_code ec;
+        fs::create_directories(dir, ec);
+        std::unordered_set<uint64_t> files;
+        for (fs::directory_iterator it(dir, ec); !ec && it != fs::directory_iterator(); it.increment(ec)) {
+            const fs::path& p = it->path();
+            if (!ExtIs(p, ".dds")) continue;
+            if (uint64_t key = KeyInName(p.stem().wstring())) files.insert(key);
+        }
+        std::unordered_set<uint64_t> keep(std::begin(kAiKeepOriginal), std::end(kAiKeepOriginal));
+        keep.erase(0);  // the list's placeholder, no key
+        std::ifstream in(root / "ai" / "keep-original.txt");
+        for (std::string line; std::getline(in, line);) {
+            uint64_t k = std::strtoull(line.c_str(), nullptr, 16);
+            if (k) keep.insert(k);
+        }
+        LOGR("ai textures: %ux, %zu made before in %s, %zu kept original (listed in %.0f ms)", scale, files.size(),
+             Utf8(dir).c_str(), keep.size(), std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
+        {
+            std::lock_guard l(g.lock);
+            if (list != g.ai_list) return;  // the scale changed again meanwhile
+            g.ai_files = std::move(files);
+            g.ai_keep = std::move(keep);
+            g.ai_listed = true;
+        }
+        Invalidate();
+    });
 }
 
 // the settings into g.set; false when none changed
@@ -935,6 +976,8 @@ bool LatchSettings() {
         g.files.clear();  // nothing from the old pack, also while the new folder is missing
         LOGR("texture pack: %s", now.pack.empty() ? "all of textures\\replacement" : now.pack.c_str());
         std::lock_guard l(g.lock);
+        g.pack_list++;  // a listing of the old folder still on the worker is dropped
+        g.pack_found.reset();
         g.revision++;
         g.asked.clear();
         g.loaded.clear();
@@ -1014,15 +1057,20 @@ void NoteFolderChange(Clock::time_point now) {
 }
 #endif
 
-// lists the pack once its folder is watched, then again once its files changed and settled; true when listed
+// lists the pack once its folder is watched, then again once its files changed and settled (on the worker); true
+// when a listing came in
 bool UpdatePackFiles() {
     Clock::time_point now = Clock::now();
     EnsureWatch();
     NoteFolderChange(now);
-    if (!g.changed || now - *g.changed < kSettle) return false;
-    g.changed.reset();
-    ListPack(g.pack_dir);
+    if (g.changed && now - *g.changed >= kSettle) {
+        g.changed.reset();
+        ListPack(g.pack_dir);
+    }
     std::lock_guard l(g.lock);
+    if (!g.pack_found) return false;
+    g.files = std::move(*g.pack_found);
+    g.pack_found.reset();
     g.revision++;
     g.asked.clear();
     g.loaded.clear();
@@ -1061,7 +1109,13 @@ bool IsProvided(uint64_t key) {
 }
 
 bool Update() {
+    Clock::time_point t0 = Clock::now();
+    uint32_t ai_was = g.set.ai;
     bool changed = LatchSettings();
+    // mechassault-recomp patch: how long the render thread spent on an AI textures switch (j asked, 2026-12-19)
+    if (g.set.ai != ai_was)
+        LOGR("ai textures: switched %ux -> %ux in %.1f ms", ai_was, g.set.ai,
+             std::chrono::duration<double, std::milli>(Clock::now() - t0).count());
     bool reloaded = g.set.replacing && UpdatePackFiles();
     // the provider's answers changed: the images made from them go, as after the pack's files changed
     reloaded |= ProviderChanged().exchange(false);
@@ -1109,12 +1163,14 @@ uint64_t Key(const TextureDesc& d, const FormatInfo& fi, const uint8_t* guest, c
             if (p(key, mine)) return key;
         }
         uint64_t ai_key = AiKey(key);
+        bool made;
         {
             std::lock_guard l(g.lock);
             if (g.ai_keys.count(ai_key)) return ai_key;
+            made = g.ai_files.count(ai_key) != 0;
         }
-        Image src = g.ai_files.count(ai_key) ? Image{} : DecodeRgba(d, guest, palette);
-        if (g.ai_files.count(ai_key) || !src.levels.empty()) {
+        Image src = made ? Image{} : DecodeRgba(d, guest, palette);
+        if (made || !src.levels.empty()) {
             std::lock_guard l(g.lock);
             g.ai_keys.insert(ai_key);
             g.ai_from[ai_key] = key;
