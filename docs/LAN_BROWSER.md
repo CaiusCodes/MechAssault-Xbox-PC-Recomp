@@ -14,10 +14,11 @@ Code: `src/game/lan_menu.cpp` (the additions), `src/game/online_menu.cpp` (the h
 |---|---|---|
 | Multiplayer > LAN / Virtual LAN | the profile screen every time | the profile screen the first time only; after that straight to the games list with the last profile used (per copy: `lan_profile.txt`, `lan_profile-N.txt` for `--instance N`, next to `settings.toml`) |
 | Games list, B | back to the Multiplayer menu | back to the profile screen ("Profile" / "Profil" / "Profil" on the B hint), where B again leaves for the Multiplayer menu: this is the native Change Profile |
-| Games list, Players column | `1/6` | `1/6  4 ms`: the game's ping, from this PC's last search to the host's answer, halved (the game's own one-way figure) |
+| Games list, Players column | `1/6` | `1/6  4 ms`: the game's ping, the round trip from this PC's last search to the host's answer |
 | Games list, X | nothing | searches again at once and clears the list (games come back as they answer) |
 | Games list, nothing found | "No games currently available." | "No games found yet. Still searching your networks. . ." (DE, FR too) |
 | Staging, the free line under Time Limit | blank | `2 / 6 players`, and for the host `2 / 6 players - you are the host` (DE, FR too) |
+| Staging, last column | blank (the team's name in a team game) | each other PC's players' ping, `4 ms` (after the team's name in a team game); this PC's own players none |
 
 The search still runs once a second and a game not heard from for 2 seconds still drops off the list: the recomp
 checks the game's own settings (lobby +0x5254 = 1000 ms, +0x5258 = 2000 ms) before touching them and changes neither.
@@ -46,6 +47,24 @@ it. The recomp times it in its own network layer instead (`xnet.cpp`): every sea
 an answer (0x2B, the search id at bytes 5-12, the echoed clock at 14-17, the session key at 70-77) that matches one
 of this copy's own searches gives the round trip. Only searches this copy sent count, so another copy's search on
 the same network cannot fake a ping. A game not heard from for 10 s has no ping; at most 32 games are kept.
+
+## Ping in Staging (2026-12-19)
+
+The game measures every other PC's round trip itself, with no help: once a second each PC sends each other PC an
+8-byte datagram on port 1000 (kind 1: its 16-bit millisecond clock, then the last clock it heard from that PC), and
+the other answers at once with that clock echoed; the answer's arrival less the echoed clock is the round trip
+(0x1D67AD), which the network layer (0x3B5948; peers at +0x128, 0x7C8 bytes each, address at +0x28) keeps per peer,
+the last 64 (the peer's +0x2C8: milliseconds as u16 at +0xD0 + 16 i, the next i at +0x4C8; 0x1D6D20). Nothing new is
+sent. Staging shows the mean of each peer's last 3.
+
+Staging's list is filled again every frame by 0x1C5980 with 0xA5BF0 per row: every lobby peer's playing controllers
+(the controller's +0x20 set and its slot +0x22 equal to the lobby peer's +6), sorted by slot, +0x71 and controller
+(0x1C40D0). The recomp makes the same walk once a second to pair each row with its lobby peer i; the lobby's peer
+layer (0x3C9BE8, the lobby's +0x24) holds the network peer of slot i at its +0x24 (this PC's own: -5). After each of
+Staging's updates the row's column 4 gets the ping (`4 ms`), only while the row's name is the walk's. The 'Player
+column (and its name) is too narrow for a name and a ping, so the ping goes in the last column; two players on one PC
+show the same ping. Tested with 2 and 4 copies, one sending everything 60 ms late (`XBE_NETSIM=60`): 4 ms between the
+others, 66 to 67 ms to and from the late one, on every copy (`scripts/lan_tests.py ... pings --count 4 --delay 60`).
 
 ## Most players
 

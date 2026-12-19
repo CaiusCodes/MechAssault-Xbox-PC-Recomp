@@ -15,13 +15,17 @@
 // to the host's answer: xdk/lan_ping.h); X searches again at once, the list cleared first (the game searches once a
 // second by itself and drops a game not heard from for 2 seconds); a plainer line while no game is found.
 // Staging (MAMenuNetLanLobby): its free line shows how many players are in ("3 / 8 players"), and on the host's own
-// screen that it is the host. Each is a [[hook]] in config/mechassault.toml or runs from one in online_menu.cpp.
+// screen that it is the host; each other PC's players show their ping in the last column ("12 ms"), the game's own
+// measure (StagingPings). Each is a [[hook]] in config/mechassault.toml or runs from one in online_menu.cpp.
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
+#include <algorithm>
+#include <chrono>
 #include <string>
+#include <vector>
 
 #include "app/app.h"
 #include "common/release.h"
@@ -58,6 +62,14 @@ constexpr uint32_t kLobby = 0x3B5F88;         // the lobby (CLobby): its game sl
 constexpr uint32_t kSlots = 0x3B5FC0, kSlotSize = 0x268, kSlotCount = 30, kSlotKey = 0x2C;
 constexpr uint32_t kLastSearch = 0x5250, kSearchEvery = 0x5254, kGameTimeout = 0x5258, kLastHeard = 0x525C;
 constexpr uint32_t kStagingLine = 306, kStagingPanel = 1000;
+// the lobby's peers (one per PC in the game) and the network layer's (d1Net) below it
+constexpr uint32_t kLobbyPeerCount = 0x3C9BF0;           // how many peer slots the lobby walks (0x1C5980)
+constexpr uint32_t kLobbyPeerIn = 0x1DF690;              // thiscall (lobby; i) -> a peer is in slot i
+constexpr uint32_t kLobbyPeer = 0x1DF6D0;                // thiscall (lobby; i) -> its record
+constexpr uint32_t kPeerLayer = 0x3C9BE8;                // the lobby's peer layer: how many slots at +8, peers at +0x24
+constexpr uint32_t kNet = 0x3B5948;                      // the network layer: its peers at +0x128, how many at +0x124
+constexpr uint32_t kNetPeers = 0x128, kNetPeerCount = 0x124, kNetPeerSize = 0x7C8, kNetPeerAddress = 0x28;
+constexpr uint32_t kNetPeerPings = 0x2C8;                // 64 round trips: ms (u16) at +0xD0 + 16 i, the next i at +0x4C8
 constexpr uint32_t kBackWord = 16;
 
 bool g_armed = false;  // the Multiplayer menu was up: the next profile screen may be skipped
@@ -266,6 +278,118 @@ void MechAssaultGamesListRow(X86Context& ctx, uint8_t*) {
     CallThis(ctx, R32(ctx.esi + 0x128), kSetCell, {ctx.edi, 2, WideOf(3 + int(i % 3), text)});
 }
 
+namespace {
+
+// Staging's players with their pings (2026-12-19, j: "make the lan and virtual LAN lobby display people's ping").
+//
+// The game measures every other PC's round trip itself: once a second each PC sends each other one an 8-byte
+// datagram (kind 1) carrying its 16-bit millisecond clock and the last clock it heard from it, and the other answers
+// at once with that clock back; the answer's arrival less the clock it carries is the round trip, which the network
+// layer keeps per peer, the last 64 of them (0x1D67AD -> 0x1D6D20: the peer's +0x2C8). Nothing new goes on the wire.
+//
+// Staging's list (MAMenuNetLanLobby's +0x164) is filled by 0x1C5980 with 0xA5BF0 for each row: every lobby peer's
+// controllers that play (the controller's +0x20 set and its slot +0x22 the peer's +6), sorted by slot, +0x71 and
+// controller (0x1C40D0); the row's name (column 1) is the controller's +0x26. The same walk here pairs each row with
+// its lobby peer, and the lobby peer with the network layer's (NetPeerOf; this PC's own has none, so its rows show no
+// ping).
+struct StagingRow {
+    uint32_t slot, b71, controller, lobby_peer;
+    std::u16string name;
+};
+
+// the network layer's peer of lobby peer i: the peer layer (0x3C9BE8, the lobby's +0x24) keeps one per lobby slot at
+// its +0x24 (this PC's own a special value, -5); one of the network layer's peers in use (an address at +0x28), or 0
+uint32_t NetPeerOf(uint32_t i) {
+    const uint32_t peers = R32(kNet + kNetPeers), count = R32(kNet + kNetPeerCount);
+    const uint32_t table = R32(kPeerLayer + 0x24);
+    if (!peers || !count || count > 64 || !table || i >= R32(kPeerLayer + 8) || !mem::IsCommitted(table + 4 * i + 3))
+        return 0;
+    const uint32_t v = R32(table + 4 * i);
+    if (v < peers || v >= peers + count * kNetPeerSize || (v - peers) % kNetPeerSize) return 0;
+    return R32(v + kNetPeerAddress) ? v : 0;
+}
+
+// a network peer's ping: the mean of its last 3 round trips (one a second), or -1 before the first
+int PingOf(uint32_t peer) {
+    if (!peer || !mem::IsCommitted(peer + kNetPeerPings + 0x4CC)) return -1;
+    const uint32_t pings = peer + kNetPeerPings;
+    const uint32_t next = R32(pings + 0x4C8) & 63;
+    int sum = 0, n = 0;
+    for (uint32_t k = 1; k <= 3; k++) {
+        const uint32_t ms = kernel::G<uint16_t>(pings + 0xD0 + 16 * ((next - k) & 63));
+        if (ms && ms < 10000) sum += int(ms), n++;
+    }
+    return n ? (sum + n / 2) / n : -1;
+}
+
+// each row's ping in its last column (4: empty, or the team's name in a team game; the 'Player column is too narrow
+// for a name and a ping). Staging fills its rows again every frame, so the cell is set again after each of its updates
+// (only while it holds the game's own text); the walk and the pings are taken once a second.
+void StagingPings(X86Context& ctx, uint32_t list) {
+    static uint64_t last = 0;
+    static uint32_t last_list = 0;
+    static std::vector<StagingRow> rows;
+    static std::vector<std::u16string> want;
+    static std::vector<int> logged;
+    const uint64_t now = uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                                       std::chrono::steady_clock::now().time_since_epoch())
+                                       .count());
+    if (list != last_list || now - last >= 1000) {
+        last = now;
+        last_list = list;
+        rows.clear();
+        const uint32_t count = R32(kLobbyPeerCount);  // the peer layer's +8
+        for (uint32_t i = 0; i < count && i < 64; i++) {
+            if ((CallThis(ctx, kLobby, kLobbyPeerIn, {i}) & 0xFF) == 0) continue;
+            const uint32_t rec = CallThis(ctx, kLobby, kLobbyPeer, {i});
+            if (!rec || !mem::IsCommitted(rec + 0x24) || !kernel::G<uint8_t>(rec + 5)) continue;
+            for (uint32_t c = 0; c < 4; c++) {
+                const uint32_t ctrl = R32(rec + 0x14 + 4 * c);
+                if (!ctrl || !mem::IsCommitted(ctrl + 0x74)) continue;
+                if (!kernel::G<uint8_t>(ctrl + 0x20) || kernel::G<uint8_t>(ctrl + 0x22) != kernel::G<uint8_t>(rec + 6))
+                    continue;
+                rows.push_back({kernel::G<uint8_t>(ctrl + 0x22), kernel::G<uint8_t>(ctrl + 0x71), c, i,
+                                ReadWide(ctrl + 0x26, 32)});
+            }
+        }
+        std::stable_sort(rows.begin(), rows.end(), [](const StagingRow& a, const StagingRow& b) {
+            if (a.slot != b.slot) return a.slot < b.slot;
+            if (a.b71 != b.b71) return a.b71 < b.b71;
+            return a.controller < b.controller;
+        });
+        want.assign(rows.size(), {});
+        logged.resize(rows.size(), -2);
+        for (size_t k = 0; k < rows.size(); k++) {
+            const int ms = PingOf(NetPeerOf(rows[k].lobby_peer));
+            if (ms < 0) continue;
+            char tail[24];
+            std::snprintf(tail, sizeof(tail), "%d ms", ms > 999 ? 999 : ms);
+            want[k] = FromUtf8(tail);
+            if (logged[k] != ms) {
+                logged[k] = ms;
+                LOG_FIRST(400, "lan menu: Staging row %zu (lobby peer %u): %d ms", k, rows[k].lobby_peer, ms);
+            }
+        }
+    }
+    const uint32_t b = R32(list + 0x94), e = R32(list + 0x98);
+    if (e < b || ((e - b) >> 5) != rows.size()) return;  // the list is not the walk's: leave it alone
+    for (size_t k = 0; k < rows.size(); k++) {
+        if (want[k].empty()) continue;
+        const uint32_t row = b + 32 * uint32_t(k);
+        const uint32_t cells = R32(row), cells_end = R32(row + 4);
+        if (!cells || cells_end < cells + 5 * 0x14) continue;
+        const uint32_t name = R32(cells + 0x14 + 4), last_cell = R32(cells + 4 * 0x14 + 4);
+        if (!name || ReadWide(name, 64) != rows[k].name) continue;  // not this player's row
+        const std::u16string shown = last_cell ? ReadWide(last_cell, 64) : std::u16string();
+        if (shown.size() >= want[k].size() && shown.compare(shown.size() - want[k].size(), want[k].size(), want[k]) == 0)
+            continue;  // set already
+        const std::u16string team = shown;  // the game's own text there
+        CallThis(ctx, list, kSetCell, {uint32_t(k), 4, WideOf(4, team.empty() ? want[k] : team + u"  " + want[k])});
+    }
+}
+
+}  // namespace
+
 namespace mechassault {
 
 // Staging, after its update ran (from MechAssaultStagingFrame): the free line shows the players, while the screen is
@@ -283,6 +407,7 @@ void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next) {
     if (!list || !mem::IsCommitted(list + 0x98)) return;
     const uint32_t b = R32(list + 0x94), e = R32(list + 0x98);
     const uint32_t players = e > b ? (e - b) >> 5 : 0;
+    StagingPings(ctx, list);
     const int most = xnet::LanGameMaxPlayers();  // the game's own most players, as its announcement says
     const bool host = online::HostingNow();
     char line[128];

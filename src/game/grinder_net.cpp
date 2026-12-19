@@ -54,8 +54,23 @@ bool MechAssaultGrinderAiGuard(X86Context& ctx, uint8_t*) {
 // sending each enemy after its first update and the other PCs saw them stand still. In a networked Grinder a state
 // for an object this PC runs (ebp; neither a puppet, 0x10000, nor another PC's, 0x20000) is left alone (on_true
 // 0x1CF6F1 leaves the handler)
+//
+// (2026-12-19, every game) The handler then reads the object's scene node (0xF1950: +0xA0) without a check (0x1CF441):
+// a state for an object without one (a forged message naming any object by its id: the one crash of a 1-hour fuzz run
+// after the per-message checks) left the game. Such a state is dropped here too, as one for an object the handler
+// doesn't find is; nothing between here and there gives the object a node, and a real game sends none, or the Xbox
+// would stop as well.
 bool MechAssaultGrinderOwnState(X86Context& ctx, uint8_t*) {
-    if (!ctx.ebp || (kernel::R32(ctx.ebp + 4) & 0x30000)) return false;
+    if (!ctx.ebp) return false;
+    if (kernel::R32(ctx.ebp + 0xA0) == 0) {
+        static int logged = 0;
+        if (logged < 5) {
+            logged++;
+            LOGW("net: a state message for an object without a scene node (vtable %08X): dropped", kernel::R32(ctx.ebp));
+        }
+        return true;
+    }
+    if (kernel::R32(ctx.ebp + 4) & 0x30000) return false;
     return mechassault::GrinderNetGame();
 }
 

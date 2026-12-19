@@ -14,7 +14,7 @@ The first time you pick **LAN / VIRTUAL LAN**, the game asks for your profile, a
 
 In the games list:
 
-- each game shows its players, the most it takes and its ping, such as `2/6  4 ms`;
+- each game shows its players, the most it takes and its ping, such as `2/6  4 ms`, and Staging each player's ping;
 - **X** (keyboard **1**) searches again at once and clears the list; games come back as soon as they answer;
 - **Y** (keyboard **2**) hosts a new game, **A** joins the game under the cursor.
 

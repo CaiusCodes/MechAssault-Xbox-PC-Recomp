@@ -3,7 +3,8 @@
 # --instance 3, 4, ... (127.0.0.N, the one-PC System Link of xnet.cpp); instance 0 is a copy on the real adapters.
 #
 #   python scripts/lan_tests.py <test folder (absolute)> <out folder> <test> [options]
-# tests: destruction (2 copies, a Destruction match), grinder4 (4 copies, a Grinder game), menu (the Multiplayer menu)
+# tests: destruction (2 copies, a Destruction match), grinder4 (4 copies, a Grinder game), menu (the Multiplayer menu),
+# pings (--count copies in a Staging, the last with --delay ms on all it sends: each copy's pings, screenshots)
 import argparse
 import os
 import re
@@ -413,6 +414,55 @@ def local2join(args, run):
     return ok
 
 
+PING = re.compile(r"lan menu: Staging row (\d+) \(lobby peer (\d+)\): (-?\d+) ms")
+
+
+def pings(args, run):
+    """--count copies (2 to 4) in one Staging, the last with XBE_NETSIM=--delay (each datagram it sends held that
+    long): every copy's rows get their pings; screenshots of the games list (with its ping) and of each Staging."""
+    n = max(2, min(4, args.count))
+    insts = [args.inst_a, args.inst_b, args.inst_a + 2, args.inst_b + 2][:n]
+    copies = []
+    for i, k in enumerate(insts):
+        env = dict(EXTRA)
+        if i == n - 1 and args.delay:
+            env["XBE_NETSIM"] = str(args.delay)
+        copies.append(Copy(args.root, k, f"p{i + 1}", exe=args.exe, env=env))
+    host, joiners = copies[0], copies[1:]
+    ok = False
+    try:
+        for c in copies:
+            c.start()
+            time.sleep(1.0)
+        for c in copies:
+            T.to_lan(c, run)
+        time.sleep(1.0)
+        host_new_game(host, run, rights=1)
+        time.sleep(5.0)
+        run.shot(joiners[-1], "pings_games_list")
+        for j in joiners:
+            join_listed(j, run)
+            run.say(f"{j.name} in the host's Staging")
+        time.sleep(args.play)
+        for c in copies:
+            run.shot(c, f"pings_staging_{c.name}")
+        ok = True
+        for c in copies:
+            c.read()
+            last = {}
+            for l in c.lines:
+                m = PING.search(l)
+                if m:
+                    last[int(m.group(1))] = int(m.group(3))
+            run.say(f"{c.name}: rows' pings {last}")
+            ok = ok and any(v >= 0 for v in last.values())
+        ok = report_drops(run, copies) and ok
+    finally:
+        for c in copies:
+            c.stop()
+    return ok
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("root")
@@ -424,6 +474,7 @@ def main():
     ap.add_argument("--play", type=int, default=30)
     ap.add_argument("--count", type=int, default=1)
     ap.add_argument("--rights", type=int, default=1, help="destruction: the game type, Rights from the first")
+    ap.add_argument("--delay", type=int, default=0, help="pings: XBE_NETSIM delay (ms) for the last copy")
     ap.add_argument("--netlog", default=None, help="XBE_NETLOG for every copy (2: datagram bytes)")
     args = ap.parse_args()
     run = T.Run(args.out)
