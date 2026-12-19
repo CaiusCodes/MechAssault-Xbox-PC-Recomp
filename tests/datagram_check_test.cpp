@@ -280,7 +280,7 @@ int main() {
         }
         return b;
     };
-    // a game's settings: 76 bytes, then 12 settings: two texts, numbers, one block of bytes
+    // a game's settings: 76 bytes, then the game's 12 settings: texts 1, 2 and 9, numbers the rest
     auto Settings = [&](uint32_t first_id = 0x100001, Bytes first = {}, bool own = false) {
         Bytes b(76, 0x00);
         auto text = [&](uint32_t id, const std::string& s) {
@@ -291,9 +291,9 @@ int main() {
         if (!own) text(first_id, "Host");
         else U32(b, first_id), b.insert(b.end(), first.begin(), first.end());
         text(0x100002, "\\Folder\\Map.ext");
-        for (uint32_t id = 3; id <= 10; id++) U32(b, id), b.push_back(uint8_t(id * 2));
-        U32(b, 0x20000B), U32(b, 3), b.insert(b.end(), {7, 8, 9});
-        U32(b, 0xF0000C);
+        for (uint32_t id = 3; id <= 8; id++) U32(b, id), b.push_back(uint8_t(id * 2));
+        text(0x100009, "Map");
+        for (uint32_t id = 10; id <= 12; id++) U32(b, id), b.push_back(uint8_t(id * 2));
         return b;
     };
 
@@ -473,12 +473,25 @@ int main() {
     CHECK(!GameOk(Type43(0x100001, {3, 0, 0, 0, 'a', 0, 0})));         // odd
     CHECK(!GameOk(Type43(0x100001, {0, 0, 0, 0})));                    // nothing
     CHECK(!GameOk(Type43(0x100001, {0xFF, 0xFF, 0xFF, 0x7F, 0, 0})));  // past the end
-    CHECK(!GameOk(Type43(0x200001, {0xF0, 0xFF, 0xFF, 0xFF, 0})));
-    CHECK(GameOk(Type43(0x200001, {0, 0, 0, 0})));
-    CHECK(GameOk(Type43(0xF00001, {})));
-    CHECK(GameOk(Type43(0x000001, {0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01})));  // 10 bytes
-    CHECK(!GameOk(Type43(0x000001, {0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01})));
+    CHECK(!GameOk(Type43(0x200001, {0, 0, 0, 0})));  // bytes: no definition is
+    CHECK(!GameOk(Type43(0xF00001, {})));
     for (uint32_t kind = 3; kind < 15; kind++) CHECK(!GameOk(Type43(kind << 20 | 1, {0, 0, 0, 0})));
+    // each setting names one of the game's 12 definitions (low 16 bits less 1), of that definition's kind
+    for (uint32_t low : {0u, 13u, 14u, 0x100u, 0xFFFFu}) CHECK(!GameOk(Type43(0x100000 | low, {4, 0, 0, 0, 'a', 0, 0, 0})));
+    CHECK(GameOk(Type43(0x100009, {4, 0, 0, 0, 'a', 0, 0, 0})));   // the third text
+    CHECK(!GameOk(Type43(0x000001, {0x05})));                        // the host's name as a number
+    CHECK(!GameOk(Type43(0x100003, {4, 0, 0, 0, 'a', 0, 0, 0})));   // a number as a text
+    CHECK(GameOk(Type43(0x100003 & 0xFFFF, {0x05})));
+    CHECK(!GameOk(Type43(0x10000D, {4, 0, 0, 0, 'a', 0, 0, 0})));
+    CHECK(GameOk(Type43(0x000003, {0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01})));  // 10 bytes
+    CHECK(!GameOk(Type43(0x000003, {0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x80, 0x01})));
+    {
+        Bytes longest = {64, 0, 0, 0}, over = {66, 0, 0, 0};  // the host's name: 0x20 characters with the terminator
+        longest.insert(longest.end(), 62, 'a'), longest.insert(longest.end(), {0, 0});
+        over.insert(over.end(), 64, 'a'), over.insert(over.end(), {0, 0});
+        CHECK(GameOk(Type43(0x100001, longest)));
+        CHECK(!GameOk(Type43(0x100001, over)));
+    }
     // type 34 with a negative first number has nothing more
     CHECK(GameOk(Pack({{34, 0xFF, 0xFF, 0xFF, 0xFF}})));
     CHECK(!GameOk(Pack({{34, 0xFF, 0xFF, 0xFF, 0x7F}})));

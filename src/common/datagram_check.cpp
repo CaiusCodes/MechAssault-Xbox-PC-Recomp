@@ -218,34 +218,41 @@ bool PeerOk(Reader& r) {
 
 // a game's settings (class vtable 0x339A5C, read by sub_001E4440): four numbers, 36 + 8 + 16 bytes, then the
 // game's 12 settings (its count, sub_001C3A80), each an id whose bits 20 to 23 say what follows: 0 a number (7 bits a
-// byte, the top bit set on all but the last, sub_001DBA20; 64 bits take 10 bytes at most), 1 a text and 2 bytes (each
-// a 32-bit length, which the game allocates, then the bytes), 15 nothing. Any other kind reads on into the last
-// setting's memory, so it is refused, and a text is a wide string the game later reads to its terminator, so it must
-// end with one (the host's name, the mission's file and name in every capture).
+// byte, the top bit set on all but the last, sub_001DBA20; 64 bits take 10 bytes at most), 1 a text (a 32-bit length,
+// which the game allocates, then the bytes).
+//
+// (2026-12-19) The game then takes each setting's definition from its low 16 bits less 1 (sub_001E4740) out of its
+// own table of 12 (0x3B5828, filled by sub_00256820 at startup: kind, name, most characters), which stops the game
+// past its end (sub_001C3A40, d1Net.cpp line 464, "invalid definition": the last 3 stops of a 1-hour fuzz run), and
+// reads the value the way the definition's kind says, so a setting must name one of the 12 and be of its kind: a
+// number read as a text would be taken for a pointer. A text is a wide string the game reads to its terminator, so it
+// must end with one, within its definition's most characters (the host's name, the mission's file and name in every
+// capture).
+struct Setting {
+    uint32_t kind, most;  // kind as in the id's bits 20 to 23; a text's most characters, its terminator included
+};
+constexpr Setting kSettings[12] = {
+    {0x100000, 0x20},  {0x100000, 0x104}, {0, 8}, {0, 8}, {0, 8}, {0, 8},
+    {0, 8},            {0, 8},            {0x100000, 0x104}, {0, 8}, {0, 8}, {0, 8},
+};
+
 bool SettingsOk(Reader& r) {
     if (!r.Skip(16 + 36 + 8 + 16)) return false;
     for (int i = 0; i < 12; i++) {
         uint32_t id = 0, length = 0;
         int b = 0x80;
         if (!r.U32(id)) return false;
-        switch (id & 0xF00000) {
-            case 0x000000:
-                for (int k = 0; b & 0x80; k++)
-                    if (k == 10 || !r.U8(b)) return false;
-                break;
-            case 0x100000:
-                if (!r.U32(length) || length < 2 || length % 2 || length > uint32_t(r.end - r.at)) return false;
-                if (r.d[r.at + length - 1] || r.d[r.at + length - 2]) return false;
-                r.at += int(length);
-                break;
-            case 0x200000:
-                if (!r.U32(length) || length > uint32_t(r.end - r.at)) return false;
-                r.at += int(length);
-                break;
-            case 0xF00000:
-                break;
-            default:
+        const uint32_t which = (id & 0xFFFF) - 1;  // wraps past the table for 0
+        if (which >= 12 || (id & 0xF00000) != kSettings[which].kind) return false;
+        if (kSettings[which].kind == 0) {
+            for (int k = 0; b & 0x80; k++)
+                if (k == 10 || !r.U8(b)) return false;
+        } else {
+            if (!r.U32(length) || length < 2 || length % 2 || length > 2 * kSettings[which].most ||
+                length > uint32_t(r.end - r.at))
                 return false;
+            if (r.d[r.at + length - 1] || r.d[r.at + length - 2]) return false;
+            r.at += int(length);
         }
     }
     return true;
