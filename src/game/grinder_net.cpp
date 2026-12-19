@@ -17,6 +17,7 @@
 #include "core/input.h"
 #include "core/log.h"
 #include "cpu/x86_context.h"
+#include "cpu/x86_ops.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -308,5 +309,60 @@ void GrinderCensus(uint32_t clock_ms) {
     }
     LOGR("holders %u peers %u mode %u ms %u:%s", (h1 - h0) / 4, kernel::R32(0x3C9BF0), kernel::R32(session + 0x35C),
          clock_ms, line.c_str());
+}
+}  // namespace mechassault
+
+namespace dispatch {
+uint32_t HostThunk(X86Func* fn);  // cpu/dispatch.cpp: a guest address that calls host code
+X86Func* Find(uint32_t guest);
+}
+
+namespace {
+
+// (2026-12-19) the message handler 0x1C9BE0 (handler table entry 6, 0x377078) takes the object its message names by
+// id (+0x1C, the game's object table: 0xD4B80 ->+0xA8, 0x6D5E0) and then sets that object's +0x84 (0x18EE20) and
+// more without checking it was found: a message naming an object this PC doesn't have (a forged one: the one stop of a
+// 1-hour fuzz run after the checks above) wrote through a null pointer. The table entry is pointed at this guard,
+// which runs the game's handler only when the object is there and otherwise drops the message (thiscall, one argument:
+// the message; the handler always returns 0). Which objects exist is only known here, on the game's own thread, not
+// where datagrams arrive.
+constexpr uint32_t kHandler6 = 0x1C9BE0, kHandler6Entry = 0x377078;
+
+void Handler6Guard(X86Context& ctx, uint8_t* base) {
+    const uint32_t msg = kernel::R32(ctx.esp + 4);
+    const uint32_t ecx = ctx.ecx, edx = ctx.edx;
+    const uint32_t world = kernel::CallGuest(ctx, 0xD4B80, {});
+    uint32_t object = 0;
+    if (world && mem::IsCommitted(world + 0xAC) && kernel::R32(world + 0xA8) && mem::IsCommitted(msg + 0x2C)) {
+        ctx.ecx = kernel::R32(world + 0xA8);
+        object = kernel::CallGuest(ctx, 0x6D5E0, {kernel::R32(msg + 0x1C), 1});
+    }
+    ctx.ecx = ecx;
+    ctx.edx = edx;
+    if (!object) {
+        static int logged = 0;
+        if (logged < 5) {
+            logged++;
+            LOGW("net: a message (handler %08X) for object %08X, which this PC doesn't have: dropped", kHandler6,
+                 mem::IsCommitted(msg + 0x20) ? kernel::R32(msg + 0x1C) : 0);
+        }
+        kernel::Return(ctx, 0, 1);
+        return;
+    }
+    X86Func* f = dispatch::Find(kHandler6);
+    X86_CALL_IN(kernel::R32(ctx.esp));
+    f(ctx, base);
+    X86_CALL_OUT();
+}
+
+}  // namespace
+
+namespace mechassault {
+// the guards above that sit in the game's message handler table, put in place once (from Staging, which every
+// networked game passes through before its first in-game message)
+void NetHandlerGuards() {
+    if (kernel::R32(kHandler6Entry) != kHandler6 || !dispatch::Find(kHandler6)) return;
+    kernel::W32(kHandler6Entry, dispatch::HostThunk(&Handler6Guard));
+    LOGI("net: message handler %08X guarded (an object it names must exist)", kHandler6);
 }
 }  // namespace mechassault

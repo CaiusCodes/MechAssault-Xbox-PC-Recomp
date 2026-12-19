@@ -44,6 +44,7 @@ void LanProfileChosen(X86Context& ctx);
 void LanGamesListFrame(X86Context& ctx, uint32_t self);
 bool LanStatusText(X86Context& ctx);
 void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next);
+void NetHandlerGuards();  // grinder_net.cpp
 void TypingFrame();       // src/common/keyboard_pad.cpp: the game's keyboard takes typed keys this frame
 std::string TakeTyped();  // and what was typed since: A-Z 0-9, '\b' Backspace, '\r' Enter, '\x7f' Delete, '\x16' paste
 std::string TakePasted();  // a paste's text (printable ASCII)
@@ -1114,6 +1115,7 @@ void StagingBoxTest(X86Context& ctx, uint32_t self) {
 bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
     static bool inside = false;
     if (inside) return false;
+    mechassault::NetHandlerGuards();
     const uint32_t self = ctx.ecx;
     if (!Active()) {
         LanStagingFrame();
