@@ -35,6 +35,10 @@ bool InPlay();  // src/game/campaign.cpp: a mission is being played (not a menu 
 int PromptUnderCursor();  // src/game/prompts.cpp: the control whose button prompt is under the cursor, -1 none
 int MenuHover();          // src/game/prompts.cpp: publishes the cursor for the menus
 bool StickUpLooksUp(int port);  // src/game/invert_y.cpp: the game's Invert Y Axis is Off
+// src/game/staging_mouse.cpp: Staging's 'Mech (0) or Skin (1) cell of this PC's player under the cursor (-1 none),
+// and a click on it, which cycles it
+int StagingCellUnderCursor();
+void StagingCellClicked(int cell);
 int MenuArrow();          // src/game/prompts.cpp: the arrow under the cursor: a setting's side (-1, 1), a list's (-2, 2)
 }
 
@@ -450,19 +454,26 @@ void KeyboardPad(int port, input::Pad& pad) {
     // analog: A B X Y black white left trigger right trigger
     for (int i = 0; i < 8; i++)
         if (Held(kA + i)) pad.analog[i] = 0xFF;
-    // a click on a button prompt (the 2 of "2 'Mech Stats") presses that button; anywhere else it is A
+    // a click on a button prompt (the 2 of "2 'Mech Stats") presses that button; on the player's 'Mech or Skin in
+    // Staging it cycles them (src/game/staging_mouse.cpp, j 2026-12-20) and presses nothing; anywhere else it is A
+    constexpr int kClickTaken = -2;
     static int clicked = -1;
     static bool was_down = false;
     bool down = Down(VK_LBUTTON);
     if (g_menu && down && !was_down) {
         clicked = PromptUnderCursor();
         if (clicked < 0)
+            if (int cell = StagingCellUnderCursor(); cell >= 0) {
+                StagingCellClicked(cell);
+                clicked = kClickTaken;
+            }
+        if (clicked == -1)
             if (int arrow = MenuArrow())  // a setting's << or >> steps it; a list's arrow above or below scrolls it
                 clicked = arrow == -1 ? kDLeft : arrow == 1 ? kDRight : arrow < 0 ? kDUp : kDDown;
     }
     if (!down) clicked = -1;
     was_down = down;
-    if (g_menu && down) {
+    if (g_menu && down && clicked != kClickTaken) {
         if (clicked == kDUp || clicked == kDDown) pad.buttons |= uint16_t(clicked == kDUp ? 1u : 2u);
         else if (clicked == kDLeft || clicked == kDRight) pad.buttons |= uint16_t(1u << (2 + clicked - kDLeft));
         else if (clicked == kStart || clicked == kBack) pad.buttons |= uint16_t(1u << (4 + clicked - kStart));

@@ -44,6 +44,7 @@ void LanProfileChosen(X86Context& ctx);
 void LanGamesListFrame(X86Context& ctx, uint32_t self);
 bool LanStatusText(X86Context& ctx);
 void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next);
+void StagingMouse(X86Context& ctx, uint32_t self, uint32_t next);  // src/game/staging_mouse.cpp
 void NetHandlerGuards();  // grinder_net.cpp
 void TypingFrame();       // src/common/keyboard_pad.cpp: the game's keyboard takes typed keys this frame
 std::string TakeTyped();  // and what was typed since: A-Z 0-9, '\b' Backspace, '\r' Enter, '\x7f' Delete, '\x16' paste
@@ -1123,6 +1124,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
         const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
         inside = false;
         mechassault::LanStagingAfter(ctx, self, r);
+        mechassault::StagingMouse(ctx, self, r);  // the mouse on 'Mech and Skin (j 2026-12-20)
         ctx.eax = r;
         return true;
     }
@@ -1135,6 +1137,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
         inside = true;
         const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
         inside = false;
+        mechassault::StagingMouse(ctx, self, r);
         const uint32_t tree = R32(self + 0x50);
         if (r == 0 && tree && !kernel::G<uint8_t>(self + 0x160))
             SetText(ctx, CallThis(ctx, tree, kFindWidget, {kStagingLine}), Wide(2, CodeLabel() + g_typed));
@@ -1144,6 +1147,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
     inside = true;
     const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
     inside = false;
+    mechassault::StagingMouse(ctx, self, r);
     const uint32_t tree = R32(self + 0x50);
     if (r == 0 && tree && !kernel::G<uint8_t>(self + 0x160)) {  // staying, and not leaving
         const std::string code = online::HostCode();
