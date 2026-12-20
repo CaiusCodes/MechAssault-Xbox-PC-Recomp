@@ -154,7 +154,7 @@ Releases contain no game code: each player's PC builds it from their own copy on
 - [XbSymbolDatabase](https://github.com/Cxbx-Reloaded/XbSymbolDatabase) by the Cxbx-Reloaded team – Xbox library symbol data.
 - [LLVM](https://llvm.org) – Builds the game on your PC.
 - [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) and [vkd3d](https://gitlab.winehq.org/wine/vkd3d) – DirectX 12 on Vulkan for the Linux version.
-- [SDL3](https://www.libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui), [toml++](https://github.com/marzer/tomlplusplus), [Zydis](https://github.com/zyantific/zydis) and [SMAA](https://github.com/iryoku/smaa).
+- [SDL3](https://www.libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui), [toml++](https://github.com/marzer/tomlplusplus), [Zydis](https://github.com/zyantific/zydis), [SMAA](https://github.com/iryoku/smaa), [ncnn](https://github.com/Tencent/ncnn) (with glslang), [stb_dxt](https://github.com/nothings/stb) and Kim2091's [PBRify_UpscalerSPANV4](https://github.com/Kim2091/PBRify_Remix) (CC0), the optional AI texture upscaler.
 - AMD FidelityFX Super Resolution 1 – Upscaling algorithm.
 
 The port's own code is released under [The Unlicense](LICENSE). The SDK and third-party components keep their own licences: see [sdk/LICENSE](sdk/LICENSE), [sdk/THIRD_PARTY.txt](sdk/THIRD_PARTY.txt) and the `licenses` folder in the release.

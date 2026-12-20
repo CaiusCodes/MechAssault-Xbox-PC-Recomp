@@ -145,7 +145,7 @@ function(add_xbe_image target xbe config partitions game_dir)
         target_compile_definitions(${target} PRIVATE XBE_GAME_CODE_SO=1)
         add_dependencies(${target} ${target}_compiler)
     endif()
-    target_link_libraries(${target} PRIVATE ${code} ${target}_hlsl tomlplusplus::tomlplusplus SDL3::SDL3-static
+    target_link_libraries(${target} PRIVATE ${code} ${target}_hlsl tomlplusplus::tomlplusplus SDL3::SDL3-static ncnn
                           ${VKD3D_PROTON_D3D12} dl pthread)
     # the runtime's symbols for the game code's library and for backtraces
     target_link_options(${target} PRIVATE -rdynamic -fuse-ld=lld -Wl,--no-dependent-libraries)  # #pragma comment(lib) is for Windows
