@@ -60,7 +60,7 @@ fs::path PickFolder(void* owner) {
         d->SetOptions(opts | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST);
         d->SetTitle(L"Choose the folder with your downloaded content (TDATA\\4D530017, $C or one pack)");
         std::error_code ec;
-        fs::path dlc = ExeDir() / "dlc";
+        fs::path dlc = PackageDir() / "dlc";  // mechassault-recomp patch: PackageDir
         IShellItem* start = nullptr;
         if (fs::is_directory(dlc, ec) &&
             SUCCEEDED(SHCreateItemFromParsingName(dlc.c_str(), nullptr, IID_PPV_ARGS(&start)))) {
@@ -104,7 +104,7 @@ void Run(fs::path source, fs::path content, void* owner) {
         }
 #else
         // no folder picker here (Steam Deck's Game Mode): the dlc folder beside the executable
-        source = ExeDir() / "dlc";
+        source = PackageDir() / "dlc";  // mechassault-recomp patch: PackageDir
         std::error_code ec;
         if (!fs::is_directory(source, ec) || fs::is_empty(source, ec)) {
             fs::create_directories(source, ec);

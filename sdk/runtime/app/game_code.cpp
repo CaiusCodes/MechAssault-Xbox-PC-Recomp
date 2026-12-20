@@ -90,6 +90,17 @@ int64_t NowMs() {
 
 fs::path CompilerDir() { return Paths().runtime / "compiler"; }  // breakdown-recomp patch: Paths()
 
+// mechassault-recomp patch: the program of a second release in the package (app.h, PackageDir; XBE_RELEASE_DIR, its
+// folder's name, set by its build) keeps what is its own in that folder: its configs (compiler\config\<release>),
+// its import library (compiler\<release>), its work folder and its DLL (beside it, runtime\<release>). The compiler
+// itself and the headers are shared. A development build has its own compiler folder: no subfolder there.
+fs::path InRelease(const fs::path& dir) {
+#ifdef XBE_RELEASE_DIR
+    if (Paths().portable) return dir / XBE_RELEASE_DIR;
+#endif
+    return dir;
+}
+
 // the config in compiler\config whose [xbe] path is this xbe; an included one has no path
 // mechassault-recomp patch: entry gets the config that includes it, if any (main.toml includes game.toml and the
 // title's hand-checked symbols and hooks; building from game.toml alone left those out, so the player's DLL differed
@@ -97,7 +108,8 @@ fs::path CompilerDir() { return Paths().runtime / "compiler"; }  // breakdown-re
 fs::path ConfigFor(const std::string& xbe, fs::path* entry = nullptr) {
     std::error_code ec;
     std::vector<std::pair<fs::path, toml::table>> configs;
-    for (auto& e : fs::directory_iterator(CompilerDir() / "config", ec)) {
+    for (auto& e : fs::directory_iterator(InRelease(CompilerDir() / "config"), ec)) {
+        if (!e.is_regular_file(ec)) continue;  // mechassault-recomp patch: another release's folder
         try {
             configs.push_back({e.path(), toml::parse_file(e.path().string())});
         } catch (const toml::parse_error&) {
@@ -131,8 +143,8 @@ std::vector<Image> Images() {
     return images;
 }
 
-fs::path WorkDir(const Image& image) { return CompilerDir() / "work" / image.exe; }
-fs::path CodeDll(const Image& image) { return Paths().runtime / (image.exe + L".dll"); }
+fs::path WorkDir(const Image& image) { return InRelease(CompilerDir() / "work") / image.exe; }
+fs::path CodeDll(const Image& image) { return InRelease(Paths().runtime) / (image.exe + L".dll"); }
 fs::path StampFile(const Image& image) { return WorkDir(image) / "built.txt"; }
 std::wstring Quote(const fs::path& path) { return L"\"" + path.wstring() + L"\""; }
 fs::path CompileLog() { return Paths().logs / "compile.log"; }
@@ -407,7 +419,7 @@ bool Link(const Target& target, Processes& run) {
     fs::path work = WorkDir(image);
     std::wstring command = Quote(CompilerDir() / "lld-link.exe") + L" " + kLinkFlags + L" /def:exports.def";
     command += L" /implib:code.lib /out:" + Quote(CodeDll(image));
-    command += L" " + Quote(CompilerDir() / (image.exe + L".lib")) + L" x86_func_mapping.obj";
+    command += L" " + Quote(InRelease(CompilerDir()) / (image.exe + L".lib")) + L" x86_func_mapping.obj";
     for (uint32_t i = 0; i < PartitionCount(image); i++) command += L" x86_recomp." + std::to_wstring(i) + L".obj";
     std::wstring dll = CodeDll(image).filename().wstring();
     std::vector<HANDLE> process{run.Start(command, work)};

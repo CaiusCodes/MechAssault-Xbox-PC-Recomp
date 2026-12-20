@@ -31,6 +31,7 @@ void MouseMenu();
 extern bool g_mouse_aim;
 extern uint32_t g_mouse_sensitivity;
 const gameimport::Profile& Profile();  // src/common/profile.cpp
+const wchar_t* ReleaseProgram(const std::vector<uint8_t>& xbe);
 extern bool g_mouse_invert_y;
 extern bool g_stick_up_looks_up;  // src/common/mouse_aim.cpp
 extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
@@ -161,7 +162,7 @@ void GamePage() {
         app::Save();
     }
     app::Hint("Text and speech, from the next time the game starts.");
-    DlcRow();
+    if (mechassault::Rev1()) DlcRow();  // the original 2002 release has no downloadable content (issue #11)
 }
 
 // j 2026-12-11: the campaign unlock and any 'Mech on a page of their own; j 2026-12-12: five more, and no cheat in a
@@ -178,9 +179,13 @@ void CheatsPage() {
     app::Hint("Every mission and movie in the campaign's Select Mission, from the next visit to it. It is saved in your "
               "profile as you play on.");
     app::Row("Any 'Mech in missions");
+    const bool rev1 = mechassault::Rev1();  // src/game/any_mech.cpp: Rev 1 only
+    if (!rev1) ImGui::BeginDisabled();
     if (app::Toggle("##anymech", mechassault::g_any_mech)) app::Save();
-    app::Hint("Select 'Mech before a mission offers every 'Mech, after the mission's own, from the next time it opens. "
-              "One from outside the mission wears its multiplayer colours and loads a little longer.");
+    if (!rev1) ImGui::EndDisabled();
+    app::Hint(rev1 ? "Select 'Mech before a mission offers every 'Mech, after the mission's own, from the next time it "
+                     "opens. One from outside the mission wears its multiplayer colours and loads a little longer."
+                   : "Needs MechAssault Rev 1 (the 2003 reissue): your copy is the original 2002 release.");
     app::Row("Infinite health");
     if (app::Toggle("##health", mechassault::g_infinite_health)) app::Save();
     app::Hint("Your 'Mech takes no damage. Campaign missions only, never in multiplayer.");
@@ -296,4 +301,7 @@ const app::GameInfo app::kGame = {
     .make_search = mechassault::MakeSearch,
     .answer_search = mechassault::AnswerSearch,
     .online_build = 1,  // raise with each release that fixes a network hole (online/signal MIN_BUILD)
+    // the original 2002 release's own program in the package (issue #11; src/common/profile.cpp)
+    .release_exe = mechassault::ReleaseProgram,
+    .other_exes = {L"resources\\runtime\\2002\\MechAssault.exe"},
 };

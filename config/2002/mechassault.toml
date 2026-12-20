@@ -152,3 +152,77 @@ call = "MechAssaultWholeMs"
 [[hook]]
 at = 0xF35B9
 call = "MechAssaultJetKick"
+
+# mechassault-recomp: the hooks added for Rev 1 since, placed in this release by code matching from Rev 1
+# (scripts/rev1/to2002.py) and each checked instruction by instruction against Rev 1's (2026-12-17). Left out, Rev 1
+# only: Any 'Mech in the campaign (any_mech.cpp), Online Play's screens (online_menu.cpp), the network cleanup
+# (net_cleanup.cpp) and Grinder over the network (grinder_net.cpp): this release plays single player and Local
+# split screen only.
+
+# The game's debug output (src/game/debug_output.cpp): the target of its OutputDebugString import [0x33D910] (Rev 1
+# 0x28D40, [0x3634E8]); its one caller, the debug printf at 0x27A80, the same code
+[[hook]]
+at = 0x27AC0
+call = "MechAssaultDebugOutput"
+on_true = "ret"
+
+# Menu items take the highlight as soon as the mouse is on them (src/game/menu_hover.cpp): the menu text widget's draw
+# (Rev 1 0x8F5A0; its first 0xE0 bytes the same, the widget's fields as there), and the game's select (Rev 1 0x6A2A0)
+[[hook]]
+at = 0x8CF50
+call = "MechAssaultMenuItemDrawn"
+
+[[hook]]
+at = 0x68CE0
+call = "MechAssaultMenuSelect"
+
+# The left stick in the menus (src/game/menu_stick.cpp): the end of the stick-to-menu-direction pass (0x1CAC0, Rev 1
+# 0x1DA30, every instruction the same, its tables 0x29040 lower)
+[[hook]]
+at = 0x1CB81
+call = "MechAssaultMenuStick"
+
+# The leg turn (0xF37C0, Rev 1 0xFF3B0: the same but for the 'Mech's flags at +0x8AC, Rev 1 +0x8B0) (src/game/twist_snap.cpp)
+[[hook]]
+at = 0xF3961
+call = "MechAssaultTwistSnap"
+
+[[hook]]
+at = 0xF38AB
+call = "MechAssaultLegTurnDone"
+
+# F1 > Cheats (src/game/cheats.cpp): the start of the 'Mech's update (MAMech vtable 0x2FDA50 slot 7), ecx the 'Mech
+[[hook]]
+at = 0xF3990
+call = "MechAssaultCheats"
+
+# Instant weapon charge: the charge (0x10A760, Rev 1 0x116400) after its __ftol, esi the barrel
+[[hook]]
+at = 0x10A824
+call = "MechAssaultInstantCharge"
+
+# Invert Y Axis starts Off for a new profile (src/game/invert_y.cpp): after each of player 1's default stores of 1 to
+# it (0x38637C: player 1's profile 0x386260 +0x11C)
+[[hook]]
+at = 0x88DFC
+call = "MechAssaultInvertDefault"
+[[hook]]
+at = 0x88EB0
+call = "MechAssaultInvertDefault"
+[[hook]]
+at = 0x89B11
+call = "MechAssaultInvertDefault"
+
+# ... and a profile loaded from (0x89126, 0x89519, 0x89795) or written to (0x89219) its save
+[[hook]]
+at = 0x89126
+call = "MechAssaultProfileLoaded"
+[[hook]]
+at = 0x89519
+call = "MechAssaultProfileLoaded"
+[[hook]]
+at = 0x89795
+call = "MechAssaultProfileLoaded"
+[[hook]]
+at = 0x89219
+call = "MechAssaultProfileSaving"

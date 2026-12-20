@@ -109,10 +109,12 @@ struct OneAtATime {
         lock = CreateMutexW(nullptr, FALSE, (std::wstring(kGame.name) + L"-GameCode").c_str());
         if (lock) WaitForSingleObject(lock, INFINITE);
     }
-    ~OneAtATime() {
+    ~OneAtATime() { Release(); }
+    void Release() {  // mechassault-recomp patch: before handing over (HandOver), whose program takes it
         if (!lock) return;
         ReleaseMutex(lock);
         CloseHandle(lock);
+        lock = nullptr;
     }
 #else
     int fd = -1;
@@ -321,6 +323,15 @@ int PrepareCommand() {
         Say("The imported game could not be read. Pick your copy of " + profile->name + " again.");
         return kExitFailed;
     }
+#ifdef _WIN32
+    // mechassault-recomp patch: a release another program of the package runs (the original 2002 one, app.h): its own
+    // --prepare builds the code, its lines on this stdout
+    if (std::filesystem::path other = ReleaseExe(game.xbe); !other.empty()) {
+        LOGR("prepare: handing over to %s", gameimport::Utf8(other).c_str());
+        one.Release();
+        return HandOver(other, L" --carry-log");
+    }
+#endif
     if (!BuildCode(game)) return kExitFailed;
     MarkReady();
     Progress(1, "Ready");

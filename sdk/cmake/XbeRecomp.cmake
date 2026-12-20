@@ -63,7 +63,10 @@ if(XBE_VS_LLVM_BINS)
 endif()
 set(XBE_SHIP_LLVM_BIN ${XBE_SHIP_LLVM_DEFAULT} CACHE PATH "the clang.exe and lld-link.exe shipped for the player's build")
 message(STATUS "Shipping clang and lld-link from ${XBE_SHIP_LLVM_BIN}")
-file(GLOB XBE_GAME_CONFIGS CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/config/*.toml)
+# mechassault-recomp patch: XBE_CONFIG_DIR, the folder of the configs this build recompiles from (a second release's,
+# e.g. config/2002, into its own build folder with XBE_ASSETS_DIR and XBE_GENERATED_DIR below)
+set(XBE_CONFIG_DIR "${CMAKE_CURRENT_SOURCE_DIR}/config" CACHE PATH "the folder with the configs this build recompiles from")
+file(GLOB XBE_GAME_CONFIGS CONFIGURE_DEPENDS ${XBE_CONFIG_DIR}/*.toml)
 set(XBE_COMPILER_HEADERS ${XBE_SDK_DIR}/runtime/cpu/x86_ops.h ${XBE_SDK_DIR}/runtime/cpu/x86_context.h)
 file(GLOB XBE_FREESTANDING_HEADERS CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/cpu/freestanding/*)
 file(GLOB XBE_LAYOUTS CONFIGURE_DEPENDS ${XBE_SDK_DIR}/xdk/*/layout.toml)
@@ -146,12 +149,12 @@ function(add_xbe_image target xbe config partitions game_dir)
     foreach(i RANGE ${last})
         list(APPEND GEN_SOURCES ${GEN}/x86_recomp.${i}.cpp)
     endforeach()
-    file(GLOB configs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/config/*.toml ${XBE_SDK_DIR}/xdk/*/*.toml)
+    file(GLOB configs CONFIGURE_DEPENDS ${XBE_CONFIG_DIR}/*.toml ${XBE_SDK_DIR}/xdk/*/*.toml)
     add_custom_command(
         OUTPUT ${GEN}/codegen.stamp
         BYPRODUCTS ${GEN_SOURCES} ${GEN}/x86_recomp_shared.h ${GEN}/image_symbols.h ${GEN}/hook_exports.h
                    ${GEN}/exports.def ${GEN}/imports.def ${GEN}/code.lib
-        COMMAND xbe_recomp config/${config} ${XBE_ASSETS_DIR}/${xbe} ${GEN} --xdk ${XBE_SDK_DIR}/xdk
+        COMMAND xbe_recomp ${XBE_CONFIG_DIR}/${config} ${XBE_ASSETS_DIR}/${xbe} ${GEN} --xdk ${XBE_SDK_DIR}/xdk
         COMMAND ${XBE_LLVM_BIN}/lld-link.exe /lib /machine:x64 /def:${GEN}/imports.def /out:${GEN}/code.lib
         COMMAND ${CMAKE_COMMAND} -E touch ${GEN}/codegen.stamp
         DEPENDS xbe_recomp ${configs} ${XBE_ASSETS_DIR}/${xbe}

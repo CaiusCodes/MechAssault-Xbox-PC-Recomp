@@ -7,10 +7,23 @@
 
 namespace app {
 
+// mechassault-recomp patch: app.h
+std::filesystem::path PackageDir() {
+    static const std::filesystem::path dir = [] {
+        std::filesystem::path exe = ExeDir(), runtime = exe.parent_path();
+        std::error_code ec;
+        if (!std::filesystem::is_directory(exe / "resources", ec) && runtime.filename() == "runtime" &&
+            runtime.parent_path().filename() == "resources")
+            return runtime.parent_path().parent_path();  // resources\runtime\<release>\<program>.exe
+        return exe;
+    }();
+    return dir;
+}
+
 const Folders& Paths() {
     static const Folders f = [] {
         Folders f;
-        std::filesystem::path exe = ExeDir(), res = exe / "resources";
+        std::filesystem::path exe = PackageDir(), res = exe / "resources";  // mechassault-recomp patch: PackageDir
         std::error_code ec;
         f.portable = std::filesystem::is_directory(res, ec);
         if (f.portable) {

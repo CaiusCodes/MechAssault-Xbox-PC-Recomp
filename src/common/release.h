@@ -34,5 +34,8 @@ struct GameRelease {
 const GameRelease& Current();
 // the release in memory is Rev 1
 bool Rev1();
+// an address the host code uses that only one feature needs: Rev 1's, or the original 2002 release's (each placed by
+// code matching, scripts/rev1/to2002.py, and checked against Rev 1's code)
+inline uint32_t ByRelease(uint32_t rev1, uint32_t original) { return Rev1() ? rev1 : original; }
 
 }  // namespace mechassault

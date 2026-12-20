@@ -70,3 +70,30 @@ with `out\build\rev1\assets` a junction to the Rev 1 game folder (the runtime lo
 
 Not yet: the original 2002 release in the same package (its configs and addresses are kept for that), a full
 mission sweep, Xbox Live/DLC (not supported).
+
+## The original 2002 release in the same package (issue #11, 2026-12-17)
+
+A 2002 copy plays single player and Local split screen. The recompiled code's addresses are compiled into the program
+that runs it (the HLE overrides are `sub_<address>`, `image_symbols.h`), so one program cannot run both releases: the
+package carries a second one, `resources\runtime\2002\MechAssault.exe`, built from `config/2002` in its own folder:
+
+```
+scripts\b.bat cmake --preset release -B out/build/r2002 -DMECHASSAULT_RELEASE_DIR=2002 -DXBE_CONFIG_DIR=%CD%/config/2002 "-DXBE_ASSETS_DIR=%CD%/game_files/MechAssault (USA, Europe) (En,Fr,De)" -DXBE_GENERATED_DIR=%CD%/generated-2002
+scripts\b.bat cmake --build out/build/r2002 --target MechAssault
+release.bat rev1 r2002
+```
+
+- The profile takes both releases. `MechAssault.exe` hands a 2002 copy over to the 2002 program (GameInfo::release_exe,
+  `sdk/runtime/app/main.cpp` HandOver): at start when the imported game is 2002, from its setup once a 2002 copy is
+  imported (the 2002 program's setup carries on with the build), and from `--prepare`. The 2002 program uses the
+  package's resources (PackageDir) and keeps its configs, import library, work folder and DLL in `2002` subfolders.
+  An update replaces it as well (GameInfo::other_exes).
+- `config/2002/mechassault.toml` has the hooks added for Rev 1 since, placed by `scripts/rev1/to2002.py` (the code
+  matching run the other way) and each compared instruction by instruction with Rev 1's: debug output, menu hover,
+  menu stick, the leg turn's two, cheats and instant charge, Invert Y's seven. Host addresses for one feature are
+  `ByRelease(rev1, original)` (`src/common/release.h`). What differs besides addresses: the level setup is 0xC smaller
+  (its networked flag at +0x84, Rev 1 +0x91) and the 'Mech's fields from about +0x240 sit 4 bytes lower (heat +0x590..
+  +0x59C, Rev 1 +0x594..+0x5A0); player 2's profile is 0x3849F0.
+- Rev 1 only, left out on 2002: Any 'Mech in missions (greyed in F1), Online Play's screens, Grinder over the network,
+  the network cleanup, downloadable content (no F1 row). The Multiplayer menu greys out LAN and Online Play and says
+  they need Rev 1; the datagram checks were made for Rev 1's messages (`datagram_check.cpp`).

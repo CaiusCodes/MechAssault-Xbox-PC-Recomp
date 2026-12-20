@@ -28,6 +28,7 @@
 #include "cpu/x86_context.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
+#include "common/release.h"
 
 namespace mechassault {
 bool MenuPointer(float& mx, float& my);  // src/game/prompts.cpp
@@ -37,7 +38,7 @@ void SetMenuArrow(int dir);
 
 namespace {
 
-constexpr uint32_t kSelect = 0x6A2A0;
+uint32_t Select() { return mechassault::ByRelease(0x6A2A0, 0x68CE0); }  // the game's select (thiscall: item, 0)
 
 // XBE_HOVER_AT=<s>:<x>,<y>;... (test aid): the cursor at menu point x,y from s seconds after start to the next entry
 const auto g_start = std::chrono::steady_clock::now();
@@ -178,7 +179,7 @@ void MechAssaultMenuItemDrawn(X86Context& ctx, uint8_t*) {
     if (test) LOGR("menu hover: %08X -> %08X at %.0f,%.0f", focus, hit, mx, my);
     const uint32_t ecx = ctx.ecx;
     ctx.ecx = menu;
-    kernel::CallGuest(ctx, kSelect, {hit, 0});
+    kernel::CallGuest(ctx, Select(), {hit, 0});
     ctx.ecx = ecx;
 }
 
