@@ -444,6 +444,7 @@ double Eased(double elapsed, double typical) {
 float RawFraction() {
     const double now = double(NowMs());
     std::lock_guard l(g_bar.lock);
+    if (g_bar.stage_start == 0) return 0;  // asked before the build began
     switch (g_progress.stage.load()) {
         case GameCodeStage::Translating: {
             if (now - double(g_bar.translate_checked) >= 250) {
