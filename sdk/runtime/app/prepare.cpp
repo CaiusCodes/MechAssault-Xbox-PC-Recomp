@@ -285,6 +285,10 @@ int PrepareCommand() {
     gameimport::Check check = gameimport::Inspect(package, *profile);
     if (!check.ok) {
         std::string reason = check.problem + (check.fix.empty() ? "" : " " + check.fix);
+#ifdef XBE_GAME_CODE_SO
+        // mechassault-recomp patch: the original 2002 release, which the Linux version does not run, in plain words
+        if (std::string note = linuxhost::ReleaseNote(check); !note.empty()) reason = note;
+#endif
         Say("wrong-input game " + FirstLine(reason));
         return kExitWrongCopy;
     }

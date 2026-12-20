@@ -380,8 +380,10 @@ int main(int argc, char** argv) {
             if (args[i] != "--import") continue;
             gameimport::Check check = gameimport::Inspect(args[i + 1], *profile);
             if (!check.ok) {
+                // mechassault-recomp patch: the original 2002 release named in plain words
+                std::string note = linuxhost::ReleaseNote(check);
                 std::fprintf(stderr, "%s: %s cannot be imported: %s %s\n", name.c_str(), args[i + 1].c_str(),
-                             check.problem.c_str(), check.fix.c_str());
+                             note.empty() ? check.problem.c_str() : note.c_str(), note.empty() ? check.fix.c_str() : "");
                 return 1;
             }
             std::printf("Importing %s (%u files, %.1f GB)...\n", args[i + 1].c_str(), check.files,

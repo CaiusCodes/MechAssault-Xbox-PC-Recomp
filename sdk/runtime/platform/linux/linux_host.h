@@ -14,6 +14,7 @@
 
 namespace gameimport {
 struct Profile;
+struct Check;
 }
 
 namespace app {
@@ -43,6 +44,9 @@ void WindowEvent(const SDL_Event& e); // window events the host keeps track of (
 // first start of a portable release: the player's copy imported (a folder or a disc image) without the Windows setup
 // window; false when it is not done
 bool RunSetup(const gameimport::Profile& profile, app::GameFiles& game);
+// mechassault-recomp patch: why a copy of a release this build does not run is turned down (GameInfo::release_note,
+// the original 2002 release), in plain words; empty for any other copy
+std::string ReleaseNote(const gameimport::Check& check);
 // the desktop's size on the display the window is on (or the primary one)
 app::Mode DesktopMode();
 

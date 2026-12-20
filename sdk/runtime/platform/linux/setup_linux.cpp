@@ -163,6 +163,17 @@ void SDLCALL OnPicked(void* user, const char* const* files, int) {
 
 }  // namespace
 
+// mechassault-recomp patch: the game's note on a copy of a release this build does not run (GameInfo::release_note),
+// empty for any other copy
+std::string ReleaseNote(const gameimport::Check& check) {
+    const wchar_t* note = app::kGame.release_note && !check.release_match && !check.xbe_code_sha1.empty()
+                              ? app::kGame.release_note(check.xbe_code_sha1)
+                              : nullptr;
+    std::string text;
+    for (const wchar_t* c = note; c && *c; c++) text += char(*c < 0x80 ? *c : '?');
+    return text;
+}
+
 // the player's copy into Paths().game: a source picked from those found beside the release or in the desktop's
 // dialog, checked, then imported with its progress
 bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
@@ -225,14 +236,13 @@ bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
             ImGui::Spacing();
             ImGui::Separator();
             // mechassault-recomp patch (j, 2026-12-20): a release the Linux version cannot run (the original 2002
-            // release, which on Windows has its own program in the package) is named, and not installed
-            const bool other_release =
-                check.ok && app::kGame.release_note && app::kGame.release_note(check.xbe_code_sha1);
+            // release, which on Windows has its own program in the package) is named in plain words, and not installed
+            const std::string other_release = ReleaseNote(check);
             if (!source.empty()) {
                 ImGui::TextWrapped("%s", source.string().c_str());
-                if (other_release) {
+                if (!other_release.empty()) {
                     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.93f, 0.73f, 0.36f, 1.0f));
-                    ImGui::TextWrapped("Original release detected: the Linux version needs a Rev 1 copy of the game.");
+                    ImGui::TextWrapped("%s", other_release.c_str());
                     ImGui::PopStyleColor();
                 } else if (check.ok) {
                     Dim(check.title_name + ", " + std::to_string(check.files) + " files, " + Size(check.bytes) +
@@ -247,7 +257,7 @@ bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
                 Dim("No copy found beside the game yet.");
             }
             ImGui::Spacing();
-            ImGui::BeginDisabled(!check.ok || other_release);
+            ImGui::BeginDisabled(!check.ok || !other_release.empty());
             if (ImGui::Button("Install")) {  // mechassault-recomp patch: as the Windows installer says (j, 2026-12-20)
                 importing = 1;
                 if (worker.joinable()) worker.join();

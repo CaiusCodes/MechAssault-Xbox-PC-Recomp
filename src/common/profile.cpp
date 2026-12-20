@@ -20,9 +20,14 @@ const wchar_t* ReleaseProgram(const std::vector<uint8_t>& xbe) {
     return gameimport::XbeCodeSha1(xbe) == k2002Code ? L"resources\\runtime\\2002\\MechAssault.exe" : L"MechAssault.exe";
 }
 
-// the installer's note on a copy that plays but not in full (GameInfo::release_note, j 2026-12-20)
+// the installer's note on a copy that plays but not in full (GameInfo::release_note, j 2026-12-20); the Linux
+// version has no program for the 2002 release, so there the copy is turned down with this note
 const wchar_t* ReleaseNote(const std::string& code) {
+#ifdef _WIN32
     return code == k2002Code ? L"Original release detected: a Rev 1 copy of the game is required for multiplayer." : nullptr;
+#else
+    return code == k2002Code ? L"Original release detected: the Linux version needs a Rev 1 copy of the game." : nullptr;
+#endif
 }
 
 const gameimport::Profile& Profile() {
@@ -31,11 +36,18 @@ const gameimport::Profile& Profile() {
         p.name = "MechAssault";
         p.title_id = 0x4D530017;  // "MS" 023
         // Rev 1 (2003, the Xbox Live update build), the main release (config/game.toml), and the original 2002 release
-        // (config/2002/game.toml), which the package's second program runs (ReleaseProgram)
-        p.xbe_sha1 = {"372a01bbe34b0a12c209126b0978784d724d05da", k2002Sha1};
+        // (config/2002/game.toml), which the package's second program runs (ReleaseProgram); the Linux package has no
+        // such program (its executable is Rev 1's), so there the 2002 release is not taken (ReleaseNote says why)
         // the same releases with a patched header (region-free or HDD-ready packs, re-signed or debug-keyed copies):
-        // the code fingerprints of the xbes above (gameimport::XbeCodeSha1)
+        // the code fingerprints of the xbes (gameimport::XbeCodeSha1)
+#ifdef _WIN32
+        p.xbe_sha1 = {"372a01bbe34b0a12c209126b0978784d724d05da", k2002Sha1};
         p.xbe_code_sha1 = {"014624358ee6a930246748eebdcc6e174d769e93", k2002Code};
+#else
+        p.xbe_sha1 = {"372a01bbe34b0a12c209126b0978784d724d05da"};
+        p.xbe_code_sha1 = {"014624358ee6a930246748eebdcc6e174d769e93"};
+        (void)k2002Sha1;
+#endif
         p.required = {"default.xbe", "Common.mgf", "text.mgf", "movies.mgf", "Audio/Music.d1Bank",
                       "Audio/SFX.d1Bank", "Audio/SFX_English.d1Bank", "media/ArialUni.Ttf", "media/dlcustom.xpr",
                       "Movie/NTSC/MAIntro.bik"};
