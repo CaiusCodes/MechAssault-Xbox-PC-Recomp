@@ -11,6 +11,13 @@
 // mapped memory (the flash at 0xFF000000 among it) and drew a few wrong vertices, here it faults.
 //
 // A [[hook]] after 0x61540 returns (config/mechassault.toml) holds the start so the whole patch lies on the terrain.
+//
+// That alone misses a patch wider or deeper than the terrain itself (issue #12: Catnap I crashed in 0x63130, reading
+// guest FF81FFC5, the same word past the row table, when the last enemy 'Mech died). A patch's size comes from a box
+// through 0x61880: both corners go through 0x61540, so a box reaching past both edges (or one corner not a number)
+// gives w = cols + 1, one more column and row than the terrain has, and no start keeps that on it. A second hook at the
+// end of 0x61880 holds w and h to the terrain's size, so every caller (the vertex buffer's size in 0x1B0530 and
+// 0x1B0EF0, the patch in 0x63710 and its index list 0x616C0) sees the same size and the vertices and triangles agree.
 #include <algorithm>
 #include <cstdint>
 
@@ -31,4 +38,18 @@ void MechAssaultTerrainPatchClamp(X86Context& ctx, uint8_t*) {
     if (logged < 5 && ++logged)
         LOGR("mechassault: terrain patch at column %d row %d (%dx%d) held to %d %d on a %dx%d terrain", x, z, w + 1,
              h + 1, cx, cz, cols, rows);
+}
+
+void MechAssaultTerrainPatchSize(X86Context& ctx, uint8_t*) {
+    const uint32_t self = kernel::R32(ctx.ebp - 0x14);
+    const int32_t cols = int32_t(kernel::R32(self + 4)), rows = int32_t(kernel::R32(self + 8));
+    const uint32_t pw = kernel::R32(ctx.ebp + 0x10), ph = kernel::R32(ctx.ebp + 0x14);
+    const int32_t w = int32_t(kernel::R32(pw)), h = int32_t(kernel::R32(ph));
+    const int32_t cw = std::clamp(w, 0, std::max(cols, 0)), ch = std::clamp(h, 0, std::max(rows, 0));
+    if (cw == w && ch == h) return;
+    kernel::W32(pw, uint32_t(cw));
+    kernel::W32(ph, uint32_t(ch));
+    static int logged = 0;
+    if (logged < 5 && ++logged)
+        LOGR("mechassault: terrain patch of %dx%d cells held to %dx%d on a %dx%d terrain", w, h, cw, ch, cols, rows);
 }

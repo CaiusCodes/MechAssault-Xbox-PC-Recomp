@@ -232,3 +232,9 @@ call = "MechAssaultProfileSaving"
 [[hook]]
 at = 0x620D0
 call = "MechAssaultTerrainPatchClamp"
+
+# A terrain patch bigger than the terrain read one row past its row table (issue #12, Catnap I):
+# Rev 1 0x618D1, here at the end of 0x602C0 (the same code)
+[[hook]]
+at = 0x60311
+call = "MechAssaultTerrainPatchSize"

@@ -392,6 +392,12 @@ call = "MechAssaultGrinderKillCredit"
 at = 0x63690
 call = "MechAssaultTerrainPatchClamp"
 
+# A terrain patch bigger than the terrain read one row past its row table (issue #12, Catnap I): the size 0x61880 makes
+# from a box is held to the terrain's at its end (*[ebp+0x10], *[ebp+0x14]; src/game/terrain_patch.cpp)
+[[hook]]
+at = 0x618D1
+call = "MechAssaultTerrainPatchSize"
+
 # Select 'Mech's movie panel draws a 'Mech with no profile movie in 3D, walking (src/game/mech_preview.cpp)
 [[hook]]
 at = 0xACC2D
