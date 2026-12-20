@@ -83,6 +83,12 @@ struct Progress {
     std::mutex running_lock;
     std::vector<std::pair<uint64_t, int64_t>> running;  // bytes, start ms; under running_lock
     std::atomic<float> shown{0.0f};
+    // the translator writes its C++ files one by one: the ones it will write, and since when (under running_lock),
+    // the share of them written at the last look, and when that was
+    std::vector<fs::path> translate_files;
+    fs::file_time_type translate_since{};
+    std::atomic<float> translate_part{0.0f};
+    std::atomic<int64_t> translate_checked{0};
 };
 
 Progress g_progress;
@@ -339,6 +345,17 @@ private:
 
 // xbe_recomp writes each image's C++ into its work folder, the images side by side
 bool Translate(std::vector<Target>& targets, Processes& run) {
+    {
+        // mechassault-recomp patch: the files it writes, for the bar (Fraction)
+        std::lock_guard l(g_progress.running_lock);
+        g_progress.translate_files.clear();
+        for (const Target& target : targets)
+            for (uint32_t i = 0; i < PartitionCount(*target.image); i++)
+                g_progress.translate_files.push_back(WorkDir(*target.image) /
+                                                     ("x86_recomp." + std::to_string(i) + ".cpp"));
+        g_progress.translate_since = fs::file_time_type::clock::now() - std::chrono::seconds(2);
+        g_progress.translate_part = 0.0f;
+    }
     std::vector<HANDLE> processes;
     for (Target& target : targets) {
         fs::path work = WorkDir(*target.image);
@@ -516,10 +533,10 @@ std::wstring TimeLeftText() {
 
 // mechassault-recomp patch (j, 2026-12-20): the bar moves all the way through. It sat at 0% while the code was
 // translated and while the first, biggest files compiled (16 at once, so they finished together), then jumped to
-// about 40%. Now translating and linking each have a share that fills by the time they usually take, a file being
-// compiled counts for the time it has run against the time its size should take (at the rate the finished files went,
-// a first guess before any has), and the bar never goes back.
-constexpr float kTranslateShare = 0.10f, kLinkShare = 0.05f;
+// about 40%. Now translating fills its share as the translator writes its files (by time before the first one),
+// linking by the time it usually takes, a file being compiled counts for the time it has run against the time its
+// size should take (at the rate the finished files went, a first guess before any has), and the bar never goes back.
+constexpr float kTranslateShare = 0.20f, kLinkShare = 0.05f;
 constexpr double kTypicalTranslateMs = 4000, kTypicalLinkMs = 3000;
 constexpr double kFirstGuessBytesPerMs = 500;  // one compiler, before any file has finished (about 0.5 MB a second)
 
@@ -533,8 +550,22 @@ double Eased(double elapsed, double typical) {
 float RawFraction() {
     const double now = double(NowMs());
     switch (g_progress.stage.load()) {
-        case Stage::Translating:
-            return kTranslateShare * float(Eased(now - double(g_progress.stage_start), kTypicalTranslateMs));
+        case Stage::Translating: {
+            if (now - double(g_progress.translate_checked) >= 250) {  // a look at the files four times a second
+                g_progress.translate_checked = int64_t(now);
+                std::lock_guard l(g_progress.running_lock);
+                size_t written = 0;
+                for (const fs::path& f : g_progress.translate_files) {
+                    std::error_code ec;
+                    auto t = fs::last_write_time(f, ec);
+                    if (!ec && t >= g_progress.translate_since) written++;
+                }
+                if (!g_progress.translate_files.empty())
+                    g_progress.translate_part = float(written) / float(g_progress.translate_files.size());
+            }
+            const double by_time = 0.3 * Eased(now - double(g_progress.stage_start), kTypicalTranslateMs);
+            return kTranslateShare * float(std::max(by_time, 0.99 * double(g_progress.translate_part)));
+        }
         case Stage::Compiling: {
             const double total = double(g_progress.bytes_total);
             if (total <= 0) return kTranslateShare;
@@ -806,6 +837,8 @@ void ResetProgress() {
     g_progress.stage_start = NowMs();  // mechassault-recomp patch: the bar (Fraction)
     g_progress.busy_ms_done = 0;
     g_progress.shown = 0.0f;
+    g_progress.translate_part = 0.0f;
+    g_progress.translate_checked = 0;
     {
         std::lock_guard l(g_progress.running_lock);
         g_progress.running.clear();
