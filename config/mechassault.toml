@@ -123,6 +123,29 @@ on_true = 0x12EC0
 at = 0x14C5E
 call = "MechAssaultMechSkin"
 
+# Select 'Mech's movie panel (src/game/any_mech.cpp): the six 'Mechs movies.mgf has no profile movie for (Hackman, Owens,
+# Kit Fox, Mad Dog, Bowman, Ymir) show their stats page's picture, not a black panel: the sprite load in 0xACE80, its
+# path (0x3AEF88) made, is pointed at an .mgv that is there, and the ini reader (0x21BEF0), the file read into its
+# buffer, gets a sprite of the picture as its text. 2002: not looked for.
+[[hook]]
+at = 0xACF47
+call = "MechAssaultProfileMovie"
+
+[[hook]]
+at = 0x21BFA5
+call = "MechAssaultProfileStill"
+
+# the picture reader (0x21A1E0), the pixels read into the texture: the stats page's picture becomes a card drawn on
+# the PC (src/game/mech_cards.cpp)
+[[hook]]
+at = 0x21A440
+call = "MechAssaultProfileBits"
+
+# after the load: nothing left over for another ini read
+[[hook]]
+at = 0xACF54
+call = "MechAssaultProfileDone"
+
 # Voice lines finish: a radio line whose time is up keeps what it is saying up to its next pause, as
 # the sound emitter update deletes its entry and so flushes the voice stream (src/game/voice.cpp)
 [[hook]]
@@ -368,3 +391,12 @@ call = "MechAssaultGrinderKillCredit"
 [[hook]]
 at = 0x63690
 call = "MechAssaultTerrainPatchClamp"
+
+# Select 'Mech's movie panel draws a 'Mech with no profile movie in 3D, walking (src/game/mech_preview.cpp)
+[[hook]]
+at = 0xACC2D
+call = "MechAssaultPreviewDraw"
+
+[[hook]]
+at = 0xACBC0
+call = "MechAssaultPreviewEnd"

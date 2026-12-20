@@ -38,6 +38,7 @@
 #include <cctype>
 #include <cstdint>
 #include <cstring>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -190,4 +191,108 @@ void MechAssaultMechSkin(X86Context& ctx, uint8_t*) {
     ctx.ecx = ecx;
     LOGR("mechassault: any 'Mech: the %s wears %s, not the mission's skin \"%s\"", Name(picked),
          Text(kernel::R32(mech + 0x9B0), 32).c_str(), skin.c_str());
+}
+
+// Select 'Mech's profile movie (Rev 1). The movie panel is a sprite tied to the barrel (0xACF80): it takes the picked
+// 'Mech's profile number (the barrel item's +0x10, the 'Mech's +0x4C0; the same number picks MechStat%.2d.ggf, the Y
+// stats page) and 0xACE80 swaps its sprite file's last two digits for it: mech_profile16.mgv becomes
+// mech_profileNN.mgv, which the sprite load (0x224710) at 0xACF47 reads from movies.mgf (the path at 0x3AEF88). An
+// .mgv is a small ini: [movie], type = movie (a .bik) or sprite, and file = "x.tif" lines. movies.mgf has 15 of them;
+// the Hackman (01), Owens (02), Kit Fox (03), Mad Dog (07), Bowman (11) and Ymir (20) have none, on the disc or in any
+// download, so the load finds nothing and the panel stays black (in a multiplayer game's Select 'Mech too).
+//
+// For those the panel shows the 'Mech's picture from its stats page (Common.mgf \Sprites\MechStat\mech images\): the
+// game's own placeholder, the 'Mech's name on grey (the Mad Dog's is a picture). The game only reads .mgv files from
+// its archives, and there is none for that picture, so the load is pointed at mech_profile16.mgv, which is there, and
+// once the ini reader (0x21BEF0) has read that file into its buffer (0x21BFA5; esi the reader, +4 the buffer, +8 its
+// size) the text is swapped for a one-frame sprite of the picture.
+namespace {
+std::string g_still;  // the sprite ini the next ini read gets, or "" (the menu thread's)
+// the card the picture that sprite loads gets (mech_cards.cpp), while its load runs
+struct Card {
+    const char* name = nullptr;  // nullptr: none
+    bool picture = false;        // the stats page has a real picture: kept beside the name
+};
+Card g_card;
+}  // namespace
+
+namespace mechassault {
+bool DrawMechCard(const char* name, bool picture, bool stage, uint16_t* px, int w, int h, int pitch);  // mech_cards.cpp
+bool PreviewOn();  // mech_preview.cpp: the 3D 'Mech is drawn over the picture
+}
+
+void MechAssaultProfileMovie(X86Context&, uint8_t*) {
+    g_still.clear();
+    g_card = {};
+    if (!Rev1()) return;
+    constexpr uint32_t kPath = 0x3AEF88;  // the path buffer 0xACE80 made (MAX_PATH)
+    const std::string path = Text(kPath);
+    static const std::string kStem = "mech_profile";
+    std::string low = path;
+    for (char& c : low) c = char(std::tolower(static_cast<unsigned char>(c)));
+    const size_t at = low.rfind(kStem);
+    if (at == std::string::npos || low.size() != at + kStem.size() + 6 || low.compare(low.size() - 4, 4, ".mgv")) return;
+    const char d0 = low[at + kStem.size()], d1 = low[at + kStem.size() + 1];
+    if (!std::isdigit(static_cast<unsigned char>(d0)) || !std::isdigit(static_cast<unsigned char>(d1))) return;
+    const int n = (d0 - '0') * 10 + (d1 - '0');
+    constexpr int kOnDisc[] = {4, 5, 6, 8, 9, 10, 12, 13, 14, 15, 16, 17, 18, 19, 21};  // movies.mgf's mech_profileNN
+    if (std::find(std::begin(kOnDisc), std::end(kOnDisc), n) != std::end(kOnDisc)) return;
+    const char* still = "MechStat_ Unknown";
+    Card card{"UNKNOWN", false};
+    switch (n) {
+        case 1: still = "MechStat_Hackman"; card = {"HACKMAN", false}; break;
+        case 2: still = "MechStat_Owens"; card = {"OWENS", false}; break;
+        case 3: still = "MechStat_Kitfox"; card = {"KIT FOX", false}; break;
+        case 7: still = "MechStat_Maddog"; card = {"MAD DOG", true}; break;
+        case 11: still = "MechStat_Bowman"; card = {"BOWMAN", false}; break;
+        case 20: still = "MechStat_Ymir"; card = {"YMIR", false}; break;
+    }
+    g_card = card;
+    const std::string stand_in = path.substr(0, at) + "mech_profile16.mgv";  // the Cougar's, on every disc
+    for (size_t i = 0; i <= stand_in.size(); i++)
+        kernel::G<uint8_t>(kPath + uint32_t(i)) = uint8_t(i < stand_in.size() ? stand_in[i] : 0);
+    // a one-frame sprite, as the menus' own .mgv sprites are written; size is the picture's (the panel stretches it)
+    g_still = std::string("[movie]\r\ntype = sprite\r\nPlay = true\r\nLoop = true\r\nFrameRate = 10\r\n"
+                          "size = 154,222\r\nfile = \"\\Sprites\\MechStat\\mech images\\") +
+              still + ".tif\"\r\n";
+    LOGR("mechassault: Select 'Mech: no %s on the disc, showing %s.tif", path.c_str(), still);
+}
+
+// the ini reader has read a file into its buffer (esi the reader): the stand-in .mgv's text becomes the sprite's
+void MechAssaultProfileStill(X86Context& ctx, uint8_t*) {
+    if (g_still.empty()) return;
+    const std::string text = std::move(g_still);
+    g_still.clear();
+    const uint32_t buf = kernel::R32(ctx.esi + 4), size = kernel::R32(ctx.esi + 8);
+    if (!buf || size < text.size() || size > 4096 || !mem::IsCommitted(buf) || !mem::IsCommitted(buf + size - 1)) return;
+    for (size_t i = 0; i < text.size(); i++) kernel::G<uint8_t>(buf + uint32_t(i)) = uint8_t(text[i]);
+    kernel::W32(ctx.esi + 8, uint32_t(text.size()));
+}
+
+// the picture reader (0x21A1E0) has read a .tif's pixels straight into its new texture (esi the texture: +0x10 width,
+// +0x14 height, +0x18 bytes per row, +0x2C the pixels; RGB565 for these pictures): during the stand-in's load, the
+// stats page's picture becomes the card
+void MechAssaultProfileBits(X86Context& ctx, uint8_t*) {
+    if (!g_card.name) return;
+    const Card card = g_card;
+    g_card = {};
+    const uint32_t tex = ctx.esi;
+    if (!tex || !mem::IsCommitted(tex + 0x30)) return;
+    const uint32_t w = kernel::R32(tex + 0x10), h = kernel::R32(tex + 0x14), pitch = kernel::R32(tex + 0x18);
+    const uint32_t px = kernel::R32(tex + 0x2C);
+    if (!(ctx.eax & 0xFF) || w != 154 || h != 222 || pitch < w * 2 || pitch > 4096 || !px || !mem::IsCommitted(px) ||
+        !mem::IsCommitted(px + pitch * h - 1))
+        return;
+    std::vector<uint16_t> host(size_t(pitch / 2) * h);
+    for (size_t i = 0; i < host.size(); i++) host[i] = kernel::G<uint16_t>(px + uint32_t(i * 2));
+    if (!mechassault::DrawMechCard(card.name, card.picture, mechassault::PreviewOn(), host.data(), int(w), int(h),
+                                    int(pitch / 2)))
+        return;
+    for (size_t i = 0; i < host.size(); i++) kernel::G<uint16_t>(px + uint32_t(i * 2)) = host[i];
+}
+
+// the sprite load is over: a sprite ini or card not taken (the read failed) is dropped
+void MechAssaultProfileDone(X86Context&, uint8_t*) {
+    g_still.clear();
+    g_card = {};
 }
