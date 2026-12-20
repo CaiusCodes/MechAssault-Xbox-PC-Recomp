@@ -25,7 +25,8 @@ Free and open-source.
 - **Real widescreen:** 16:9, 21:9 or your screen's own shape and the HUD at the screen's edges
 - **Render scaling:** 2x, 3x or 4x the original resolution
 - **High frame rates:** 60 FPS by default or 120, 144, 165, 240 or uncapped at the game's normal speed
-- **Image quality:** FXAA or SMAA, FSR 1 upscaling, sharpening, anisotropic filtering and enhanced texture detail
+- **Image quality:** FXAA or SMAA, FSR 1 upscaling, sharpening, anisotropic filtering (16x by default) and enhanced texture detail
+- **Softer look, same art:** soft edges on 'Mech shadows and smooth filtering of the stretched ground textures, each with an Original setting
 - **Draw distance:** up to 3x the original with adjustable field of view and brightness
 - **Display options:** fullscreen, borderless or windowed, V-Sync, FPS limit and FPS counter
 
