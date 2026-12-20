@@ -19,7 +19,20 @@ struct TexInfo {
 enum : uint8_t {
     kTexWide = 4,    // an upscaled target shrunk by the pass: each tap averaged over console texels
     kTexTarget = 8,  // a render target, read where the console's pixel offset puts it (DrawConstants::rtshift)
+    // mechassault-recomp patch (graphics investigation, 2026-12-20): read as a cubic B-spline where magnified
+    // (SmoothHlsl): the terrain's whole-map colour, blend and light maps and the lightmaps of buildings, which are
+    // stretched over many pixels each
+    kTexSmooth = 16,
+    // mechassault-recomp patch (soft shadows, j 2026-12-20): the backend's copies of the bound depth buffer, stage 2
+    // its depth and stage 3 its stencil, read by the shadow's darkening quad (SoftShadowHlsl); never a game texture
+    kTexStencil = 32,
 };
+// mechassault-recomp patch: F1 > Graphics > Terrain filtering, Smooth (true) or Original; settings.toml smooth_terrain.
+// Read by the render thread at each draw; marks the stages of multi-texture world draws kTexSmooth (d3d12.cpp)
+inline bool g_smooth_magnified = true;
+// mechassault-recomp patch: F1 > Graphics > Shadow edges, Soft (true) or Original; settings.toml soft_shadows. The
+// 'Mechs' stencil shadows darken with a soft edge (d3d12.cpp SoftShadowDraw)
+inline bool g_soft_shadows = true;
 
 struct PixelKey {
     uint32_t programmable = 0;

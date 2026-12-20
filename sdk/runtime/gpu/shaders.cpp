@@ -414,6 +414,7 @@ std::string TexFetch(const PixelKey& k, int i) {
     };
     auto tex2d = [&](const std::string& uv) {
         if (t.flags & kTexWide) return F("spreadtap(tex%d, smp%d, %s, spread[%d], %s)", i, i, uv.c_str(), i, Hooks().ReadScale(t).c_str());
+        if (t.flags & kTexSmooth) return F("smoothtex(tex%d, smp%d, %s, texsize[%d].xy)", i, i, uv.c_str(), i);  // mechassault-recomp patch
         return F("tex%d.Sample(smp%d, %s)", i, i, uv.c_str());
     };
     auto cube = [&](const std::string& dir) {
@@ -498,6 +499,66 @@ void alphatest(float a) {
 )";
 
 std::string PsHelpers() { return kPsSbyte + Hooks().Shadow() + kPsTail; }
+
+// mechassault-recomp patch (graphics investigation, 2026-12-20): a kTexSmooth stage. MechAssault stretches a few small
+// maps over whole areas: each terrain has one colour map (alpha: the blend of its two detail textures) and one 256 x 256
+// lightmap for the whole level, buildings have 256 x 256 lightmaps. Magnified bilinearly, their texels show as diamond
+// creases and straight-edged blotches on the ground and walls, and the grass to rock transitions follow the grid. Where
+// a texel covers more than 2 pixels this reads them as a cubic B-spline instead (four bilinear taps, the usual
+// rearrangement of the 16 weights), fully from 4 pixels a texel: smooth curves, the same colours on average, no
+// sharpening. Where the texture is minified (in the distance) or only slightly magnified nothing changes.
+const char* kSmoothHlsl = R"(float4 smoothtex(Texture2D t, SamplerState s, float2 uv, float2 size) {
+    float4 lin = t.Sample(s, uv);
+    float w = saturate(-1 - t.CalculateLevelOfDetailUnclamped(s, uv));
+    [branch] if (w <= 0 || size.x <= 0 || size.y <= 0) return lin;
+    float2 p = uv * size - 0.5, f = frac(p), b = p - f, f2 = f * f, f3 = f2 * f;
+    float2 w0 = (1 - f) * (1 - f) * (1 - f) / 6, w1 = (4 - 6 * f2 + 3 * f3) / 6, w3 = f3 / 6, w2 = 1 - w0 - w1 - w3;
+    float2 g0 = w0 + w1, g1 = w2 + w3;
+    float2 h0 = (b - 0.5 + w1 / g0) / size, h1 = (b + 1.5 + w3 / g1) / size;
+    float4 c = g0.y * (g0.x * t.SampleLevel(s, h0, 0) + g1.x * t.SampleLevel(s, float2(h1.x, h0.y), 0)) +
+               g1.y * (g0.x * t.SampleLevel(s, float2(h0.x, h1.y), 0) + g1.x * t.SampleLevel(s, h1, 0));
+    return lerp(lin, c, w);
+}
+)";
+
+// mechassault-recomp patch (soft shadows, j 2026-12-20): a 'Mech's shadow is a stencil shadow volume, then one screen
+// quad darkens every pixel whose stencil passes the test: a hard, stair-stepped edge. Here the quad draws without the
+// stencil test and scales its alpha (the darkening) by the share of a 5 x 5 grid of nearby pixels that pass it, weighted
+// 1 2 3 2 1 each way, across texsize[3].w pixels each side. Taps on a surface at another depth (a 'Mech standing in the
+// shadow, the edge of a building) do not count, so the shadow never bleeds onto what is in front of or behind it. Inside
+// and outside the shadow nothing changes: the same darkness, the same shape, a soft edge.
+// tex2: the depth buffer's copy, reversed depth; tex3: its stencil's copy. texsize[2] = (width, height, depth
+// tolerance), texsize[3] = (reference & mask, mask, D3D12 comparison 1..8, radius in pixels)
+const char* kSoftShadowHlsl = R"(bool stencilpass(uint st) {
+    uint r = uint(texsize[3].x), v = st & uint(texsize[3].y);
+    int f = int(texsize[3].z);
+    return f == 1 ? false : f == 2 ? r < v : f == 3 ? r == v : f == 4 ? r <= v : f == 5 ? r > v : f == 6 ? r != v :
+           f == 7 ? r >= v : true;
+}
+float softshadow(float2 pos) {
+    int2 size = int2(texsize[2].xy), c = int2(pos);
+    float rad = texsize[3].w, zc = tex2.Load(int3(c, 0)), tol = texsize[2].z * max(zc, 1e-6);
+    float centre = stencilpass(tex3.Load(int3(c, 0))) ? 1 : 0;
+    // most pixels are well inside or outside the shadow: four corners that agree with the centre settle it
+    float corners = 0;
+    [unroll] for (int q = 0; q < 4; q++) {
+        int2 p = clamp(c + int2(round(float2(q & 1 ? rad : -rad, q & 2 ? rad : -rad))), 0, size - 1);
+        corners += stencilpass(tex3.Load(int3(p, 0))) ? 1 : 0;
+    }
+    [branch] if (corners == centre * 4) return centre;
+    float sum = 0, wsum = 0;
+    [unroll] for (int y = -2; y <= 2; y++) {
+        [unroll] for (int x = -2; x <= 2; x++) {
+            int2 p = clamp(c + int2(round(float2(x, y) * rad * 0.5)), 0, size - 1);
+            float w = (3 - abs(x)) * (3 - abs(y));
+            if (abs(tex2.Load(int3(p, 0)) - zc) > tol) w = 0;
+            sum += w * (stencilpass(tex3.Load(int3(p, 0))) ? 1 : 0);
+            wsum += w;
+        }
+    }
+    return wsum > 0 ? sum / wsum : centre;
+}
+)";
 
 // fixed function texture stage arguments, D3DTA
 std::string FfArg(uint32_t a, int stage, bool alpha) {
@@ -917,11 +978,16 @@ std::string FixedVertexHlsl(uint16_t regs, bool pretransformed, uint64_t decode,
 std::string PixelHlsl(const PixelKey& k) {
     std::string s = Common();
     s += PsHelpers();
+    // mechassault-recomp patch: only shaders that use it carry it, so every other shader keeps its source and cache entry
+    if ((k.tex[0].flags | k.tex[1].flags | k.tex[2].flags | k.tex[3].flags) & kTexSmooth) s += kSmoothHlsl;
+    bool soft = k.tex[3].flags & kTexStencil;  // mechassault-recomp patch: soft shadow edges
     for (int i = 0; i < 4; i++) {
         const TexInfo& t = k.tex[i];
         const char* type = t.shadow ? "Texture2D<float>" : t.kind == kTex3D ? "Texture3D" : t.kind == kTexCube ? "TextureCube" : "Texture2D";
+        if (soft && i >= 2) type = i == 2 ? "Texture2D<float>" : "Texture2D<uint>";
         s += F("%s tex%d : register(t%d);\n%s smp%d : register(s%d);\n", type, i, i, t.shadow ? "SamplerComparisonState" : "SamplerState", i, i);
     }
+    if (soft) s += kSoftShadowHlsl;
     s += F("float4 main(VOut i, bool front : SV_IsFrontFace) : SV_Target {\n");
     s += "    float4 tc0 = i.tc0, tc1 = i.tc1, tc2 = i.tc2, tc3 = i.tc3;\n";
     s += k.two_sided ? "    float4 v0 = front ? i.d0 : i.b0, v1 = front ? i.d1 : i.b1;\n" : "    float4 v0 = i.d0, v1 = i.d1;\n";
@@ -982,6 +1048,8 @@ std::string PixelHlsl(const PixelKey& k) {
                         F(", tc%d.z / tc%d.w, %d, i.pos.xy, texsize[%d].xy);\n", i, i, t.shadow, i);
             else if (t.kind == kTex2D && (t.flags & kTexWide))
                 body += F("float4 t%d = spreadtap(tex%d, smp%d, %s, spread[%d], %s);\n", i, i, i, uv.c_str(), i, Hooks().ReadScale(t).c_str());
+            else if (t.kind == kTex2D && (t.flags & kTexSmooth))  // mechassault-recomp patch
+                body += F("float4 t%d = smoothtex(tex%d, smp%d, %s, texsize[%d].xy);\n", i, i, i, uv.c_str(), i);
             else if (t.kind == kTex2D) body += F("float4 t%d = tex%d.Sample(smp%d, %s);\n", i, i, i, uv.c_str());
             else if (t.kind == kTexCube && !(cube = Hooks().Cube(t, i, F("tc%d.xyz", i))).empty()) body += F("float4 t%d = %s;\n", i, cube.c_str());
             else if (t.kind) body += F("float4 t%d = tex%d.Sample(smp%d, tc%d.xyz);\n", i, i, i, i);
@@ -996,6 +1064,7 @@ std::string PixelHlsl(const PixelKey& k) {
         body += "cur.rgb = saturate(cur.rgb + v1.rgb);\n";
         body += "float4 outc = float4(lerp(fogin.rgb, cur.rgb, fogin.a), cur.a);\n";
     }
+    if (soft) body += "outc.a *= softshadow(i.pos.xy);\n";  // mechassault-recomp patch
     if (k.alphatest) body += "alphatest(outc.a);\n";
     body += Hooks().Output() + "return outc;\n}\n";
     s += body;

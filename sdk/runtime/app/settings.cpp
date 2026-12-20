@@ -55,6 +55,9 @@ void Load() {
     s.fps_cap = t["fps_cap"].value_or(s.fps_cap);
     s.vsync = t["vsync"].value_or(s.vsync);
     s.aniso = t["anisotropic_filtering"].value_or(s.aniso);
+    // mechassault-recomp patch (graphics, j 2026-12-20): files written before graphics_defaults 2 stored 0 ("as the
+    // game asks") as the default, never as a choice: they move to the new 16x default once
+    if (t["graphics_defaults"].value_or(int64_t(0)) < 2 && s.aniso == 0) s.aniso = 16;
     s.custom_textures = t["custom_textures"].value_or(s.custom_textures);
     s.dump_textures = t["dump_textures"].value_or(s.dump_textures);
     s.texture_dump_format = std::min(t["texture_dump_format"].value_or(s.texture_dump_format), 1u);
@@ -107,6 +110,7 @@ toml::table Table() {
                   {"fps_cap", int64_t(s.fps_cap)},
                   {"vsync", s.vsync},
                   {"anisotropic_filtering", int64_t(s.aniso)},
+                  {"graphics_defaults", int64_t(2)},  // mechassault-recomp patch: see Load
                   {"custom_textures", s.custom_textures},
                   {"dump_textures", s.dump_textures},
                   {"texture_dump_format", int64_t(s.texture_dump_format)},

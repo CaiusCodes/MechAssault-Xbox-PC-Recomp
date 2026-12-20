@@ -846,6 +846,13 @@ private:
     void DrawFullScreen(ID3D12PipelineState* pso, D3D12_GPU_VIRTUAL_ADDRESS cb, uint32_t srv_slot,
                         std::optional<uint32_t> sampler_slot = {});
     ID3D12Resource* Feedback(Target& t) override;
+    // mechassault-recomp patch (soft shadows, j 2026-12-20): the shadow quad's copies of depth and stencil
+    bool SoftShadowDraw(const State& s, const Assembled& a, DrawTextures& stages);
+    Microsoft::WRL::ComPtr<ID3D12Resource> soft_z_, soft_st_;
+    D3D12_RESOURCE_STATES soft_z_state_ = D3D12_RESOURCE_STATE_COPY_DEST, soft_st_state_ = D3D12_RESOURCE_STATE_COPY_DEST;
+    uint32_t soft_w_ = 0, soft_h_ = 0;
+    bool soft_draw_ = false;
+    float soft_c_[2][4] = {};
     void Resolve(Target& t) {
         if (t.range != 1 && ext_) ext_->Resolve(*this, t);
     }
@@ -4157,6 +4164,10 @@ void D3D12Backend::UploadConstants(const State& s, const DrawShaders& sh, const 
     if (ext_) ext_->Constants(reinterpret_cast<float(*)[4]>(vsc), c.ext, bound_rt_, k.blend ? k.src : 1);
     FillDepthConstants(s, sh, k, c);
     FillTextureConstants(s, sh, stages, c);
+    if (soft_draw_) {  // mechassault-recomp patch: soft shadow edges (kSoftShadowHlsl)
+        std::memcpy(c.texsize[2], soft_c_[0], sizeof(soft_c_[0]));
+        std::memcpy(c.texsize[3], soft_c_[1], sizeof(soft_c_[1]));
+    }
     // breakdown-recomp patch: true widescreen (gpu/widescreen.h)
     bool reads_target = false;
     // only stages the shader reads: the HUD keeps a glow buffer bound that it never samples
@@ -4540,6 +4551,105 @@ State SpriteStageZero(const State& s) {
     return moved;
 }
 
+// mechassault-recomp patch (graphics investigation, 2026-12-20): F1 > Graphics > Terrain filtering. The world draws
+// that carry two texture coordinate sets are MechAssault's terrain (a whole-map colour map and lightmap on one set, the
+// tiled detail textures on the other) and its lightmapped buildings and cliffs (lightmap and texture): their 2D,
+// bilinearly filtered stages read as a cubic B-spline where magnified (shaders.cpp kSmoothHlsl). Models, effects, the
+// sky, the HUD and the menus draw with one set or none and are left alone. A view only: nothing the game reads changes.
+void MarkSmoothStages(const State& s, bool pretransformed, PixelKey& pk) {
+    if (!g_smooth_magnified || pretransformed || (s.vs_handle & 1)) return;
+    if (((s.vs_handle >> 8) & 0xF) < 2) return;  // D3DFVF_TEXCOUNT
+    for (int i = 0; i < 4; i++) {
+        TexInfo& t = pk.tex[i];
+        if (t.kind != kTex2D || t.rect || t.shadow || (t.flags & kTexWide)) continue;
+        if (s.tss[size_t(i)][kTssMagFilter] < kTexfLinear) continue;  // a point sampled stage stays as it is
+        t.flags |= kTexSmooth;
+    }
+}
+
+// mechassault-recomp patch (soft shadows, j 2026-12-20): F1 > Graphics > Shadow edges. MechAssault draws a 'Mech's
+// shadow as stencil volumes, then one untextured screen quad, stencil tested and blended by its alpha, darkens where the
+// stencil marks shadow. That quad draws here without the stencil test, reading copies of the depth buffer and its
+// stencil (stages 2 and 3, kTexStencil) to give the darkening a soft edge (shaders.cpp kSoftShadowHlsl). Only a quad
+// that writes no stencil, tests no depth and blends by source alpha qualifies: nothing else changes, nothing the game
+// reads changes.
+constexpr float kSoftShadowRadius = 1.5f;      // console pixels each side of the edge
+constexpr float kSoftShadowDepthTol = 0.04f;   // taps further than this share of the centre's depth do not count
+
+bool D3D12Backend::SoftShadowDraw(const State& s, const Assembled& a, DrawTextures& stages) {
+    if (!g_soft_shadows || !a.pretransformed || s.ps || !s.rs[kRsStencilEnable] || !bound_ds_ || !bound_rt_) return false;
+    if (!SimpleState(s, kMBlendEnable) || SimpleState(s, kMSrcBlend) != 0x302) return false;  // GL_SRC_ALPHA
+    if (s.rs[kRsZEnable] && SimpleState(s, kMZWriteEnable)) return false;
+    bool keeps = StencilOp(s.rs[kRsStencilFail]) == D3D12_STENCIL_OP_KEEP &&
+                 StencilOp(SimpleState(s, kMStencilZFail)) == D3D12_STENCIL_OP_KEEP &&
+                 StencilOp(SimpleState(s, kMStencilPass)) == D3D12_STENCIL_OP_KEEP;
+    if (!keeps && (SimpleState(s, kMStencilWriteMask) & 0xFF)) return false;
+    for (int i = 0; i < 4; i++)
+        if (s.textures[size_t(i)] || stages.res[i]) return false;
+    Target& ds = *bound_ds_;
+    if (!soft_z_ || soft_w_ != ds.w || soft_h_ != ds.h) {
+        if (soft_z_) CurrentFrame().garbage.push_back(soft_z_);
+        if (soft_st_) CurrentFrame().garbage.push_back(soft_st_);
+        soft_z_.Reset();
+        soft_st_.Reset();
+        D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
+        D3D12_RESOURCE_DESC td{};
+        td.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+        td.Width = ds.w;
+        td.Height = ds.h;
+        td.DepthOrArraySize = 1;
+        td.MipLevels = 1;
+        td.SampleDesc.Count = 1;
+        td.Format = DXGI_FORMAT_R32_TYPELESS;
+        soft_z_state_ = soft_st_state_ = D3D12_RESOURCE_STATE_COPY_DEST;
+        if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, soft_z_state_, nullptr,
+                                                 IID_PPV_ARGS(&soft_z_))))
+            return false;
+        td.Format = DXGI_FORMAT_R8_TYPELESS;
+        if (FAILED(dev_->CreateCommittedResource(&hp, D3D12_HEAP_FLAG_NONE, &td, soft_st_state_, nullptr,
+                                                 IID_PPV_ARGS(&soft_st_)))) {
+            soft_z_.Reset();
+            return false;
+        }
+        soft_w_ = ds.w;
+        soft_h_ = ds.h;
+    }
+    // the depth plane and the stencil plane, each into its own texture
+    Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_COPY_SOURCE);
+    Transition(soft_z_.Get(), soft_z_state_, D3D12_RESOURCE_STATE_COPY_DEST);
+    Transition(soft_st_.Get(), soft_st_state_, D3D12_RESOURCE_STATE_COPY_DEST);
+    for (UINT plane = 0; plane < 2; plane++) {
+        D3D12_TEXTURE_COPY_LOCATION src{ds.res.Get(), D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+        src.SubresourceIndex = plane;
+        D3D12_TEXTURE_COPY_LOCATION dst{plane ? soft_st_.Get() : soft_z_.Get(),
+                                        D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX, {}};
+        dst.SubresourceIndex = 0;
+        cl_->CopyTextureRegion(&dst, 0, 0, 0, &src, nullptr);
+    }
+    GpuMark("soft shadow copy");
+    Transition(soft_z_.Get(), soft_z_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(soft_st_.Get(), soft_st_state_, D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE);
+    Transition(ds.res.Get(), ds.state, D3D12_RESOURCE_STATE_DEPTH_WRITE);
+    for (int i = 2; i < 4; i++) {
+        stages.res[i] = i == 2 ? soft_z_.Get() : soft_st_.Get();
+        stages.sv[i] = {};
+        stages.sv[i].Format = i == 2 ? DXGI_FORMAT_R32_FLOAT : DXGI_FORMAT_R8_UINT;
+        stages.sv[i].ViewDimension = D3D12_SRV_DIMENSION_TEXTURE2D;
+        stages.sv[i].Shader4ComponentMapping = D3D12_DEFAULT_SHADER_4_COMPONENT_MAPPING;
+        stages.sv[i].Texture2D.MipLevels = 1;
+    }
+    uint32_t mask = SimpleState(s, kMStencilMask) & 0xFF;
+    soft_c_[0][0] = float(ds.w);
+    soft_c_[0][1] = float(ds.h);
+    soft_c_[0][2] = kSoftShadowDepthTol;
+    soft_c_[0][3] = 0;
+    soft_c_[1][0] = float(SimpleState(s, kMStencilRef) & mask);
+    soft_c_[1][1] = float(mask);
+    soft_c_[1][2] = float(Cmp(SimpleState(s, kMStencilFunc)));
+    soft_c_[1][3] = kSoftShadowRadius * float(ds.w) / float(std::max(ds.gw, 1u));
+    return true;
+}
+
 void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) {
     if (SpriteOnStage3(s, prim)) {
         Draw(SpriteStageZero(s), prim, start, count, indices);
@@ -4567,8 +4677,11 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     // stage textures, then the pixel shader made for them
     DrawTextures stages;
     if (!BindStageTexturesAndTargets(s, stages)) return;
+    soft_draw_ = SoftShadowDraw(s, a, stages);  // mechassault-recomp patch: soft shadow edges
     PixelKey pk = MakePixelKey(s, stages.info);
     pk.quad = sh.quad;
+    MarkSmoothStages(s, a.pretransformed, pk);  // mechassault-recomp patch
+    if (soft_draw_) pk.tex[2].flags = pk.tex[3].flags = kTexStencil;
     sh.pkey = Hash(&pk, sizeof(pk));
     sh.sampled = SampledStages(pk);
     EnsurePixelShader(pk, sh);
@@ -4578,6 +4691,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     PsoKey k;
     BuildPipelineKey(s, a, sh.vh, sh.ph, k);
     k.sprite = sh.sprite;
+    if (soft_draw_) k.sten = k.sfunc = k.smask = k.swmask = k.sfail = k.szfail = k.spass = 0;  // soft shadow edges
     ID3D12PipelineState* pso = EnsurePipeline(k, sh.vs_code, sh.ps_code);
     if (!pso) return;
     {  // breakdown-recomp patch: pipeline recipes

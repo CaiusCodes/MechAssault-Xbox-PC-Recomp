@@ -24,6 +24,7 @@
 #include "core/log.h"
 #include "gpu/backend.h"
 #include "gpu/prompts.h"
+#include "gpu/shaders.h"  // g_smooth_magnified
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -335,6 +336,8 @@ void ScriptPad(int port, input::Pad& pad) {
             else if (st.key == "height") g.height = v, display = true;
             else if (st.key == "display_mode") g.display_mode = app::DisplayMode(v), display = true;
             else if (st.key == "fov_percent") g_fov_percent = v;
+            else if (st.key == "smooth_terrain") gpu::g_smooth_magnified = v != 0;  // A/B screenshots
+            else if (st.key == "soft_shadows") gpu::g_soft_shadows = v != 0;
             LOGR("pad script: set %s %u", st.key.c_str(), v);
             if (display) app::ApplyDisplay();
         }

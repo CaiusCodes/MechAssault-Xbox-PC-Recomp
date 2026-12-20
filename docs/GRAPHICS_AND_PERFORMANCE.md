@@ -183,6 +183,6 @@ Mission 1's start logged **no** debug-layer error or warning.
 ## Low-end defaults
 
 Defaults: Auto render scale (output-sized; at most 2x on an integrated GPU), FSR 1 when upscaling, FXAA on,
-V-Sync on, 60 fps cap, anisotropic filtering as the game asks. The renderer costs under 1 ms of CPU per frame at 2x
+V-Sync on, 60 fps cap, 16x anisotropic filtering. The renderer costs under 1 ms of CPU per frame at 2x
 here; the GPU cost scales with render scale (tables above). GPU detection is by dedicated memory only (integrated or not); a weak discrete GPU on a 4K display would still
 render at 4K under Auto. Next: an Auto that lowers the scale when the measured GPU frame time exceeds a budget.

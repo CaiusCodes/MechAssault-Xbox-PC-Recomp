@@ -34,7 +34,8 @@ The game runs at 60 fps (the Xbox ran it at up to 30), or 120, 144, 165 or 240 f
 Render scale 1x is the Xbox's own 640x480; 2x, 3x and 4x draw at 2, 3 or 4 times that, and Auto (the default) draws
 as many pixels as the picture gets on your screen (at most 2x on integrated graphics). When the picture is shown
 larger than it is rendered, FSR 1 upscales it (or plain bilinear, your choice). Anti-aliasing (FXAA or SMAA),
-anisotropic filtering, sharpening, texture sharpness, upscaling, FSR sharpening and draw distance are in F1 > Graphics;
+anisotropic filtering, sharpening, texture sharpness, upscaling, FSR sharpening, draw distance, terrain filtering
+and shadow edges are in F1 > Graphics;
 brightness in F1 > Display; field of view and language in F1 > Game; the campaign unlock, any 'Mech, infinite health,
 infinite ammo, upgraded weapons, instant weapon charge and no weapon cooldown in F1 > Cheats (campaign missions only:
 no cheat works in a Local, LAN or online game).

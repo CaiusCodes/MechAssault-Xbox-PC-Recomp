@@ -6,6 +6,7 @@
 #include "core/input.h"
 #include "core/log.h"
 #include "gpu/backend.h"  // SetPipelineStage
+#include "gpu/shaders.h"  // g_smooth_magnified: Terrain filtering
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 #include "xdk/online.h"  // kServer, Online Play's switch
@@ -141,6 +142,27 @@ void GameMenu() {
         if (app::Slider("##draw", mechassault::g_draw_distance, 100, 300, "%d%%")) app::Save();
         app::Hint("How far the world is drawn, and the fog with it: 100% is the original. Farther costs a little "
                   "speed.");
+        // graphics investigation 2026-12-20: the terrain's and buildings' stretched maps (gpu/shaders.cpp kSmoothHlsl)
+        app::Row("Terrain filtering");
+        int smooth = gpu::g_smooth_magnified ? 1 : 0;
+        const char* kSmooth[] = {"Original", "Smooth"};
+        if (app::Pick("##terrain_filter", smooth, kSmooth, 2)) {
+            gpu::g_smooth_magnified = smooth == 1;
+            app::Save();
+        }
+        app::Hint("Smooth draws the ground's colours, its grass to rock blends and the baked light on the ground and "
+                  "buildings without the blocky creases of the original filtering, up close. Same colours; only how you "
+                  "see it.");
+        // j 2026-12-20: the 'Mechs' stencil shadows with a soft edge (gpu/d3d12.cpp SoftShadowDraw)
+        app::Row("Shadow edges");
+        int soft = gpu::g_soft_shadows ? 1 : 0;
+        const char* kSoft[] = {"Original", "Soft"};
+        if (app::Pick("##shadow_edges", soft, kSoft, 2)) {
+            gpu::g_soft_shadows = soft == 1;
+            app::Save();
+        }
+        app::Hint("Soft gives the shadows of 'Mechs and vehicles a soft edge instead of a hard, jagged one. Same shape "
+                  "and darkness.");
     }
     if (app::MenuPage("Game")) GamePage();
     if (app::MenuPage("Cheats")) CheatsPage();
@@ -254,6 +276,8 @@ const app::GameInfo app::kGame = {
                 {"stick_up_looks_up", &mechassault::g_stick_up_looks_up, nullptr},
                 {"fov_percent", nullptr, &mechassault::g_fov_percent},  // field of view, 80-130
                 {"draw_distance", nullptr, &mechassault::g_draw_distance},  // percent of the game's, 100-300
+                {"smooth_terrain", &gpu::g_smooth_magnified, nullptr},  // F1 > Graphics > Terrain filtering
+                {"soft_shadows", &gpu::g_soft_shadows, nullptr},        // F1 > Graphics > Shadow edges
                 {"unlock_campaign", &mechassault::g_unlock_campaign, nullptr},
                 {"any_mech", &mechassault::g_any_mech, nullptr},  // every 'Mech in Select 'Mech (src/game/any_mech.cpp)
                 // F1 > Cheats for player 1's 'Mech (src/game/cheats.cpp)
