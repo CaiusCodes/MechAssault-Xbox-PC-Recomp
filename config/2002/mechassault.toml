@@ -226,3 +226,9 @@ call = "MechAssaultProfileLoaded"
 [[hook]]
 at = 0x89219
 call = "MechAssaultProfileSaving"
+
+# A terrain patch at the far edge of the terrain read past its row table (src/game/terrain_patch.cpp, a splitscreen
+# crash): Rev 1 0x63690, here after 0x5FF80 returns in 0x62060 (the same code)
+[[hook]]
+at = 0x620D0
+call = "MechAssaultTerrainPatchClamp"
