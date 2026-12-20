@@ -121,7 +121,7 @@ Use **F1 → Check for updates**. The update installs in a click and keeps your 
 - The Linux version has mostly been tested on the Steam Deck, and its menus show controller prompts only.
 - LAN / Virtual LAN only finds games hosted with the same version of this port.
 - LAN / Virtual LAN is the supported way to play together over a network. Online in the Multiplayer menu is greyed out and not part of this build.
-- Windows SmartScreen or your antivirus may warn about the unsigned executable; `ANTIVIRUS.txt` in the folder explains how to allow it.
+- Windows SmartScreen or your antivirus may warn about the unsigned executable; the release's `README.txt` explains how to allow it.
 
 ## Reporting Issues
 

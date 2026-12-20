@@ -26,7 +26,6 @@ rd /s /q "%OUT%\package" 2>nul
 mkdir "%PKG%\licenses" "%PKG%\resources\game" "%PKG%\resources\settings" "%PKG%\resources\saves" "%PKG%\resources\logs" "%PKG%\resources\runtime"
 copy /y "%OUT%\%GAME_EXE%.exe" "%PKG%\" >nul || exit /b 1
 copy /y docs\release\README.txt "%PKG%\README.txt" >nul
-copy /y "docs\release\ANTIVIRUS.txt" "%PKG%\" >nul || exit /b 1
 rem mechassault-recomp: RecompLauncher reads recomplauncher.json from the top of the release, beside the program
 copy /y recomplauncher.json "%PKG%\" >nul || exit /b 1
 copy /y "%SDK%\THIRD_PARTY.txt" "%PKG%\licenses\" >nul

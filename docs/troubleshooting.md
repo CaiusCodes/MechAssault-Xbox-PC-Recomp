@@ -10,7 +10,7 @@ If setup says your copy isn't supported, it saves `MechAssault-copy-check.txt` o
 
 ## Windows SmartScreen or my antivirus blocks the game
 
-The game isn't code-signed, so Windows and some antivirus programs may warn about it. `ANTIVIRUS.txt` in the MechAssault folder explains how to allow it safely.
+The game isn't code-signed, so Windows and some antivirus programs may warn about it. `README.txt` in the MechAssault folder explains how to allow it safely.
 
 ## Motion isn't smooth
 

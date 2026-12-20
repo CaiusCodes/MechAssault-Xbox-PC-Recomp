@@ -107,6 +107,22 @@ resources\logs       logs and crash dumps: attach mechassault.log to bug reports
 resources\runtime    the compiler and the game code built on your PC
 licenses             licences of the included software
 
+If Windows or your antivirus warns
+----------------------------------
+MechAssault.exe isn't signed with a paid code-signing certificate and few people have downloaded it yet, and on the
+first start it builds the game code with the compiler that comes with it (clang.exe, lld-link.exe) and loads the
+MechAssault.dll it made. Windows SmartScreen and many antivirus programs warn about programs like that. Nothing it does
+touches anything outside the MechAssault folder (and your Desktop shortcut, if you ticked it). Microsoft Defender finds
+nothing in it (scanned before release).
+  - "Windows protected your PC" (SmartScreen): click More info, then Run anyway. It asks once for that file. To avoid
+    it for the whole folder, right-click the downloaded .zip before unzipping, choose Properties, tick Unblock, OK.
+  - A file quarantined or deleted (usually MechAssault.exe, MechAssault.dll, clang.exe or lld-link.exe): restore it
+    from the antivirus's quarantine (Windows Security: Virus & threat protection, Protection history) and choose
+    Allow on device, then add an exclusion for the MechAssault folder (Manage settings, Exclusions, Add an exclusion,
+    Folder) and start MechAssault.exe again.
+Only do this for a copy from the project's own release or from the person who builds it. If in doubt, check the file
+at virustotal.com first.
+
 Reporting a problem
 -------------------
 After a crash a message box offers to save a problem report: a zip on your Desktop
