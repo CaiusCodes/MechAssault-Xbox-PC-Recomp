@@ -507,9 +507,14 @@ std::string PsHelpers() { return kPsSbyte + Hooks().Shadow() + kPsTail; }
 // a texel covers more than 2 pixels this reads them as a cubic B-spline instead (four bilinear taps, the usual
 // rearrangement of the 16 weights), fully from 4 pixels a texel: smooth curves, the same colours on average, no
 // sharpening. Where the texture is minified (in the distance) or only slightly magnified nothing changes.
+// The level of detail comes from the texel derivatives as a 16x anisotropic sampler takes it (the footprint's short axis,
+// at least a sixteenth of its long one): CalculateLevelOfDetailUnclamped is not in vkd3d-shader's HLSL compiler, which
+// the Linux version and Wine's d3dcompiler (Proton) use, and the stage's shader failed there (the ground went missing).
 const char* kSmoothHlsl = R"(float4 smoothtex(Texture2D t, SamplerState s, float2 uv, float2 size) {
     float4 lin = t.Sample(s, uv);
-    float w = saturate(-1 - t.CalculateLevelOfDetailUnclamped(s, uv));
+    float2 dx = ddx(uv) * size, dy = ddy(uv) * size;
+    float lx = dot(dx, dx), ly = dot(dy, dy), lmin = min(lx, ly), lmax = max(lx, ly);
+    float w = saturate(-1 - 0.5 * log2(max(max(lmin, lmax / 256), 1e-20)));
     [branch] if (w <= 0 || size.x <= 0 || size.y <= 0) return lin;
     float2 p = uv * size - 0.5, f = frac(p), b = p - f, f2 = f * f, f3 = f2 * f;
     float2 w0 = (1 - f) * (1 - f) * (1 - f) / 6, w1 = (4 - 6 * f2 + 3 * f3) / 6, w3 = f3 / 6, w2 = 1 - w0 - w1 - w3;
