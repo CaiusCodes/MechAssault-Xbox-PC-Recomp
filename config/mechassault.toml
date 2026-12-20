@@ -361,3 +361,10 @@ call = "MechAssaultGrinderSpawnPaint"
 [[hook]]
 at = 0x1D16AB
 call = "MechAssaultGrinderKillCredit"
+
+# A terrain patch (0x63620) whose position is at the far edge of the terrain, or not a number, read past the end of the
+# terrain's row table and crashed (src/game/terrain_patch.cpp, a splitscreen crash). Held to the terrain here, after
+# 0x61540 has turned the position into the patch's first column and row ([ebp-0x18], [ebp-0x14])
+[[hook]]
+at = 0x63690
+call = "MechAssaultTerrainPatchClamp"
