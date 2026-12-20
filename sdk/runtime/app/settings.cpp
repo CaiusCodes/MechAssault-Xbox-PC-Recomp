@@ -318,6 +318,21 @@ Mode CachedOutput() {
     static Mode mode{};
     const Settings& s = Get();
 #ifdef _WIN32
+    // mechassault-recomp patch: windowed, the picture's shape is the window's: a window the player resized (or one
+    // made smaller to fit the desktop, main.cpp) kept the view of the resolution setting or the desktop (3440x1440
+    // gave a 21:9 view letterboxed into whatever shape the window had).
+    if (s.display_mode == DisplayMode::Windowed) {
+        RECT rc{};
+        HWND hwnd = static_cast<HWND>(Window());
+        if (hwnd && GetClientRect(hwnd, &rc) && rc.right > 0 && rc.bottom > 0 && !IsIconic(hwnd)) {
+            std::lock_guard<std::mutex> guard(lock);
+            mode = {uint32_t(rc.right), uint32_t(rc.bottom)};
+            key = {};  // the next non-windowed call looks the mode up again
+            return mode;
+        }
+    }
+#endif
+#ifdef _WIN32
     Key now{s.width, s.height, MonitorFromWindow(static_cast<HWND>(Window()), MONITOR_DEFAULTTOPRIMARY)};
 #else
     Key now{s.width, s.height, nullptr};  // breakdown-recomp patch (native Linux build): the desktop mode is cheap here
