@@ -4,6 +4,7 @@
 #include <SDL3/SDL.h>
 
 #include <algorithm>
+#include <cctype>
 #include <atomic>
 #include <chrono>
 #include <cstdio>
@@ -105,7 +106,10 @@ public:
         ImGui::Begin("##setup", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
         ImGui::PushStyleColor(ImGuiCol_Text, kRed);
         ImGui::SetWindowFontScale(1.6f);
-        ImGui::TextUnformatted("BREAKDOWN");
+        // mechassault-recomp patch: the game's name (it read BREAKDOWN, the game this window came from)
+        std::string heading = app::GameName();
+        for (char& c : heading) c = char(std::toupper(static_cast<unsigned char>(c)));
+        ImGui::TextUnformatted(heading.c_str());
         ImGui::SetWindowFontScale(1.0f);
         ImGui::PopStyleColor();
         ImGui::Separator();
