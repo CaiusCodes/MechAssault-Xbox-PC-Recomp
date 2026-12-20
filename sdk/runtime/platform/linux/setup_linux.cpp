@@ -224,9 +224,17 @@ bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
             if (ImGui::Button("Choose a disc image...")) SDL_ShowOpenFileDialog(OnPicked, &picked, ui.Window(), kIso, 1, here.c_str(), false);
             ImGui::Spacing();
             ImGui::Separator();
+            // mechassault-recomp patch (j, 2026-12-20): a release the Linux version cannot run (the original 2002
+            // release, which on Windows has its own program in the package) is named, and not installed
+            const bool other_release =
+                check.ok && app::kGame.release_note && app::kGame.release_note(check.xbe_code_sha1);
             if (!source.empty()) {
                 ImGui::TextWrapped("%s", source.string().c_str());
-                if (check.ok) {
+                if (other_release) {
+                    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.93f, 0.73f, 0.36f, 1.0f));
+                    ImGui::TextWrapped("Original release detected: the Linux version needs a Rev 1 copy of the game.");
+                    ImGui::PopStyleColor();
+                } else if (check.ok) {
                     Dim(check.title_name + ", " + std::to_string(check.files) + " files, " + Size(check.bytes) +
                         (check.release_match ? "" : " (a copy this build accepts by its code)"));
                 } else {
@@ -239,8 +247,8 @@ bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
                 Dim("No copy found beside the game yet.");
             }
             ImGui::Spacing();
-            ImGui::BeginDisabled(!check.ok);
-            if (ImGui::Button("Import")) {
+            ImGui::BeginDisabled(!check.ok || other_release);
+            if (ImGui::Button("Install")) {  // mechassault-recomp patch: as the Windows installer says (j, 2026-12-20)
                 importing = 1;
                 if (worker.joinable()) worker.join();
                 worker = std::thread([&] {
@@ -276,17 +284,16 @@ bool RunBuildWindow(const app::GameFiles& game) {
             Dim("The first start translates the game's code and compiles it; later starts skip this.");
             ImGui::Spacing();
             std::string stage;
-            float fraction = 0;
+            const float fraction = Fraction();  // mechassault-recomp patch: moves all the way (j, 2026-12-20)
             switch (p.stage.load()) {
                 case GameCodeStage::Translating: stage = "Translating the game's code"; break;
                 case GameCodeStage::Compiling:
                     stage = "Compiling the game's code, file " +
                             std::to_string(std::min(p.files_done.load() + 1, p.files_total.load())) + " of " +
                             std::to_string(p.files_total.load());
-                    fraction = p.bytes_total ? float(p.bytes_done) / float(p.bytes_total) : 0.0f;
                     break;
-                case GameCodeStage::Linking: stage = "Linking the game's code"; fraction = 1; break;
-                case GameCodeStage::Ready: stage = "Ready"; fraction = 1; break;
+                case GameCodeStage::Linking: stage = "Linking the game's code"; break;
+                case GameCodeStage::Ready: stage = "Ready"; break;
             }
             ImGui::TextUnformatted(stage.c_str());
             Bar(fraction);

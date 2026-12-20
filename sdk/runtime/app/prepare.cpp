@@ -218,18 +218,16 @@ bool BuildCode(const GameFiles& game) {
     });
     while (!done) {
         const linuxhost::GameCodeProgress& p = linuxhost::Progress();
-        double f = 0;
+        const double f = linuxhost::Fraction();  // mechassault-recomp patch: moves all the way (j, 2026-12-20)
         std::string text = "Translating the game's code";
         switch (p.stage.load()) {
             case linuxhost::GameCodeStage::Translating: break;
             case linuxhost::GameCodeStage::Compiling:
-                f = p.bytes_total ? double(p.bytes_done) / double(p.bytes_total) : 0.0;
                 text = "Compiling the game's code, file " +
                        std::to_string(std::min(p.files_done.load() + 1, p.files_total.load())) + " of " +
                        std::to_string(p.files_total.load());
                 break;
             default:
-                f = 1;
                 text = "Linking the game's code";
                 break;
         }

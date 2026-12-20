@@ -22,6 +22,8 @@ struct GameCodeProgress {
 };
 
 GameCodeProgress& Progress();
+// mechassault-recomp patch (j, 2026-12-20): the build's progress, 0 to 1, moving all the way (game_code_linux.cpp)
+float Fraction();
 const std::string& Failure();  // what failed, for the player
 bool NeedsBuild(const app::GameFiles& game);
 bool BuildGameCode(const app::GameFiles& game);  // on the calling thread; true built (or nothing to build)

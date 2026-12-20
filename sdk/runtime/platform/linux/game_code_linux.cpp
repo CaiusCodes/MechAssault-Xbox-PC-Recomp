@@ -22,6 +22,8 @@
 #include <cstring>
 #include <fstream>
 #include <map>
+#include <mutex>  // mechassault-recomp patch: the files being compiled, for the bar
+#include <cmath>
 #include <string>
 #include <thread>
 #include <vector>
@@ -73,6 +75,21 @@ fs::path CompileLog() { return app::Paths().logs / "compile.log"; }
 
 GameCodeProgress g_progress;
 std::string g_failure;
+
+// mechassault-recomp patch (j, 2026-12-20): what the bar needs to move all along (Fraction), as on Windows
+// (app/game_code.cpp): when the stage began, the finished files' compile time (each compiler's, summed), the files
+// being compiled now (size, start), the translator's files and since when, and the most the bar has shown
+struct BarState {
+    std::mutex lock;
+    int64_t stage_start = 0;
+    uint64_t busy_ms_done = 0;
+    std::map<pid_t, std::pair<uint64_t, int64_t>> running;  // bytes, start ms
+    std::vector<fs::path> translate_files;
+    fs::file_time_type translate_since{};
+    float translate_part = 0;
+    int64_t translate_checked = 0;
+    float shown = 0;
+} g_bar;
 
 bool Fail(const std::string& what) {
     g_failure = what;
@@ -237,6 +254,16 @@ private:
 };
 
 bool Translate(std::vector<Target>& targets, Processes& run) {
+    {
+        // mechassault-recomp patch: the files it writes, for the bar (Fraction)
+        std::lock_guard l(g_bar.lock);
+        g_bar.translate_files.clear();
+        for (const Target& t : targets)
+            for (uint32_t i = 0; i < PartitionCount(t.image); i++)
+                g_bar.translate_files.push_back(WorkDir(t.image) / ("x86_recomp." + std::to_string(i) + ".cpp"));
+        g_bar.translate_since = fs::file_time_type::clock::now() - std::chrono::seconds(2);
+        g_bar.translate_part = 0;
+    }
     for (Target& t : targets) {
         fs::path work = WorkDir(t.image);
         fs::path xbe = work / t.image.xbe;
@@ -323,6 +350,8 @@ bool Compile(std::vector<Job>& jobs, Processes& run) {
                 return run.Cancel();
             }
             running[pid] = &j;
+            std::lock_guard l(g_bar.lock);  // mechassault-recomp patch: for the bar (Fraction)
+            g_bar.running[pid] = {j.bytes, NowMs()};
         }
         int code = 0;
         pid_t done = run.WaitAny(code);
@@ -334,6 +363,14 @@ bool Compile(std::vector<Job>& jobs, Processes& run) {
         }
         const Job& j = *it->second;
         running.erase(it);
+        {
+            // mechassault-recomp patch: the finished file leaves the bar's list, its compile time counts for the rate
+            std::lock_guard l(g_bar.lock);
+            if (auto b = g_bar.running.find(done); b != g_bar.running.end()) {
+                g_bar.busy_ms_done += uint64_t(std::max<int64_t>(1, NowMs() - b->second.second));
+                g_bar.running.erase(b);
+            }
+        }
         if (code != 0) {
             Fail("Compiling " + j.source.parent_path().filename().string() + "/" + j.source.filename().string() + " failed.");
             return run.Cancel();
@@ -392,6 +429,60 @@ std::string Blocker(const std::vector<Target>& targets) {
 }  // namespace
 
 GameCodeProgress& Progress() { return g_progress; }
+
+// mechassault-recomp patch (j, 2026-12-20): the bar moves all the way through, as on Windows (app/game_code.cpp): it
+// sat at 0% while the code was translated and the first, biggest files compiled, then jumped. Translating fills its
+// share as the translator writes its files, linking by the time it usually takes, a file being compiled counts for the
+// time it has run against the time its size should take, and the bar never goes back.
+namespace {
+constexpr float kTranslateShare = 0.20f, kLinkShare = 0.05f;
+constexpr double kTypicalTranslateMs = 4000, kTypicalLinkMs = 3000, kFirstGuessBytesPerMs = 500;
+double Eased(double elapsed, double typical) {
+    double x = typical > 0 ? std::max(0.0, elapsed) / typical : 1.0;
+    return x <= 1 ? 0.8 * x : 0.8 + 0.19 * (1 - std::exp(-(x - 1)));
+}
+float RawFraction() {
+    const double now = double(NowMs());
+    std::lock_guard l(g_bar.lock);
+    switch (g_progress.stage.load()) {
+        case GameCodeStage::Translating: {
+            if (now - double(g_bar.translate_checked) >= 250) {
+                g_bar.translate_checked = int64_t(now);
+                size_t written = 0;
+                for (const fs::path& f : g_bar.translate_files) {
+                    std::error_code ec;
+                    auto t = fs::last_write_time(f, ec);
+                    if (!ec && t >= g_bar.translate_since) written++;
+                }
+                if (!g_bar.translate_files.empty())
+                    g_bar.translate_part = float(written) / float(g_bar.translate_files.size());
+            }
+            const double by_time = 0.3 * Eased(now - double(g_bar.stage_start), kTypicalTranslateMs);
+            return kTranslateShare * float(std::max(by_time, 0.99 * double(g_bar.translate_part)));
+        }
+        case GameCodeStage::Compiling: {
+            const double total = double(g_progress.bytes_total);
+            if (total <= 0) return kTranslateShare;
+            double done = double(g_progress.bytes_done);
+            const double rate = g_bar.busy_ms_done ? done / double(g_bar.busy_ms_done) : kFirstGuessBytesPerMs;
+            for (const auto& [pid, job] : g_bar.running)
+                done += double(job.first) * Eased(now - double(job.second), double(job.first) / std::max(rate, 1.0));
+            return kTranslateShare + (1 - kTranslateShare - kLinkShare) * float(std::min(done / total, 1.0));
+        }
+        case GameCodeStage::Linking:
+            return 1 - kLinkShare + kLinkShare * float(Eased(now - double(g_bar.stage_start), kTypicalLinkMs));
+        default:
+            return 1.0f;
+    }
+}
+}  // namespace
+
+float Fraction() {
+    const float raw = RawFraction();
+    std::lock_guard l(g_bar.lock);
+    g_bar.shown = std::max(g_bar.shown, raw);
+    return g_bar.shown;
+}
 const std::string& Failure() { return g_failure; }
 
 bool NeedsBuild(const app::GameFiles& game) { return !StaleTargets(game).empty(); }
@@ -402,11 +493,24 @@ bool BuildGameCode(const app::GameFiles& game) {
     if (std::string b = Blocker(targets); !b.empty()) return Fail(b);
     LOGR("Game code: building %s (%s)", kLibrary, StandIn() ? "none built yet" : "built for another executable or game");
     g_progress.stage = GameCodeStage::Translating;
+    {
+        std::lock_guard l(g_bar.lock);  // mechassault-recomp patch: the bar from 0 (Fraction)
+        g_bar.stage_start = NowMs();
+        g_bar.busy_ms_done = 0;
+        g_bar.running.clear();
+        g_bar.translate_part = 0;
+        g_bar.translate_checked = 0;
+        g_bar.shown = 0;
+    }
     Processes run;
     if (!Translate(targets, run)) return false;
     std::vector<Job> jobs;
     for (const Target& t : targets) AddJobs(t.image, jobs);
     if (!Compile(jobs, run)) return false;
+    {
+        std::lock_guard l(g_bar.lock);
+        g_bar.stage_start = NowMs();  // mechassault-recomp patch: the bar's linking share
+    }
     g_progress.stage = GameCodeStage::Linking;
     for (const Target& t : targets)
         if (!Link(t, run)) return false;
