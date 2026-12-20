@@ -323,6 +323,9 @@ struct GameInfo {
     // main one, which an update replaces as well (app/update.cpp)
     const wchar_t* (*release_exe)(const std::vector<uint8_t>& xbe) = nullptr;
     std::vector<std::wstring> other_exes;
+    // mechassault-recomp patch (j, 2026-12-20): a word for the player on a release that plays but not in full (the
+    // original 2002 one: no multiplayer), shown in the installer once the chosen copy checks out; null when none
+    const wchar_t* (*release_note)(const std::string& xbe_code_sha1) = nullptr;
 };
 extern const GameInfo kGame;
 

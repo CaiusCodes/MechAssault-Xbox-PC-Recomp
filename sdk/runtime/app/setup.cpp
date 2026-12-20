@@ -70,6 +70,7 @@ constexpr COLORREF kAsh = RGB(154, 155, 161);
 constexpr COLORREF kSteel = RGB(216, 216, 220);
 constexpr COLORREF kGoodText = RGB(216, 216, 220);
 constexpr COLORREF kBad = RGB(240, 130, 110);
+constexpr COLORREF kWarn = RGB(236, 186, 92);  // mechassault-recomp patch: a copy that plays, but not in full
 constexpr COLORREF kOff = RGB(85, 86, 92);
 constexpr COLORREF kButton = RGB(28, 29, 33);
 constexpr COLORREF kButtonHover = RGB(42, 43, 48);
@@ -364,7 +365,7 @@ void PaintGame(HDC dc, int x, int y, int right) {
     bool imported = g->source == Source::Imported;
     bool can = !Busy() && g->step != Step::Ready;
     Text(dc, {in, cy, inr, cy + S(20)},
-         imported ? L"Your game is imported. Press Play to finish preparing it for this PC."
+         imported ? L"Your game is imported. Press Install to finish preparing it for this PC."
                   : L"Select your " + name + L" disc image or extracted game folder",
          g->fonts.body, kBone);
     cy += S(30);
@@ -410,10 +411,15 @@ void PaintGame(HDC dc, int x, int y, int right) {
     std::wstring hint = g->source == Source::Bad && !g->fix.empty()
                             ? g->fix
                             : L"An .iso, a full disc dump, an xiso or the extracted folder. Your files are only read.";
-    if (!imported) Paragraph(dc, {in, cy, inr, top + h - S(6)}, hint, g->fonts.caption, kAsh);
+    // mechassault-recomp patch (j, 2026-12-20): a copy that plays but not in full (the original 2002 release) says so
+    // in place of the hint, in amber
+    const wchar_t* note = g->source == Source::Ok && kGame.release_note ? kGame.release_note(g->check.xbe_code_sha1)
+                                                                         : nullptr;
+    if (note) Paragraph(dc, {in, cy, inr, top + h - S(6)}, note, g->fonts.body, kWarn);
+    else if (!imported) Paragraph(dc, {in, cy, inr, top + h - S(6)}, hint, g->fonts.caption, kAsh);
     y = top + h + S(18);
 
-    Label(dc, x, y, right, L"Optional extras · applied when you press Play");
+    Label(dc, x, y, right, L"Optional extras · applied when you press Install");
     top = y;
     int rows = ExtraRows();
     h = S(16) + rows * S(46) - S(4);
@@ -603,6 +609,8 @@ void Paint(HDC dc, const RECT& client) {
     }
 
     // the footer: Close and the big Play
+    // mechassault-recomp patch (j, 2026-12-20): it reads INSTALL until the game is imported and built, greyed out until
+    // a copy that checks out is chosen (CanPlay)
     int fy = client.bottom - S(76);
     Fill(dc, {0, fy, client.right, client.bottom}, kFooter);
     Fill(dc, {0, fy, client.right, fy + 1}, kLine);
@@ -611,7 +619,8 @@ void Paint(HDC dc, const RECT& client) {
     if (can) Halo(dc, play, kFooter, kBloodHi, S(12), g->hover == kPlay ? 0.75f : 0.55f);
     Fill(dc, play, can ? (g->hover == kPlay ? kBloodHi : kBlood) : kButton);
     Frame(dc, play, can ? kGlow : kFieldLine);
-    Text(dc, play, L"PLAY", g->fonts.play, can ? kWhite : kOff, DT_CENTER, 30);
+    const bool ready = g->step == Step::Ready;
+    Text(dc, play, ready ? L"PLAY" : L"INSTALL", g->fonts.play, can ? kWhite : kOff, DT_CENTER, ready ? 30 : 12);
     if (can) AddHit(kPlay, play);
     RECT close{play.left - S(12) - S(104), play.top, play.left - S(12), play.bottom};
     Button(dc, kClose, close, Busy() && g->step != Step::Checking ? L"Stop" : L"Close", g->step != Step::Checking);
@@ -702,6 +711,9 @@ void OnInspected() {
          gameimport::KindName(c.kind), c.title_id, c.title_name.c_str(), c.xbe_sha1.c_str(), c.xbe_code_sha1.c_str(), c.files,
          (unsigned long long)c.bytes, c.ok ? "ok" : c.problem.c_str());
     g->source = c.ok ? Source::Ok : Source::Bad;
+    // mechassault-recomp patch: the installer's note on a copy that plays but not in full (GameInfo::release_note)
+    if (const wchar_t* note = c.ok && kGame.release_note ? kGame.release_note(c.xbe_code_sha1) : nullptr)
+        LOGR("Setup: note: %ls", note);
     g->message = Wide(c.problem);
     g->fix = Wide(c.fix);
     // mechassault-recomp patch: MechAssault but not a release this build runs: a report on the copy for the player to

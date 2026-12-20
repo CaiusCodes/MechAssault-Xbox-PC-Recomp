@@ -14,8 +14,10 @@
 #include <algorithm>
 #include <atomic>
 #include <chrono>
+#include <cmath>  // mechassault-recomp patch: std::exp, the progress bar's easing
 #include <fstream>
 #include <functional>
+#include <mutex>  // mechassault-recomp patch: the files being compiled
 #include <string_view>
 #include <thread>
 
@@ -73,6 +75,14 @@ struct Progress {
     std::atomic<uint32_t> first_wave{1};  // files compiled before the time left is worth showing
     std::atomic<int64_t> compile_start{0};  // steady clock ms
     std::atomic<bool> cancel{false};
+    // mechassault-recomp patch (j, 2026-12-20): what the bar needs to move all along (Fraction): when the current
+    // stage began, how long the finished files took to compile (each compiler's own time, summed), the files being
+    // compiled now (their size and start), and the most the bar has shown so far
+    std::atomic<int64_t> stage_start{0};
+    std::atomic<uint64_t> busy_ms_done{0};
+    std::mutex running_lock;
+    std::vector<std::pair<uint64_t, int64_t>> running;  // bytes, start ms; under running_lock
+    std::atomic<float> shown{0.0f};
 };
 
 Progress g_progress;
@@ -397,6 +407,8 @@ bool Compile(std::vector<Job>& jobs, Processes& run) {
             }
             running.push_back(process);
             running_jobs.push_back(&jobs[next]);
+            std::lock_guard l(g_progress.running_lock);  // mechassault-recomp patch: for the bar (Fraction)
+            g_progress.running.push_back({jobs[next].bytes, NowMs()});
         }
         DWORD wait = WaitForMultipleObjects(DWORD(running.size()), running.data(), FALSE, 250);
         if (g_progress.cancel) return run.Cancel();
@@ -405,6 +417,14 @@ bool Compile(std::vector<Job>& jobs, Processes& run) {
         if (done >= running.size()) {
             RecordFailure(L"Waiting on the compilers failed.");
             return run.Cancel();
+        }
+        {
+            // mechassault-recomp patch: the finished file leaves the bar's list, its compile time counts for the rate
+            std::lock_guard l(g_progress.running_lock);
+            auto& list = g_progress.running;
+            const auto& entry = list[done];  // same order as running_jobs
+            g_progress.busy_ms_done += uint64_t(std::max<int64_t>(1, NowMs() - entry.second));
+            list.erase(list.begin() + done);
         }
         if (!FinishJob(*running_jobs[done], running[done])) return run.Cancel();
         running.erase(running.begin() + done);
@@ -439,6 +459,7 @@ bool Build(std::vector<Target>& targets) {
     std::vector<Job> jobs;
     for (const Target& target : targets) AddJobs(*target.image, jobs);
     if (!Compile(jobs, run)) return false;
+    g_progress.stage_start = NowMs();  // mechassault-recomp patch: the bar's linking share
     g_progress.stage = Stage::Linking;
     for (const Target& target : targets)
         if (!Link(target, run)) return false;
@@ -493,15 +514,51 @@ std::wstring TimeLeftText() {
     return L"About " + std::to_wstring(minutes) + (minutes == 1 ? L" minute left" : L" minutes left");
 }
 
-float Fraction() {
+// mechassault-recomp patch (j, 2026-12-20): the bar moves all the way through. It sat at 0% while the code was
+// translated and while the first, biggest files compiled (16 at once, so they finished together), then jumped to
+// about 40%. Now translating and linking each have a share that fills by the time they usually take, a file being
+// compiled counts for the time it has run against the time its size should take (at the rate the finished files went,
+// a first guess before any has), and the bar never goes back.
+constexpr float kTranslateShare = 0.10f, kLinkShare = 0.05f;
+constexpr double kTypicalTranslateMs = 4000, kTypicalLinkMs = 3000;
+constexpr double kFirstGuessBytesPerMs = 500;  // one compiler, before any file has finished (about 0.5 MB a second)
+
+// how much of a step that has run elapsed of its typical time is done: steady up to 80% at the typical time, then
+// slower and slower toward 99%, never all of it
+double Eased(double elapsed, double typical) {
+    double x = typical > 0 ? std::max(0.0, elapsed) / typical : 1.0;
+    return x <= 1 ? 0.8 * x : 0.8 + 0.19 * (1 - std::exp(-(x - 1)));
+}
+
+float RawFraction() {
+    const double now = double(NowMs());
     switch (g_progress.stage.load()) {
         case Stage::Translating:
-            return 0.0f;
-        case Stage::Compiling:
-            return g_progress.bytes_total ? float(g_progress.bytes_done) / float(g_progress.bytes_total) : 0.0f;
+            return kTranslateShare * float(Eased(now - double(g_progress.stage_start), kTypicalTranslateMs));
+        case Stage::Compiling: {
+            const double total = double(g_progress.bytes_total);
+            if (total <= 0) return kTranslateShare;
+            double done = double(g_progress.bytes_done);
+            const uint64_t busy = g_progress.busy_ms_done;
+            const double rate = busy ? done / double(busy) : kFirstGuessBytesPerMs;
+            {
+                std::lock_guard l(g_progress.running_lock);
+                for (const auto& [bytes, start] : g_progress.running)
+                    done += double(bytes) * Eased(now - double(start), double(bytes) / std::max(rate, 1.0));
+            }
+            return kTranslateShare + (1 - kTranslateShare - kLinkShare) * float(std::min(done / total, 1.0));
+        }
+        case Stage::Linking:
+            return 1 - kLinkShare + kLinkShare * float(Eased(now - double(g_progress.stage_start), kTypicalLinkMs));
         default:
             return 1.0f;
     }
+}
+
+float Fraction() {
+    float f = std::max(RawFraction(), g_progress.shown.load());
+    g_progress.shown = f;
+    return f;
 }
 
 void DrawLine(HDC dc, RECT row, const std::wstring& text, COLORREF color, UINT align) {
@@ -746,6 +803,13 @@ void ResetProgress() {
     g_progress.first_wave = 1;
     g_progress.compile_start = 0;
     g_progress.cancel = false;
+    g_progress.stage_start = NowMs();  // mechassault-recomp patch: the bar (Fraction)
+    g_progress.busy_ms_done = 0;
+    g_progress.shown = 0.0f;
+    {
+        std::lock_guard l(g_progress.running_lock);
+        g_progress.running.clear();
+    }
     g_failure.clear();
     g_start = false;
 }

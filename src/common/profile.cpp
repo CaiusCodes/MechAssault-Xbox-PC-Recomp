@@ -20,6 +20,11 @@ const wchar_t* ReleaseProgram(const std::vector<uint8_t>& xbe) {
     return gameimport::XbeCodeSha1(xbe) == k2002Code ? L"resources\\runtime\\2002\\MechAssault.exe" : L"MechAssault.exe";
 }
 
+// the installer's note on a copy that plays but not in full (GameInfo::release_note, j 2026-12-20)
+const wchar_t* ReleaseNote(const std::string& code) {
+    return code == k2002Code ? L"Original release detected: a Rev 1 copy of the game is required for multiplayer." : nullptr;
+}
+
 const gameimport::Profile& Profile() {
     static const gameimport::Profile profile = [] {
         gameimport::Profile p;

@@ -33,6 +33,7 @@ extern bool g_mouse_aim;
 extern uint32_t g_mouse_sensitivity;
 const gameimport::Profile& Profile();  // src/common/profile.cpp
 const wchar_t* ReleaseProgram(const std::vector<uint8_t>& xbe);
+const wchar_t* ReleaseNote(const std::string& xbe_code_sha1);
 extern bool g_mouse_invert_y;
 extern bool g_stick_up_looks_up;  // src/common/mouse_aim.cpp
 extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
@@ -328,4 +329,5 @@ const app::GameInfo app::kGame = {
     // the original 2002 release's own program in the package (issue #11; src/common/profile.cpp)
     .release_exe = mechassault::ReleaseProgram,
     .other_exes = {L"resources\\runtime\\2002\\MechAssault.exe"},
+    .release_note = mechassault::ReleaseNote,  // the installer warns that the 2002 release has no multiplayer
 };
