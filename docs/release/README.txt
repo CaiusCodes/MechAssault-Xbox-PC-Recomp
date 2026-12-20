@@ -14,13 +14,13 @@ First start
        folders beside it).
    It is checked on the spot: MechAssault (USA) Rev 1, the 2003 reissue most copies are, is the main release this
    version supports. The original 2002 disc, MechAssault (USA, Europe), plays single player and Local split screen;
-   LAN, Online Play, downloadable content and any 'Mech in missions need Rev 1. A copy patched by a mod
+   LAN / Virtual LAN, downloadable content and any 'Mech in missions need Rev 1 (the setup says so in amber). A copy patched by a mod
    pack or dump tool (region-free, HDD-ready, re-signed) is fine as long as its game code is unchanged. Your own
    image or folder is only read, never changed.
 4. Tick the extras you want (fullscreen, a desktop shortcut, unlocking the whole campaign, any 'Mech in missions,
    the game's language; most can be changed later in F1). Saved games and profiles go in
    resources\saves unless you browse for another folder under Game save location. Mouse aim is on; F1 > Controls
-   turns it off. Then press Play.
+   turns it off. Then press Install (it stays greyed out until your copy checks out).
 5. The Prepare tab copies the game into resources\game and builds the game code for your PC from your copy (about a
    minute; this happens once). Then the Play tab shows your setup and the controls: press Play.
 
@@ -39,6 +39,10 @@ and shadow edges are in F1 > Graphics;
 brightness in F1 > Display; field of view and language in F1 > Game; the campaign unlock, any 'Mech, infinite health,
 infinite ammo, upgraded weapons, instant weapon charge and no weapon cooldown in F1 > Cheats (campaign missions only:
 no cheat works in a Local, LAN or online game).
+AI textures (experimental, off by default): F1 > Textures > AI 2x or AI 4x upscales the game's textures on your own PC,
+from your own game files, the first time each is drawn, and keeps them in textures\ai for next time (graphics card
+through Vulkan, or the processor). Texture packs and texture dumping are on F1 > Textures too.
+In Select 'Mech, the six 'Mechs that had no video (Hackman, Owens, Kit Fox, Mad Dog, Bowman, Ymir) walk in 3D.
 Every setting applies at once, without a restart.
 Widescreen (16:9, 21:9 and wider): the game shows more at the sides, nothing stretched or missing; the radar and weapon gauges
 move out to the screen's edges, menus and movies stay 4:3 in the middle. F1 > Display > Aspect ratio can switch back
@@ -57,7 +61,8 @@ the internet two ways:
 ONLINE shows greyed out in the Multiplayer menu: it is not part of this build.
 Your profile is asked for the first time only (B in the games list, "Profile", picks another). The games list shows
 each game's ping; X (keyboard 1) searches again at once. The lobby shows how many players are in. Two players on one
-PC can host or join together: on the profile screen the second player presses A twice on a second controller. When
+PC can host or join together: on the profile screen the second player presses A twice on a second controller.
+In the lobby the mouse works too: point at your 'Mech or Skin to highlight it, click to go to the next one. When
 the host quits a match, the host gets a lobby with the same settings and the others rejoin it after one A.
 The game only hears LAN / Virtual LAN data from your own networks (LAN, virtual LAN) and your join address, or anyone
 while Players from the internet is on; anything else, anything not shaped like the game's own data, or more than a

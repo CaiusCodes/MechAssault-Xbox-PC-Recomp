@@ -15,7 +15,8 @@ First start
 2. Start ./MechAssault (double click it in the file manager, or run it in a terminal).
 3. The setup window asks for your game: a disc image made from your original disc (.iso), or the folder with the
    extracted game files (default.xbe and the .mgf files beside it). A copy beside this folder is found by itself.
-   MechAssault (USA) Rev 1 is the release this version supports. Your own image or folder is only read, never
+   MechAssault (USA) Rev 1 is the release this version supports (the original 2002 disc plays on Windows only for
+   now; the setup says so). Press Install once your copy checks out. Your own image or folder is only read, never
    changed. Without a desktop (Steam Deck Game Mode) import once from desktop mode, or run
    ./MechAssault --import /path/to/your/copy
    which imports, builds the game's code for your PC and exits; the next start goes straight into the game.
@@ -33,6 +34,10 @@ As in the Windows version: F1 opens the settings (on a controller hold Back and 
 F8 marks a bug. Settings are in resources/settings/settings.toml, saves in resources/saves, logs in resources/logs
 (mechassault.log), the compiler and the game code built on your PC in resources/runtime.
 Run in a terminal, ./MechAssault prints a crash's call stack; the log has it too.
+
+Graphics, textures and the lobby, as on Windows: soft 'Mech shadow edges, smooth terrain filtering and 16x
+anisotropic filtering (F1 > Graphics), optional AI textures (F1 > Textures > AI 2x or 4x, through Vulkan), 3D
+'Mechs in Select 'Mech for the six without a video, and in the LAN lobby a click on your 'Mech or Skin changes it.
 
 Not in this version yet: the keyboard and mouse button pictures in the game's menus (the controller's are shown)
 and the problem report zip (send the logs folder).

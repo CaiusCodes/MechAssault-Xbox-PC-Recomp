@@ -27,6 +27,7 @@ Free and open-source.
 - **High frame rates:** 60 FPS by default or 120, 144, 165, 240 or uncapped at the game's normal speed
 - **Image quality:** FXAA or SMAA, FSR 1 upscaling, sharpening, anisotropic filtering (16x by default) and enhanced texture detail
 - **Softer look, same art:** soft edges on 'Mech shadows and smooth filtering of the stretched ground textures, each with an Original setting
+- **AI textures (optional, experimental):** F1 > Textures > AI 2x or AI 4x upscales the game's textures on your own PC from your own game files, and keeps them for next time
 - **Draw distance:** up to 3x the original with adjustable field of view and brightness
 - **Display options:** fullscreen, borderless or windowed, V-Sync, FPS limit and FPS counter
 
@@ -34,6 +35,7 @@ Free and open-source.
 
 - **Keyboard and mouse:** mouse look and aim, fully rebindable keys and mouse buttons, and mouse support in menus
 - **Dynamic input prompts:** on-screen prompts show your keys when no controller is plugged in (Windows)
+- **3D 'Mechs in Select 'Mech:** the six 'Mechs that had no video walk on the spot in real time instead of a black panel
 - **Controller support:** any XInput or SDL controller, with the original console layout; right stick up looks up (Start > Controller Options > Invert Y Axis to change it)
 - **Settings at any time:** press F1, and changes apply straight away
 - **Built-in updater** and **Exit Game** on the title menu
@@ -43,7 +45,7 @@ Free and open-source.
 
 - **Split-screen:** two players on one PC, the second with a controller
 - **LAN / Virtual LAN** (the Xbox's System Link): over a home network, or online with a virtual LAN (Radmin VPN, ZeroTier, Hamachi: no settings needed; Tailscale with a join address) or direct address ([how to play online](docs/multiplayer.md)); 'Mechs update 20 times a second instead of 5
-- **A friendlier games list:** your profile is asked for once, each game shows its ping, X searches again at once, and the lobby shows how many players are in. Two players on one PC can join a LAN game together (second controller), and when the host quits a match everyone gets back into a lobby with the same settings
+- **A friendlier games list:** your profile is asked for once, each game shows its ping, X searches again at once, and the lobby shows how many players are in. Two players on one PC can join a LAN game together (second controller), and when the host quits a match everyone gets back into a lobby with the same settings. In the lobby, click your 'Mech or Skin to change it
 - **Grinder for up to 4 players:** the co-op mode against waves of enemy 'Mechs, now over LAN / Virtual LAN too
 - **Cheats (F1 > Cheats):** unlock the whole campaign, any 'Mech in missions, infinite health and ammo, upgraded weapons, instant weapon charge and no weapon cooldown. Campaign only, never in multiplayer
 - **Three languages:** text and speech in English, Français and Deutsch
@@ -67,7 +69,7 @@ Free and open-source.
 1. Download the [Windows](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault.zip) or [Linux](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz) release and extract the **MechAssault** folder anywhere you can write to (not Program Files).
 2. Run `MechAssault.exe` on Windows or `MechAssault` on Linux.
 3. Select your copy of the game: a disc image (`.iso`) or a folder of extracted game files. A copy inside or next to the MechAssault folder is found automatically.
-4. Choose your options and click **Play** (on Linux, click **Import**; all options are in the in-game settings).
+4. Choose your options and click **Install** (all options are also in the in-game settings).
 
 The first launch prepares the game for your PC. It takes a minute or two (a few minutes on a Steam Deck) and only happens once. Your original copy is never changed and isn't needed afterwards.
 
@@ -79,7 +81,7 @@ Playing on a Steam Deck? See [Steam Deck setup](docs/steam-deck.md).
 
 - **Windows:** Windows 10 or 11 (64-bit) with a DirectX 12 compatible graphics card
 - **Linux:** 64-bit (x86-64) with Vulkan 1.3 drivers and glibc 2.39 or newer
-- Your own copy of **MechAssault (USA) Rev 1**, the 2003 reissue most copies are. Region-free and HDD-ready copies work; the original 2002 disc isn't supported yet
+- Your own copy of **MechAssault (USA) Rev 1**, the 2003 reissue most copies are. Region-free and HDD-ready copies work. On Windows the original 2002 disc, MechAssault (USA, Europe), also plays the campaign and split screen; LAN, downloadable content and any 'Mech in missions need Rev 1
 
 ## Controls
 
@@ -118,7 +120,7 @@ Use **F1 → Check for updates**. The update installs in a click and keeps your 
 ## Known Limitations
 
 - Not every campaign mission has been played through on this version yet.
-- The Linux version has mostly been tested on the Steam Deck, and its menus show controller prompts only.
+- The Linux version has mostly been tested on the Steam Deck, and its menus show controller prompts only. It needs a Rev 1 copy: the original 2002 disc plays on Windows only for now.
 - LAN / Virtual LAN only finds games hosted with the same version of this port.
 - LAN / Virtual LAN is the supported way to play together over a network. Online in the Multiplayer menu is greyed out and not part of this build.
 - Windows SmartScreen or your antivirus may warn about the unsigned executable; the release's `README.txt` explains how to allow it.
