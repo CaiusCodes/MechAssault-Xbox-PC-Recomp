@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <thread>
 
 #include "app/app.h"  // mechassault-recomp patch: GameInfo::file_opened
 #include "kernel/disc.h"
@@ -700,6 +701,23 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
                 f->fp = nullptr;
             }
             fs::rename(f->host, host, ec);
+            // mechassault-recomp patch (issue #13): at a mission's end the game restarts, and the new instance copies
+            // Common.mgf to z:\filecopy.tmp again and renames it over z:\fbd13caa.cache. The old instance keeps that
+            // file open until this one shows its first frames (kernel::Relaunch), so on a slower PC the rename came
+            // first, failed with "Access is denied" and the game crashed. Let the old instance go now and try again
+            // while it exits; an antivirus scan of the fresh 96 MB file holds it the same way for a moment.
+            if (ec) {
+                if (app::HandingOver()) {
+                    LOGR("NtSetInformationFile: %s is held, letting the previous instance go", target.c_str());
+                    app::FinishHandover();
+                }
+                for (int i = 0; ec && i < 200; i++) {  // up to 10 s
+                    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+                    ec.clear();
+                    fs::rename(f->host, host, ec);
+                }
+                if (!ec) LOGR("NtSetInformationFile: rename to %s done on a retry", target.c_str());
+            }
             if (!ec) f->host = host;
             if (was_open) {
                 f->fp = std::fopen(f->host.string().c_str(), "r+b");
