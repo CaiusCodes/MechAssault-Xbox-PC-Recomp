@@ -703,9 +703,10 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
             fs::rename(f->host, host, ec);
             // mechassault-recomp patch (issue #13): at a mission's end the game restarts, and the new instance copies
             // Common.mgf to z:\filecopy.tmp again and renames it over z:\fbd13caa.cache. The old instance keeps that
-            // file open until this one shows its first frames (kernel::Relaunch), so on a slower PC the rename came
-            // first, failed with "Access is denied" and the game crashed. Let the old instance go now and try again
-            // while it exits; an antivirus scan of the fresh 96 MB file holds it the same way for a moment.
+            // file open until this one shows its first frames (kernel::Relaunch), and this one refills the cache before
+            // it draws anything, so each waited on the other: the rename failed with "Access is denied" and the game
+            // hung, then closed. Let the old instance go now and try again while it exits; an antivirus scan of the
+            // fresh 96 MB file holds it the same way for a moment.
             if (ec) {
                 if (app::HandingOver()) {
                     LOGR("NtSetInformationFile: %s is held, letting the previous instance go", target.c_str());
