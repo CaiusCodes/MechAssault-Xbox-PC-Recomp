@@ -406,3 +406,25 @@ call = "MechAssaultPreviewDraw"
 [[hook]]
 at = 0xACBC0
 call = "MechAssaultPreviewEnd"
+
+# F1 > Camera (src/game/camera_view.cpp): the third-person camera's update, its distance and height scaled from its
+# start to its one way out; and the camera shake's update, its reach scaled, with its two ways out
+[[hook]]
+at = 0xEE7E0  # 2002: 0xE3110
+call = "MechAssaultCameraBegin"
+
+[[hook]]
+at = 0xEF26B  # 2002: 0xE3B9B
+call = "MechAssaultCameraEnd"
+
+[[hook]]
+at = 0x15C4CE  # 2002: 0x149C9E
+call = "MechAssaultShakeBegin"
+
+[[hook]]
+at = 0x15C5AB  # 2002: 0x149D7B
+call = "MechAssaultShakeEnd"
+
+[[hook]]
+at = 0x15C746  # 2002: 0x149F16
+call = "MechAssaultShakeEnd"
