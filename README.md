@@ -81,7 +81,7 @@ Playing on a Steam Deck? See [Steam Deck setup](docs/steam-deck.md).
 
 - **Windows:** Windows 10 or 11 (64-bit) with a DirectX 12 compatible graphics card
 - **Linux:** 64-bit (x86-64) with Vulkan 1.3 drivers and glibc 2.39 or newer
-- Your own copy of **MechAssault (USA) Rev 1**, the 2003 reissue most copies are. Region-free and HDD-ready copies work. On Windows the original 2002 disc, MechAssault (USA, Europe), also plays the campaign and split screen; LAN, downloadable content and any 'Mech in missions need Rev 1
+- Your own copy of **MechAssault (USA) Rev 1**, the 2003 reissue most copies are. Region-free and HDD-ready copies work. The original 2002 disc, MechAssault (USA, Europe), also plays the campaign and split screen; LAN, downloadable content and any 'Mech in missions need Rev 1
 
 ## Controls
 
@@ -120,7 +120,7 @@ Use **F1 → Check for updates**. The update installs in a click and keeps your 
 ## Known Limitations
 
 - Not every campaign mission has been played through on this version yet.
-- The Linux version has mostly been tested on the Steam Deck, and its menus show controller prompts only. It needs a Rev 1 copy: the original 2002 disc plays on Windows only for now.
+- The Linux version has mostly been tested on the Steam Deck, and its menus show controller prompts only. A 2002 copy plays the campaign and Local split screen there too.
 - LAN / Virtual LAN only finds games hosted with the same version of this port.
 - LAN / Virtual LAN is the supported way to play together over a network. Online in the Multiplayer menu is greyed out and not part of this build.
 - Windows SmartScreen or your antivirus may warn about the unsigned executable; the release's `README.txt` explains how to allow it.

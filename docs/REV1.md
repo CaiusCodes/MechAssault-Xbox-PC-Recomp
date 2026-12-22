@@ -97,3 +97,16 @@ release.bat rev1 r2002
 - Rev 1 only, left out on 2002: Any 'Mech in missions (greyed in F1), Online Play's screens, Grinder over the network,
   the network cleanup, downloadable content (no F1 row). The Multiplayer menu greys out LAN and Online Play and says
   they need Rev 1; the datagram checks were made for Rev 1's messages (`datagram_check.cpp`).
+
+### On Linux (2026-12-22)
+
+The Linux tarball carries the 2002 program too: `resources/runtime/2002/MechAssault`, a release build configured with
+`-DMECHASSAULT_RELEASE_DIR=2002 -DXBE_CONFIG_DIR=<repo>/config/2002 -DXBE_GENERATED_DIR=<generated-2002>
+-DXBE_SHA1=682ddd1ecda1e5110f9339dab0c31d296d51777b` (the Windows build's generated headers, as for Rev 1), put in by
+`tools/make_linux_release.sh <rev1 build> <out> <2002 build>` with its stand-in library in `resources/runtime/2002/stub`
+(RUNPATH `$ORIGIN:$ORIGIN/stub:$ORIGIN/../../../lib`: its own built library first) and its configs in
+`resources/runtime/compiler/config/2002`. The main program replaces itself with it (exec) for a 2002 copy: at start,
+after the setup's import, after `--import` (as `--build-code`) and in `--prepare`
+(`sdk/runtime/platform/linux/main_linux.cpp`). Its work folder and built library are in `2002` subfolders
+(`game_code_linux.cpp` InRelease). The updater installs it too; a v0.8.3 updater does not know it, so a 2002 player
+on Linux starts from the full tarball.
