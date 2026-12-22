@@ -124,8 +124,10 @@ struct OneAtATime {
         fd = open((Paths().runtime / "prepare.lock").c_str(), O_RDWR | O_CREAT | O_CLOEXEC, 0644);
         if (fd >= 0) flock(fd, LOCK_EX);
     }
-    ~OneAtATime() {
+    ~OneAtATime() { Release(); }
+    void Release() {  // mechassault-recomp patch: before handing over (HandOver)
         if (fd >= 0) close(fd);  // the lock goes with it
+        fd = -1;
     }
 #endif
 };
@@ -325,15 +327,14 @@ int PrepareCommand() {
         Say("The imported game could not be read. Pick your copy of " + profile->name + " again.");
         return kExitFailed;
     }
-#ifdef _WIN32
     // mechassault-recomp patch: a release another program of the package runs (the original 2002 one, app.h): its own
-    // --prepare builds the code, its lines on this stdout
+    // --prepare builds the code, its lines on this stdout (on Linux it replaces this process)
     if (std::filesystem::path other = ReleaseExe(game.xbe); !other.empty()) {
         LOGR("prepare: handing over to %s", gameimport::Utf8(other).c_str());
         one.Release();
-        return HandOver(other, L" --carry-log");
+        const int code = HandOver(other, L" --carry-log");
+        return code < 0 ? kExitFailed : code;
     }
-#endif
     if (!BuildCode(game)) return kExitFailed;
     MarkReady();
     Progress(1, "Ready");

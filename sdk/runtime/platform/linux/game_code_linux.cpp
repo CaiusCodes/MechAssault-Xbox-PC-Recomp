@@ -68,9 +68,19 @@ struct Image {
 };
 
 fs::path CompilerDir() { return app::Paths().runtime / "compiler"; }
-fs::path WorkDir(const Image& image) { return CompilerDir() / "work" / image.exe; }
+// mechassault-recomp patch: the program of a second release in the package (the original 2002 release's, built with
+// XBE_RELEASE_DIR) keeps what is its own in that folder, as on Windows (app/game_code.cpp): its configs
+// (compiler/config/<release>), its work folder and its library (runtime/<release>, beside the program, whose RUNPATH
+// looks there first). The compiler itself and the headers are shared. A development build: no subfolder.
+fs::path InRelease(const fs::path& dir) {
+#ifdef XBE_RELEASE_DIR
+    if (app::Paths().portable) return dir / XBE_RELEASE_DIR;
+#endif
+    return dir;
+}
+fs::path WorkDir(const Image& image) { return InRelease(CompilerDir() / "work") / image.exe; }
 fs::path StampFile(const Image& image) { return WorkDir(image) / "built.txt"; }
-fs::path CodeLibrary() { return app::Paths().runtime / kLibrary; }
+fs::path CodeLibrary() { return InRelease(app::Paths().runtime) / kLibrary; }
 fs::path CompileLog() { return app::Paths().logs / "compile.log"; }
 
 GameCodeProgress g_progress;
@@ -103,7 +113,8 @@ bool Fail(const std::string& what) {
 fs::path ConfigFor(const std::string& xbe, fs::path* entry = nullptr) {
     std::error_code ec;
     std::vector<std::pair<fs::path, toml::table>> configs;
-    for (auto& e : fs::directory_iterator(CompilerDir() / "config", ec)) {
+    for (auto& e : fs::directory_iterator(InRelease(CompilerDir() / "config"), ec)) {
+        if (!e.is_regular_file(ec)) continue;  // mechassault-recomp patch: another release's subfolder
         try {
             configs.push_back({e.path(), toml::parse_file(e.path().string())});
         } catch (const toml::parse_error&) {

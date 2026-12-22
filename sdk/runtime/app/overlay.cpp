@@ -1502,7 +1502,7 @@ void LoadMenuFont() {
                           "/usr/share/fonts/truetype/noto/NotoSans-Regular.ttf",
                           "/usr/share/fonts/google-noto/NotoSans-Regular.ttf", "/usr/share/fonts/TTF/DejaVuSans.ttf",
                           "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf"}) {
-        std::filesystem::path p = f[0] == '/' ? std::filesystem::path(f) : ExeDir() / f;
+        std::filesystem::path p = f[0] == '/' ? std::filesystem::path(f) : PackageDir() / f;  // mechassault-recomp patch: PackageDir
         std::error_code ec;
         if (std::filesystem::is_regular_file(p, ec)) {
             path = p.string();

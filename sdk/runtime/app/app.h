@@ -138,11 +138,12 @@ std::filesystem::path ExeDir();
 // program; for another release's program, kept in resources\runtime\<release>, the folder three up, whose resources
 // both share (Paths). GameInfo::release_exe names the program for a release.
 std::filesystem::path PackageDir();
-// the program of this package that runs the release xbe is, when that is not this one; empty for this one, outside a
-// package and on Linux
+// the program of this package that runs the release xbe is, when that is not this one; empty for this one and outside
+// a package
 std::filesystem::path ReleaseExe(const std::vector<uint8_t>& xbe);
 // runs that program in this one's place: this command line with extra (and --handed-over) added, this console's
-// handles; waits for it and gives its exit code, or -1 when it could not start (said in a message box)
+// handles; waits for it and gives its exit code, or -1 when it could not start (said in a message box). On Linux the
+// program replaces this process (exec, same process id), so it returns only when that failed (-1)
 int HandOver(const std::filesystem::path& exe, const wchar_t* extra = L"");
 bool HandedOver();  // started by HandOver
 // breakdown-recomp patch: where things go. A release with a resources folder beside the exe keeps everything under

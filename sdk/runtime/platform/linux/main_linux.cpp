@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cerrno>
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
@@ -17,6 +18,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>  // mechassault-recomp patch: ImportedReleaseExe
 #include <mutex>
 #include <string>
 #include <thread>
@@ -244,6 +246,61 @@ std::filesystem::path ExeDir() {
     return dir;
 }
 
+// mechassault-recomp patch: one package for two releases, as on Windows (app/main.cpp; app.h): the original 2002
+// release's program lives in resources/runtime/2002 and the main program hands a 2002 copy over to it
+std::filesystem::path ReleaseExe(const std::vector<uint8_t>& xbe) {
+    if (!kGame.release_exe || !Paths().portable) return {};
+    const wchar_t* name = kGame.release_exe(xbe);
+    if (!name) return {};
+    std::filesystem::path exe = PackageDir() / std::filesystem::path(name);
+    std::error_code ec;
+    if (std::filesystem::equivalent(exe, "/proc/self/exe", ec)) return {};
+    return exe;
+}
+
+bool HandedOver() { return HasArg("--handed-over"); }
+
+int HandOver(const std::filesystem::path& exe, const wchar_t* extra) {
+    std::vector<std::string> args{exe.string()};
+    for (const std::string& a : g_args) args.push_back(a);
+    std::string word;
+    for (const wchar_t* c = extra; c; c++) {  // the extra arguments, ASCII words separated by spaces
+        if (*c == L' ' || !*c) {
+            if (!word.empty()) args.push_back(word);
+            word.clear();
+            if (!*c) break;
+        } else {
+            word += char(*c);
+        }
+    }
+    if (!HasArg("--handed-over")) args.push_back("--handed-over");
+    LOGR("Handing over to %s", exe.c_str());
+    logx::Flush();
+    std::vector<char*> argv;
+    for (std::string& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    execv(exe.c_str(), argv.data());
+    const int err = errno;
+    LOGE("Hand over: %s could not start (%s)", exe.c_str(), std::strerror(err));
+    logx::Flush();
+    std::string text = "Your copy of the game is a release this program does not run itself, and the one that does "
+                       "could not start:\n" + exe.string() + "\n(" + std::strerror(err) + ")\n\nExtract the whole "
+                       "release again.";
+    std::fprintf(stderr, "%s\n", text.c_str());
+    if (!Testing() && (std::getenv("DISPLAY") || std::getenv("WAYLAND_DISPLAY")))
+        SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, GameName().c_str(), text.c_str(), nullptr);
+    return -1;
+}
+
+// the imported game's xbe, read before anything else (no log yet): the program for its release, if not this one
+std::filesystem::path ImportedReleaseExe() {
+    if (!kGame.release_exe || !Paths().portable) return {};
+    std::ifstream f(Paths().game / IMAGE_XBE, std::ios::binary);
+    if (!f) return {};
+    std::vector<uint8_t> xbe((std::istreambuf_iterator<char>(f)), std::istreambuf_iterator<char>());
+    return ReleaseExe(xbe);
+}
+
 int Instance() {
     static const int n = [] {
         for (size_t i = 0; i + 1 < g_args.size(); i++)
@@ -320,6 +377,26 @@ void Pace() {
 
 const std::vector<std::string>& Args() { return g_args; }
 
+// mechassault-recomp patch: the end of --import (and --build-code): the game code built without a window, then the
+// program exits, so the first start from Steam's Game Mode goes straight into the game
+int BuildCodeNow(const std::string& name) {
+#ifdef XBE_GAME_CODE_SO
+    GameFiles imported;
+    if (!FindGame(imported)) return 1;
+    if (linuxhost::NeedsBuild(imported)) {
+        std::printf("Building the game code for this PC (a few minutes, once)...\n");
+        std::fflush(stdout);
+        if (!linuxhost::BuildGameCode(imported)) {
+            std::fprintf(stderr, "%s: the game code build failed: %s\n", name.c_str(), linuxhost::Failure().c_str());
+            return 1;
+        }
+    }
+#endif
+    std::printf("Ready: start %s\n", name.c_str());
+    logx::Flush();
+    return 0;
+}
+
 }  // namespace app
 
 int main(int argc, char** argv) {
@@ -350,7 +427,12 @@ int main(int argc, char** argv) {
     if (check_updates || install_update) log += "-update";
     const bool prepare = app::HasArg("--prepare");  // mechassault-recomp patch: RecompLauncher's setup step, its own log
     if (prepare) log += "-prepare";
-    logx::Init((app::Testing() ? app::TestOut() : app::Paths().logs).string(), log, relaunched);
+    // mechassault-recomp patch: a game already imported that another program of the package runs (the original 2002
+    // release): that one starts in this one's place, for the game, --import and --prepare alike, as on Windows
+    if (!(check_updates || install_update) && !app::HandedOver())
+        if (std::filesystem::path other = app::ImportedReleaseExe(); !other.empty()) return app::HandOver(other) < 0 ? 1 : 0;
+    // mechassault-recomp patch: a program handed over to in the middle of a setup carries on its log (--carry-log)
+    logx::Init((app::Testing() ? app::TestOut() : app::Paths().logs).string(), log, relaunched || app::HasArg("--carry-log"));
     if (prepare) logx::FileOnly();  // mechassault-recomp patch: RecompLauncher reads --prepare's own lines only
     // mechassault-recomp patch: the build first
     LOGR("%s %s, native Linux build", app::kGame.log, *app::kGame.version ? app::kGame.version : "(no version: built outside git)");
@@ -395,25 +477,22 @@ int main(int argc, char** argv) {
                 return 1;
             }
             std::printf("Imported into %s\n", app::Paths().game.c_str());
-            // mechassault-recomp patch: --import also builds the game code (without a window) and exits, so the
-            // first start from Steam's Game Mode goes straight into the game
-#ifdef XBE_GAME_CODE_SO
-            app::GameFiles imported;
-            if (!app::FindGame(imported)) return 1;
-            if (linuxhost::NeedsBuild(imported)) {
-                std::printf("Building the game code for this PC (a few minutes, once)...\n");
-                std::fflush(stdout);
-                if (!linuxhost::BuildGameCode(imported)) {
-                    std::fprintf(stderr, "%s: the game code build failed: %s\n", name.c_str(), linuxhost::Failure().c_str());
-                    return 1;
+            // mechassault-recomp patch: a copy another program of the package runs (the original 2002 release)
+            // builds its code there (--build-code)
+            {
+                app::GameFiles imported;
+                if (!app::FindGame(imported)) return 1;
+                if (std::filesystem::path other = app::ReleaseExe(imported.xbe); !other.empty()) {
+                    std::fflush(stdout);
+                    app::g_args = {"--build-code", "--carry-log"};
+                    return app::HandOver(other) < 0 ? 1 : 0;
                 }
             }
-#endif
-            std::printf("Ready: start %s\n", name.c_str());
-            logx::Flush();
-            return 0;
+            return app::BuildCodeNow(name);
         }
     }
+    // mechassault-recomp patch: --build-code, the end of a --import handed over by the main program
+    if (app::HasArg("--build-code") && app::kGame.profile && app::Paths().portable) return app::BuildCodeNow(name);
     if (const gameimport::Profile* profile = app::kGame.profile; profile && app::Paths().portable) {
         bool imported = gameimport::Imported(app::Paths().game, *profile);
         if (imported) {
@@ -430,6 +509,12 @@ int main(int argc, char** argv) {
             // mechassault-recomp patch: the setup only imports; the copy it made is read here, or the first build
             // translated an empty default.xbe ("default.xbe: not an XBE", issue #5)
             if (!app::FindGame(game)) return 1;
+            // mechassault-recomp patch: a copy another program of the package runs (the original 2002 release): that
+            // one carries on, building its code with its window, then the game
+            if (std::filesystem::path other = app::ReleaseExe(game.xbe); !other.empty()) {
+                app::g_args.push_back("--carry-log");
+                return app::HandOver(other) < 0 ? 1 : 0;
+            }
             have_game = true;
         }
     }

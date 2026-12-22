@@ -240,7 +240,8 @@ bool DoInstall(std::string& error) {
         return false;
     }
     Progress(0.9f);
-    fs::path root = ExeDir(), exe = root / Name();
+    // mechassault-recomp patch: the package's main program, also when the 2002 release's program runs (PackageDir)
+    fs::path root = PackageDir(), exe = root / Name();
     // the program: copied beside it, then renamed over it (the running one keeps its own copy until it ends)
     fs::path next = root / (Name() + ".new");
     fs::copy_file(new_exe, next, fs::copy_options::overwrite_existing, ec);
@@ -289,6 +290,13 @@ bool DoInstall(std::string& error) {
     std::string icon = Name();
     for (char& c : icon) c = char(std::tolower(static_cast<unsigned char>(c)));
     copy(fs::path("resources") / (icon + ".png"));
+    // mechassault-recomp patch: the other releases' programs (GameInfo::other_exes), each with its folder (its
+    // stand-in library in stub/), and their game code built again too
+    for (const std::wstring& rel : kGame.other_exes) {
+        const fs::path dir = fs::path(rel).parent_path();
+        copy(dir);
+        fs::remove(root / dir / ("lib" + Name() + "-code.so"), ec);
+    }
     // the game code is built again for the new program at its first start (and the old objects with it)
     fs::remove(Paths().runtime / ("lib" + Name() + "-code.so"), ec);
     fs::remove_all(Paths().runtime / "compiler" / "work", ec);
@@ -301,10 +309,10 @@ bool DoInstall(std::string& error) {
 [[noreturn]] void Restart() {
     Save();
     logx::Flush();
-    std::string exe = (ExeDir() / Name()).string();
+    std::string exe = (PackageDir() / Name()).string();  // mechassault-recomp patch: PackageDir
     std::vector<std::string> args{exe, "--updated"};
     for (const std::string& a : Args())
-        if (a != "--updated") args.push_back(a);
+        if (a != "--updated" && a != "--handed-over" && a != "--carry-log") args.push_back(a);  // mechassault-recomp patch: the main program checks the release again
     std::vector<char*> argv;
     for (std::string& a : args) argv.push_back(a.data());
     argv.push_back(nullptr);

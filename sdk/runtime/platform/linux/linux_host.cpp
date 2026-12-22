@@ -48,7 +48,7 @@ app::Mode DesktopMode() {
 void SetWindowIcon(SDL_Window* w) {
     std::string name = app::GameName();
     for (char& c : name) c = char(std::tolower(static_cast<unsigned char>(c)));
-    std::filesystem::path png = app::ExeDir() / "resources" / (name + ".png");  // mechassault-recomp patch
+    std::filesystem::path png = app::PackageDir() / "resources" / (name + ".png");  // mechassault-recomp patch (PackageDir: also from the 2002 program)
     if (SDL_Surface* s = SDL_LoadPNG(png.string().c_str())) {
         SDL_SetWindowIcon(w, s);
         SDL_DestroySurface(s);

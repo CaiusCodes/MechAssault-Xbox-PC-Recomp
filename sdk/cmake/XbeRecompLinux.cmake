@@ -94,7 +94,8 @@ function(add_xbe_image target xbe config partitions game_dir)
 
         # the compiler folder the release ships (resources/runtime/compiler)
         set(dir ${CMAKE_BINARY_DIR}/compiler)
-        file(GLOB configs CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/config/*.toml)
+        # mechassault-recomp patch: XBE_CONFIG_DIR (XbeRecomp.cmake), config/2002 for the original release's program
+        file(GLOB configs CONFIGURE_DEPENDS ${XBE_CONFIG_DIR}/*.toml)
         file(GLOB freestanding CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/cpu/freestanding/*)
         file(GLOB layouts CONFIGURE_DEPENDS ${XBE_SDK_DIR}/xdk/*/layout.toml)
         set(copy_layouts)
