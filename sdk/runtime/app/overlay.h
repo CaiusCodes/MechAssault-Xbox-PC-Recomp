@@ -30,6 +30,9 @@ void Note(const char* text);
 // its rows open; EndMenuPage closes nothing now and is kept for the game's code
 bool MenuPage(const char* name);
 void EndMenuPage();
+// what the controller in use calls its A, B and page buttons, in the menu's foot (A, B, LB, RB until set); any thread,
+// the strings kept by the caller
+void SetPadNames(const char* a, const char* b, const char* previous, const char* next);
 void MenuRow(const char* label);  // Row
 void MenuHint(const char* text);  // Hint
 }  // namespace app

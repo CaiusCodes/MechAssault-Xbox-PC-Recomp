@@ -95,6 +95,34 @@ if(MECHASSAULT_ONLINE AND (WIN32 OR MECHASSAULT_ONLINE_LINUX))
     endforeach()
 endif()
 
+# mechassault-recomp (from Breakdown): Kenney's Input Prompts 1.5A (CC0, res/prompts/kenney), the icon fonts the button
+# prompts are drawn with (src/game/kenney_icons.h), built into the executable: each font and its map as a byte array (the
+# map ends in a 0), written again only when one changes
+set(KENNEY_DIR ${CMAKE_CURRENT_SOURCE_DIR}/res/prompts/kenney)
+set(KENNEY_CPP ${CMAKE_CURRENT_BINARY_DIR}/kenney/kenney_icons_data.cpp)
+set(kenney_out "// generated from res/prompts/kenney by CMakeLists.txt\n#include <cstddef>\nnamespace mechassault::kenney::data {\n")
+string(REPEAT "[0-9a-f]" 64 kenney_row)
+foreach(kenney_set keyboard_mouse xbox_series playstation_series nintendo_switch steam_deck)
+    foreach(kenney_kind ttf map)
+        if(kenney_kind STREQUAL "ttf")
+            set(kenney_file ${KENNEY_DIR}/${kenney_set}.ttf)
+        else()
+            set(kenney_file ${KENNEY_DIR}/${kenney_set}_map.txt)
+        endif()
+        set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${kenney_file})
+        file(READ ${kenney_file} kenney_hex HEX)
+        string(REGEX REPLACE "(${kenney_row})" "\\1\n" kenney_hex "${kenney_hex}")
+        string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," kenney_hex "${kenney_hex}")
+        set(kenney_name ${kenney_set}_${kenney_kind})
+        string(APPEND kenney_out "extern const unsigned char ${kenney_name}[] = {\n${kenney_hex}0};\n"
+                                 "extern const size_t ${kenney_name}_size = sizeof(${kenney_name}) - 1;\n")
+    endforeach()
+endforeach()
+string(APPEND kenney_out "}  // namespace mechassault::kenney::data\n")
+file(WRITE ${KENNEY_CPP}.new "${kenney_out}")
+configure_file(${KENNEY_CPP}.new ${KENNEY_CPP} COPYONLY)
+target_sources(MechAssault PRIVATE ${KENNEY_CPP})
+
 # mechassault-recomp: the version (VERSION) and commit, shown small in the menus' corner (app/overlay.cpp)
 add_custom_target(build_info ALL
     COMMAND ${CMAKE_COMMAND} -DROOT=${CMAKE_CURRENT_SOURCE_DIR} -DOUT=${CMAKE_CURRENT_BINARY_DIR}/build_info/build_info.h

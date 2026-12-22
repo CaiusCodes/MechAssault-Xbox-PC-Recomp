@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdlib>
+#include <cstring>
 #include <cwchar>
 #include <string>
 #include <cmath>
@@ -151,6 +153,57 @@ void Init() {
 bool AnyController() {
     std::lock_guard lock(g_lock);
     return std::any_of(std::begin(g_pads), std::end(g_pads), [](SDL_Gamepad* p) { return p != nullptr; });
+}
+
+// mechassault-recomp patch (from Breakdown): the kind of a port's controller
+Family PadFamily(int port) {
+    std::lock_guard lock(g_lock);
+    SDL_Gamepad* pad = port >= 0 && port < 4 ? g_pads[port] : nullptr;
+    if (!pad) return Family::None;
+    const uint16_t vendor = SDL_GetGamepadVendor(pad), product = SDL_GetGamepadProduct(pad);
+    const SDL_GamepadType type = SDL_GetGamepadType(pad);
+    // the console's own controllers, behind an adapter: SDL has no type for them
+    if (vendor == 0x045E)
+        for (uint16_t p : {0x0202, 0x0285, 0x0287, 0x0288, 0x0289})
+            if (product == p) return Family::OriginalXbox;
+    switch (type) {
+        case SDL_GAMEPAD_TYPE_PS3:
+        case SDL_GAMEPAD_TYPE_PS4:
+        case SDL_GAMEPAD_TYPE_PS5: return Family::PlayStation;
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_PRO:
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_LEFT:
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_RIGHT:
+        case SDL_GAMEPAD_TYPE_NINTENDO_SWITCH_JOYCON_PAIR:
+        case SDL_GAMEPAD_TYPE_GAMECUBE: return Family::Nintendo;
+        default: break;
+    }
+    // the Steam Deck's controls, read directly (28DE:1205) or through Steam Input, whose virtual pad (Valve's too)
+    // Steam's SteamDeck=1 marks as on a Deck
+    const char* name = SDL_GetGamepadName(pad);
+    const char* deck = std::getenv("SteamDeck");
+    if ((vendor == 0x28DE && product == 0x1205) || (name && std::strstr(name, "Steam Deck")) ||
+        (vendor == 0x28DE && deck && std::strcmp(deck, "1") == 0))
+        return Family::SteamDeck;
+    return type == SDL_GAMEPAD_TYPE_XBOX360 || type == SDL_GAMEPAD_TYPE_XBOXONE ? Family::Xbox : Family::Other;
+}
+
+// mechassault-recomp patch: developers' tests (pad scripts' "plug" and "unplug")
+void SimulatePad(uint16_t vendor, uint16_t product) {
+    static SDL_JoystickID made = 0;
+    std::lock_guard lock(g_lock);
+    if (!g_sdl) return;
+    if (made) SDL_DetachVirtualJoystick(made);
+    made = 0;
+    if (!vendor) return;
+    SDL_VirtualJoystickDesc desc;
+    SDL_INIT_INTERFACE(&desc);
+    desc.type = SDL_JOYSTICK_TYPE_GAMEPAD;
+    desc.vendor_id = vendor;
+    desc.product_id = product;
+    desc.naxes = SDL_GAMEPAD_AXIS_COUNT;
+    desc.nbuttons = SDL_GAMEPAD_BUTTON_COUNT;
+    made = SDL_AttachVirtualJoystick(&desc);
+    LOGR("input: a simulated controller %04X:%04X: %s", vendor, product, made ? "plugged in" : SDL_GetError());
 }
 
 #ifndef _WIN32

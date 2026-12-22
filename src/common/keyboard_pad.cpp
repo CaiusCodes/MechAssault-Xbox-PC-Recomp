@@ -44,6 +44,12 @@ int MenuArrow();          // src/game/prompts.cpp: the arrow under the cursor: a
 
 namespace mechassault {
 
+// F1 > Controls (src/common/controls_page.cpp), settings.toml: which buttons the game's prompts show (0 the device used
+// last, 1 the keyboard's and mouse's, 2 a controller's), and which controller's icons (0 the controller's own kind,
+// 1 original Xbox: the game's own icons, 2 Xbox, 3 PlayStation, 4 Nintendo, 5 Steam Deck)
+uint32_t g_button_prompts = 0;
+uint32_t g_controller_icons = 0;
+
 namespace {
 
 enum Control : int {
@@ -417,7 +423,65 @@ std::string BoundName(int control) {
 #endif
 }
 
+// The device the player used last, for the button prompts (src/game/prompts.cpp): when the keyboard or a mouse button,
+// and when a controller, and which port that one is on. A stick counts only well past its rest and the mouse only by its
+// buttons and wheel, so neither a worn stick's drift nor a nudged mouse swaps the prompts.
+namespace {
+std::atomic<int64_t> g_keyboard_ms{0}, g_pad_ms{0};
+std::atomic<int> g_pad_port{0};
+std::atomic<uint8_t> g_real_pads{0};  // controllers plugged in, a bit a port
+bool PadActive(const input::Pad& p) {
+    if (p.buttons) return true;
+    for (uint8_t a : p.analog)
+        if (a > 0x40) return true;
+    // half way, past the largest dead zone there is to choose (40%)
+    for (int16_t v : {p.lx, p.ly, p.rx, p.ry})
+        if (v > 16384 || v < -16384) return true;
+    return false;
+}
+void NotePad(int port, const input::Pad& pad) {
+    if (port < 0 || port > 3) return;
+    const uint8_t bit = uint8_t(1u << port);
+    if (!pad.connected) {
+        g_real_pads &= uint8_t(~bit);
+        return;
+    }
+    g_real_pads |= bit;
+    if (PadActive(pad)) {
+        g_pad_ms = NowMs();
+        g_pad_port = port;
+    }
+}
+}  // namespace
+
+void NoteKeyboardUse() { g_keyboard_ms = NowMs(); }  // tests (pad_script.cpp)
+bool PromptsForKeyboard() {
+    if (g_button_prompts == 1) return true;
+    if (g_button_prompts == 2) return false;
+    return !g_real_pads.load() || g_keyboard_ms.load() > g_pad_ms.load();
+}
+
+// the kind of icons a controller gets: the setting, or the kind of the controller used last (another one plugged in when
+// that one is gone)
+int ControllerIconStyle() {
+    if (g_controller_icons >= 1 && g_controller_icons <= 5) return int(g_controller_icons);
+#ifdef MECHASSAULT_APP
+    input::Family f = input::PadFamily(g_pad_port.load());
+    for (int p = 0; p < 4 && f == input::Family::None; p++) f = input::PadFamily(p);
+    switch (f) {
+        case input::Family::OriginalXbox: return 1;
+        case input::Family::PlayStation: return 3;
+        case input::Family::Nintendo: return 4;
+        case input::Family::SteamDeck: return 5;
+        default: return 2;
+    }
+#else
+    return 2;
+#endif
+}
+
 void KeyboardPad(int port, input::Pad& pad) {
+    NotePad(port, pad);  // still the controller's own report here
 #ifdef MECHASSAULT_APP
     if (port != 0) return;
     // menus: left click selects (A), right click goes back (B); in play they keep their bindings (fire, cycle weapons).
@@ -447,6 +511,11 @@ void KeyboardPad(int port, input::Pad& pad) {
     HWND fg = GetForegroundWindow();
     DWORD pid = 0;
     if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) return;
+    {  // the keyboard or mouse in use: a bound key held, a click, a turn of the wheel
+        bool used = Down(VK_LBUTTON) || Down(VK_RBUTTON) || WheelNow() != 0;
+        for (int c = 0; c < kControls && !used; c++) used = Held(c);
+        if (used) g_keyboard_ms = NowMs();
+    }
     // buttons: dpad up/down/left/right, start, back, left thumb, right thumb
     const int kButtons[] = {kDUp, kDDown, kDLeft, kDRight, kStart, kBack, kL3, kR3};
     for (int i = 0; i < 8; i++)

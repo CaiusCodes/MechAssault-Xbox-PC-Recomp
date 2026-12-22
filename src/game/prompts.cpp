@@ -1,11 +1,30 @@
-#ifdef _WIN32
-// Button prompts for the keyboard and mouse. With no controller connected, the game's A, B, X, Y, Start and Back icons
-// (the textures its menus and popups draw beside "Select", "Back", "Continue", ...) are drawn as PC icons instead: A
-// and B as a mouse with its left or right button lit (in menus the left button selects and the right goes back,
-// src/common/keyboard_pad.cpp), the others as a keycap with the key bound to them. They are made here, in the port's
-// dark steel look with each button's own colour as an accent, and handed to the renderer through the texture pack's
-// provider (gpu/texturedumper.h) for the textures' keys; plugging a controller in brings the game's icons back.
-// The keys are the textures' names in a texture dump (textures\dumps\32x32_<key>_*.png).
+// Button prompts that match what the player holds. The game draws its A, B, X, Y, Start, Back, Black and White icons
+// (beside "Select", "Back", "Continue", ... in the menus and popups) from one 32x32 texture each. With the keyboard and
+// mouse in use they are drawn as the mouse's left or right button (A and B: in menus the left button selects and the
+// right goes back, src/common/keyboard_pad.cpp) or the key bound to them; with a controller, as that controller's own
+// buttons: Xbox, PlayStation, Nintendo or Steam Deck. "Original Xbox" leaves the game's icons as they are. Which of them:
+// F1 > Controls > Button prompts and Controller icons, by default the device used last (keyboard_pad.cpp,
+// PromptsForKeyboard and ControllerIconStyle).
+//
+// The pictures are Kenney's Input Prompts (kenney_icons.h, CC0), white on a dark backing that fills their cut-out
+// letters, drawn here with prompt_canvas.h (from the Breakdown port, on Windows and Linux alike) and handed to the
+// renderer through the texture pack's provider (gpu/texturedumper.h) for the textures' keys, which are their names in a
+// texture dump (textures\dumps\32x32_<key>_*.png). A key the pack has no icon for is a key cap of the same look with
+// its name.
+#include "common/app_build.h"  // MECHASSAULT_APP
+
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <vector>
+
+#ifdef MECHASSAULT_APP
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -13,179 +32,187 @@
 #define NOMINMAX
 #endif
 #include <windows.h>
-#include <objidl.h>  // IStream, which GDI+ needs and the lean Windows header leaves out
 
-#include <algorithm>
-#include <atomic>
-#include <cmath>
-#include <cstdint>
-#include <cstring>
-#include <map>
-#include <mutex>
-#include <string>
-#include <vector>
-
-namespace Gdiplus {
-using std::max;
-using std::min;
-}  // namespace Gdiplus
-#include <gdiplus.h>
-
+#include "app/app.h"
+#include "app/overlay.h"
 #include "core/input.h"
 #include "core/log.h"
-#include "app/app.h"
 #include "gpu/prompts.h"
 #include "gpu/texturedumper.h"
-
-#pragma comment(lib, "gdiplus.lib")
+#include "kenney_icons.h"
+#include "prompt_canvas.h"
 
 namespace mechassault {
-uint8_t BoundVk(int control);  // src/common/keyboard_pad.cpp
+uint8_t BoundVk(int control);  // src/common/keyboard_pad.cpp, these four
 std::string BoundName(int control);
+bool PromptsForKeyboard();
+int ControllerIconStyle();  // 1 original Xbox, 2 Xbox, 3 PlayStation, 4 Nintendo, 5 Steam Deck
 }  // namespace mechassault
 
 namespace {
 
 namespace tex = gpu::texturedumper;
-
-enum class Kind { MouseLeft, MouseRight, Key };
+namespace canvas = mechassault::canvas;
+namespace kenney = mechassault::kenney;
+using canvas::Canvas;
+using canvas::Grey;
+using canvas::Rgb;
+using canvas::Rgba;
 
 struct Prompt {
-    uint64_t key;    // the game's texture
-    int control;     // keyboard_pad's control index
-    Kind kind;
-    COLORREF accent;
+    uint64_t key;  // the game's texture (Sprites/Controls/button_*.tif in Common.mgf)
+    int control;   // keyboard_pad's control index
 };
 constexpr Prompt kPrompts[] = {
-    {0x97bdae0a07e49873ull, 0, Kind::MouseLeft, RGB(52, 190, 66)},    // A, green
-    {0x53bd6254fd773d0full, 1, Kind::MouseRight, RGB(214, 40, 48)},   // B, red
-    {0x723f5cb16019f886ull, 2, Kind::Key, RGB(48, 120, 220)},         // X, blue (Delete; XBE_KEYLOG found it)
-    {0xcab926a0e28d44f3ull, 3, Kind::Key, RGB(232, 180, 44)},         // Y, yellow
-    {0xd768c661f535f683ull, 8, Kind::Key, RGB(200, 200, 206)},        // Start
-    {0x95e58e0a5a9c1a44ull, 9, Kind::Key, RGB(200, 200, 206)},        // Back
+    {0x97bdae0a07e49873ull, 0},  // A
+    {0x53bd6254fd773d0full, 1},  // B
+    {0x723f5cb16019f886ull, 2},  // X (Delete; XBE_KEYLOG found it)
+    {0xcab926a0e28d44f3ull, 3},  // Y
+    {0x084f8b2c01d364f2ull, 4},  // Black
+    {0xb65477c263fc48caull, 5},  // White
+    {0xd768c661f535f683ull, 8},  // Start
+    {0x95e58e0a5a9c1a44ull, 9},  // Back
 };
 
 std::mutex g_lock;
-bool g_pc = false;                        // drawing PC icons (no controller)
-std::map<uint64_t, tex::Image> g_images;  // made for the current bindings
+std::map<uint64_t, tex::Image> g_images;  // the icons drawn now; empty: the game's own
 
-// what a keycap says: short and in capitals
-std::wstring Label(const std::string& name) {
+// Kenney's icon for a key or mouse button (keyboard_pad.cpp's names; the mouse's outline icons fill the button meant).
+// Letters and digits are keyboard_a, keyboard_0 and so on; the keypad and the right-hand modifiers have none
+struct KeyIcon {
+    const char* key;
+    const char* icon;
+};
+constexpr KeyIcon kKeyIcons[] = {
+    {"Mouse1", "mouse_left_outline"},       {"Mouse2", "mouse_right_outline"},
+    {"Mouse3", "mouse_scroll_outline"},     {"Mouse4", "mouse_side_back_outline"},
+    {"Mouse5", "mouse_side_forward_outline"}, {"WheelUp", "mouse_scroll_up_outline"},
+    {"WheelDown", "mouse_scroll_down_outline"}, {"Enter", "keyboard_enter"},
+    {"Backspace", "keyboard_backspace"},    {"Tab", "keyboard_tab"},
+    {"Escape", "keyboard_escape"},          {"Space", "keyboard_space"},
+    {"CapsLock", "keyboard_capslock"},      {"LShift", "keyboard_shift"},
+    {"LCtrl", "keyboard_ctrl"},             {"LAlt", "keyboard_alt"},
+    {"PageUp", "keyboard_page_up"},         {"PageDown", "keyboard_page_down"},
+    {"Home", "keyboard_home"},              {"End", "keyboard_end"},
+    {"Insert", "keyboard_insert"},          {"Delete", "keyboard_delete"},
+    {"Pause", "keyboard_pause"},            {"Num+", "keyboard_numpad_plus"},
+    {"Up", "keyboard_arrow_up"},            {"Down", "keyboard_arrow_down"},
+    {"Left", "keyboard_arrow_left"},        {"Right", "keyboard_arrow_right"},
+    {"F4", "keyboard_f4"},   {"F5", "keyboard_f5"},   {"F6", "keyboard_f6"},   {"F7", "keyboard_f7"},
+    {"F9", "keyboard_f9"},   {"F10", "keyboard_f10"}, {"F11", "keyboard_f11"}, {"F12", "keyboard_f12"},
+    {",", "keyboard_comma"}, {".", "keyboard_period"}, {";", "keyboard_semicolon"}, {"'", "keyboard_apostrophe"},
+    {"/", "keyboard_slash_forward"}, {"\\", "keyboard_slash_back"}, {"[", "keyboard_bracket_open"},
+    {"]", "keyboard_bracket_close"}, {"-", "keyboard_minus"}, {"=", "keyboard_equals"},
+};
+std::string IconOf(const std::string& key) {
+    if (key.size() == 1 && ((key[0] >= 'A' && key[0] <= 'Z') || (key[0] >= '0' && key[0] <= '9')))
+        return std::string("keyboard_") + char(key[0] >= 'A' ? key[0] - 'A' + 'a' : key[0]);
+    for (const KeyIcon& k : kKeyIcons)
+        if (key == k.key) return k.icon;
+    return {};
+}
+
+// what a key cap says where the pack has no icon: short and in capitals
+std::string CapLabel(const std::string& key) {
     static const std::map<std::string, std::string> kShort = {
-        {"Enter", "ENTER"}, {"Escape", "ESC"}, {"Backspace", "BKSP"}, {"Space", "SPACE"}, {"LShift", "SHIFT"},
-        {"RShift", "SHIFT"}, {"LCtrl", "CTRL"}, {"RCtrl", "CTRL"}, {"LAlt", "ALT"}, {"RAlt", "ALT"},
-        {"Tab", "TAB"}, {"CapsLock", "CAPS"}, {"PageUp", "PGUP"}, {"PageDown", "PGDN"}, {"Delete", "DEL"},
-        {"Insert", "INS"}, {"Mouse3", "MMB"}, {"Mouse4", "M4"}, {"Mouse5", "M5"}, {"WheelUp", "WHL"},
-        {"WheelDown", "WHL"}, {"Left", "←"}, {"Right", "→"}, {"Up", "↑"}, {"Down", "↓"},
-    };
-    std::string s = name;
-    if (auto it = kShort.find(name); it != kShort.end()) s = it->second;
-    if (s.size() > 5) s.resize(5);
-    std::wstring w;
-    int n = MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), nullptr, 0);
-    w.resize(size_t(n));
-    MultiByteToWideChar(CP_UTF8, 0, s.c_str(), int(s.size()), w.data(), n);
-    for (wchar_t& c : w) c = wchar_t(towupper(c));
-    return w;
+        {"RShift", "SHIFT"}, {"RCtrl", "CTRL"}, {"RAlt", "ALT"}, {"`", "`"}};
+    if (auto it = kShort.find(key); it != kShort.end()) return it->second;
+    std::string s = key.substr(0, 5);
+    for (char& c : s)
+        if (c >= 'a' && c <= 'z') c = char(c - 'a' + 'A');
+    return s;
 }
 
-Gdiplus::Color Col(COLORREF c, BYTE a = 255) { return Gdiplus::Color(a, GetRValue(c), GetGValue(c), GetBValue(c)); }
+// the controllers' buttons by kind, A B X Y Black White (the right and left bumpers), LT RT, Start Back. A Nintendo
+// pad's go by place, as SDL reads them: the bottom button, A's, is labelled B
+constexpr kenney::Set kPadSets[6] = {kenney::kXbox,        kenney::kXbox,   kenney::kXbox,
+                                     kenney::kPlayStation, kenney::kSwitch, kenney::kDeck};
+constexpr const char* kPadIcons[6][10] = {
+    {},
+    {},
+    {"xbox_button_a", "xbox_button_b", "xbox_button_x", "xbox_button_y", "xbox_rb", "xbox_lb", "xbox_lt", "xbox_rt",
+     "xbox_button_menu", "xbox_button_view"},
+    {"playstation_button_cross_outline", "playstation_button_circle_outline", "playstation_button_square_outline",
+     "playstation_button_triangle_outline", "playstation_trigger_r1", "playstation_trigger_l1",
+     "playstation_trigger_l2", "playstation_trigger_r2", "playstation5_button_options", "playstation5_button_create"},
+    {"switch_button_b", "switch_button_a", "switch_button_y", "switch_button_x", "switch_button_r", "switch_button_l",
+     "switch_button_zl", "switch_button_zr", "switch_button_plus", "switch_button_minus"},
+    {"steamdeck_button_a", "steamdeck_button_b", "steamdeck_button_x", "steamdeck_button_y", "steamdeck_button_r1",
+     "steamdeck_button_l1", "steamdeck_button_l2", "steamdeck_button_r2", "steamdeck_button_options",
+     "steamdeck_button_view"},
+};
 
-void RoundRect(Gdiplus::GraphicsPath& p, float x, float y, float w, float h, float r) {
-    float d = r * 2;
-    p.AddArc(x, y, d, d, 180, 90);
-    p.AddArc(x + w - d, y, d, d, 270, 90);
-    p.AddArc(x + w - d, y + h - d, d, d, 0, 90);
-    p.AddArc(x, y + h - d, d, d, 90, 90);
-    p.CloseFigure();
-}
-
-// 128x128, then its mip levels: the icons are drawn at 20 to 60 pixels
+// 128x128 and its mip levels: the icons are drawn at 20 to 60 pixels. The game's own fill the middle 22 of 32 texels
 constexpr int kSize = 128;
+constexpr float kPadRadius = 52, kKeyRadius = 54;
+const Rgba kInk = Grey(250), kBack = Grey(22, 0.94f), kShade = Grey(0, 0.7f);
 
-void DrawKey(Gdiplus::Graphics& g, const std::wstring& text, COLORREF accent) {
-    using namespace Gdiplus;
-    GraphicsPath shadow, body;
-    RoundRect(shadow, 10, 14, 112, 108, 20);
-    RoundRect(body, 6, 6, 112, 108, 20);
-    SolidBrush shade(Color(110, 0, 0, 0));
-    g.FillPath(&shade, &shadow);
-    LinearGradientBrush fill(Point(0, 6), Point(0, 114), Color(255, 62, 63, 70), Color(255, 18, 18, 22));
-    g.FillPath(&fill, &body);
-    // the key's lower edge in the button's own colour
-    GraphicsPath lip;
-    RoundRect(lip, 14, 94, 96, 12, 6);
-    SolidBrush accent_brush(Col(accent, 235));
-    g.FillPath(&accent_brush, &lip);
-    Pen rim(Color(255, 214, 214, 220), 5);
-    g.DrawPath(&rim, &body);
-    Pen inner(Color(90, 255, 255, 255), 2);
-    GraphicsPath in;
-    RoundRect(in, 12, 12, 100, 96, 15);
-    g.DrawPath(&inner, &in);
-    float size = text.size() <= 1 ? 62.0f : text.size() == 2 ? 50.0f : text.size() == 3 ? 40.0f : text.size() == 4 ? 31.0f : 26.0f;
-    FontFamily family(L"Bahnschrift");
-    FontFamily fallback(L"Arial");
-    Font font(family.IsAvailable() ? &family : &fallback, size, FontStyleBold, UnitPixel);
-    StringFormat fmt;
-    fmt.SetAlignment(StringAlignmentCenter);
-    fmt.SetLineAlignment(StringAlignmentCenter);
-    SolidBrush white(Color(255, 245, 245, 248));
-    g.DrawString(text.c_str(), int(text.size()), &font, RectF(6, 8, 112, 86), &fmt, &white);
+// Kenney's colours for the face buttons (his _color icons); white for the rest
+Rgba InkOf(const char* name) {
+    static const struct {
+        const char* name;
+        Rgba ink;
+    } kColours[] = {
+        {"xbox_button_a", Rgb(0x7D, 0xB7, 0x00)},
+        {"xbox_button_b", Rgb(0xEF, 0x4E, 0x29)},
+        {"xbox_button_x", Rgb(0x00, 0x9F, 0xEB)},
+        {"xbox_button_y", Rgb(0xFE, 0xB5, 0x04)},
+        {"playstation_button_cross_outline", Rgb(0x7C, 0x66, 0xE8)},
+        {"playstation_button_circle_outline", Rgb(0xFF, 0x66, 0x66)},
+        {"playstation_button_square_outline", Rgb(0xFF, 0x69, 0xF8)},
+        {"playstation_button_triangle_outline", Rgb(0x40, 0xE2, 0xA0)},
+    };
+    for (const auto& c : kColours)
+        if (std::strcmp(name, c.name) == 0) return c.ink;
+    return kInk;
 }
 
-void DrawMouse(Gdiplus::Graphics& g, bool left, COLORREF accent) {
-    using namespace Gdiplus;
-    GraphicsPath shadow, body;
-    RoundRect(shadow, 30, 12, 72, 112, 34);
-    RoundRect(body, 26, 6, 72, 112, 34);
-    SolidBrush shade(Color(110, 0, 0, 0));
-    g.FillPath(&shade, &shadow);
-    LinearGradientBrush fill(Point(0, 6), Point(0, 118), Color(255, 62, 63, 70), Color(255, 18, 18, 22));
-    g.FillPath(&fill, &body);
-    // the pressed button: its quarter of the body, in the button's own colour
-    Region button(&body);
-    RectF half(left ? 26.0f : 62.0f, 6.0f, 36.0f, 46.0f);
-    button.Intersect(half);
-    SolidBrush lit(Col(accent, 240));
-    g.FillRegion(&lit, &button);
-    Pen line(Color(255, 214, 214, 220), 4);
-    g.DrawLine(&line, 62.0f, 8.0f, 62.0f, 52.0f);
-    g.DrawLine(&line, 28.0f, 52.0f, 96.0f, 52.0f);
-    Pen rim(Color(255, 214, 214, 220), 5);
-    g.DrawPath(&rim, &body);
-    // the wheel
-    SolidBrush wheel(Color(255, 214, 214, 220));
-    g.FillRectangle(&wheel, RectF(58.0f, 18.0f, 8.0f, 20.0f));
-}
-
-tex::Image Make(const Prompt& p) {
-    using namespace Gdiplus;
-    Bitmap bmp(kSize, kSize, PixelFormat32bppARGB);
-    {
-        Graphics g(&bmp);
-        g.SetSmoothingMode(SmoothingModeAntiAlias);
-        g.SetTextRenderingHint(TextRenderingHintAntiAliasGridFit);
-        g.Clear(Color(0, 0, 0, 0));
-        if (p.kind == Kind::Key) DrawKey(g, Label(mechassault::BoundName(p.control)), p.accent);
-        else DrawMouse(g, p.kind == Kind::MouseLeft, p.accent);
+// one icon in the middle of the canvas, r its half width; false when the pack has none of that name
+bool DrawIcon(Canvas& c, kenney::Set set, const std::string& name, float r) {
+    const uint32_t code = kenney::Code(set, name.c_str());
+    const unsigned char* ttf = kenney::FontOf(set).ttf;
+    float aspect = 1;
+    if (!code || !canvas::IconAspect(ttf, code, aspect)) return false;
+    const float mid = kSize / 2.0f, side = 2 * r, w = aspect >= 1 ? side : side * aspect,
+                h = aspect >= 1 ? side / aspect : side, off = 3;
+    // an outline icon's filled twin, the same shape whole, is its backing
+    uint32_t solid = 0;
+    if (const size_t o = name.rfind("_outline"); o != std::string::npos) solid = kenney::Code(set, name.substr(0, o).c_str());
+    canvas::Icon(c, ttf, solid ? solid : code, mid + off, mid + off, w, h, kShade);
+    auto back = [&](float x0, float y0, float x1, float y1) {
+        x0 = mid + w * (x0 - 0.5f), x1 = mid + w * (x1 - 0.5f), y0 = mid + h * (y0 - 0.5f), y1 = mid + h * (y1 - 0.5f);
+        canvas::RoundRect(c, x0, y0, x1, y1, std::min(x1 - x0, y1 - y0) * 0.25f, kBack);
+    };
+    if (name == "keyboard_enter") {  // L-shaped, its top left corner open
+        back(0.54f, 0.12f, 0.88f, 0.88f);
+        back(0.12f, 0.55f, 0.88f, 0.88f);
+    } else {
+        back(0.12f, 0.12f, 0.88f, 0.88f);
     }
+    if (solid) canvas::Icon(c, ttf, solid, mid, mid, w, h, kBack);
+    canvas::Icon(c, ttf, code, mid, mid, w, h, InkOf(name.c_str()));
+    return true;
+}
+
+// a key the pack has no icon for (or none bound, a blank): a white rounded square with its name in dark
+void DrawCap(Canvas& c, const std::string& label, float r) {
+    const float mid = kSize / 2.0f, h = r * 0.98f, off = 3;
+    canvas::RoundRect(c, mid - h + off, mid - h + off, mid + h + off, mid + h + off, h * 0.34f, kShade);
+    canvas::RoundRect(c, mid - h, mid - h, mid + h, mid + h, h * 0.34f, kInk);
+    if (!label.empty()) canvas::Text(c, label, mid, mid, r * (label.size() == 1 ? 1.1f : 0.85f), r * 1.55f, kBack);
+}
+
+// level 0 from the canvas, then every mip level, the colour weighted by its alpha so the edges do not darken
+tex::Image Finish(const Canvas& c) {
     tex::Image img;
     img.format = DXGI_FORMAT_B8G8R8A8_UNORM;
     img.width = img.height = kSize;
     tex::Level top;
     top.pitch = kSize * 4;
     top.px.resize(size_t(kSize) * kSize * 4);
-    BitmapData data;
-    Gdiplus::Rect all(0, 0, kSize, kSize);
-    if (bmp.LockBits(&all, ImageLockModeRead, PixelFormat32bppARGB, &data) == Ok) {
-        for (int y = 0; y < kSize; y++)
-            std::memcpy(top.px.data() + size_t(y) * top.pitch, static_cast<uint8_t*>(data.Scan0) + y * data.Stride,
-                        top.pitch);
-        bmp.UnlockBits(&data);
-    }
+    for (int y = 0; y < kSize; y++)
+        for (int x = 0; x < kSize; x++) c.Bgra(x, y, &top.px[(size_t(y) * kSize + x) * 4]);
     img.levels.push_back(std::move(top));
-    // mips, averaged with the colour weighted by alpha so the edges do not darken
     for (uint32_t w = kSize / 2; w >= 1; w /= 2) {
         const tex::Level& up = img.levels.back();
         tex::Level l;
@@ -193,15 +220,15 @@ tex::Image Make(const Prompt& p) {
         l.px.resize(size_t(w) * w * 4);
         for (uint32_t y = 0; y < w; y++)
             for (uint32_t x = 0; x < w; x++) {
-                float c[3] = {}, a = 0;
+                float c3[3] = {}, a = 0;
                 for (uint32_t k = 0; k < 4; k++) {
                     const uint8_t* s = up.px.data() + size_t(y * 2 + k / 2) * up.pitch + size_t(x * 2 + k % 2) * 4;
                     float sa = s[3] / 255.0f;
-                    for (int i = 0; i < 3; i++) c[i] += s[i] * sa;
+                    for (int i = 0; i < 3; i++) c3[i] += s[i] * sa;
                     a += sa;
                 }
                 uint8_t* d = l.px.data() + size_t(y) * l.pitch + size_t(x) * 4;
-                for (int i = 0; i < 3; i++) d[i] = uint8_t(a > 0 ? std::lround(c[i] / a) : 0);
+                for (int i = 0; i < 3; i++) d[i] = uint8_t(a > 0 ? std::lround(c3[i] / a) : 0);
                 d[3] = uint8_t(std::lround(a / 4 * 255));
             }
         img.levels.push_back(std::move(l));
@@ -210,9 +237,19 @@ tex::Image Make(const Prompt& p) {
     return img;
 }
 
+tex::Image Make(int control, bool keys, int style) {
+    Canvas c(kSize, kSize);
+    if (!keys) {
+        DrawIcon(c, kPadSets[style], kPadIcons[style][control], kPadRadius);
+        return Finish(c);
+    }
+    const std::string key = control == 0 ? "Mouse1" : control == 1 ? "Mouse2" : mechassault::BoundName(control);
+    if (!DrawIcon(c, kenney::kKeys, IconOf(key), kKeyRadius)) DrawCap(c, CapLabel(key), kKeyRadius);
+    return Finish(c);
+}
+
 bool Provide(uint64_t key, tex::Image& out) {
     std::lock_guard lock(g_lock);
-    if (!g_pc) return false;
     auto it = g_images.find(key);
     if (it == g_images.end()) return false;
     out = it->second;  // a copy: the renderer takes it, and asks again after an Invalidate
@@ -223,32 +260,45 @@ bool Provide(uint64_t key, tex::Image& out) {
 
 namespace mechassault {
 
-// every pad poll (game_info.cpp): the icons follow a controller being plugged in or out and the bindings
+// every pad poll (game_info.cpp): the icons follow the device in use, the settings and the bindings
 void UpdatePrompts() {
-    static bool started = false;
-    static ULONG_PTR gdiplus = 0;
     static uint64_t last = ~0ull;
-    bool pc = !input::AnyController();
-    uint64_t state = pc ? 1 : 0;
-    for (const Prompt& p : kPrompts) state = state * 1315423911ull + BoundVk(p.control);
+    static bool started = false;
+    const bool keys = PromptsForKeyboard();
+    const int style = std::clamp(ControllerIconStyle(), 1, 5);
+    uint64_t state = keys ? 1 : uint64_t(style) * 16;
+    if (keys)
+        for (const Prompt& p : kPrompts) state = state * 1315423911ull + BoundVk(p.control);
     if (state == last) return;
     last = state;
-    if (!started) {
-        Gdiplus::GdiplusStartupInput in;
-        started = Gdiplus::GdiplusStartup(&gdiplus, &in, nullptr) == Gdiplus::Ok;
-        gpu::texturedumper::SetProvider(&Provide);
-    }
+    if (!started) tex::SetProvider(&Provide);
+    started = true;
     std::map<uint64_t, tex::Image> images;
-    if (pc && started)
-        for (const Prompt& p : kPrompts) images[p.key] = Make(p);
+    if (keys || style >= 2)
+        for (const Prompt& p : kPrompts) images[p.key] = Make(p.control, keys, style);
     {
         std::lock_guard lock(g_lock);
-        g_pc = pc && started;
         g_images = std::move(images);
     }
-    gpu::texturedumper::Invalidate();
-    LOGI("prompts: %s", pc ? "keyboard and mouse icons" : "controller icons");
+    tex::Invalidate();
+    // the F1 menu's foot names a controller's buttons too: A, B, and the page buttons
+    static const char* const kFoot[6][4] = {{"A", "B", "LB", "RB"},          {"A", "B", "White", "Black"},
+                                            {"A", "B", "LB", "RB"},          {"Cross", "Circle", "L1", "R1"},
+                                            {"B", "A", "L", "R"},            {"A", "B", "L1", "R1"}};
+    app::SetPadNames(kFoot[style][0], kFoot[style][1], kFoot[style][2], kFoot[style][3]);
+    static const char* const kNames[] = {"", "original Xbox", "Xbox", "PlayStation", "Nintendo", "Steam Deck"};
+    LOGI("prompts: %s icons", keys ? "keyboard and mouse" : kNames[style]);
 }
+
+}  // namespace mechassault
+#else
+namespace mechassault {
+void UpdatePrompts() {}
+}  // namespace mechassault
+#endif
+
+#ifdef _WIN32
+namespace mechassault {
 
 // the control of the prompt under the cursor (its icon, or the label beside it), -1 for none: a click there presses
 // that button (keyboard_pad.cpp)
@@ -349,10 +399,9 @@ int MenuHover() {
 }  // namespace mechassault
 
 #else
-// mechassault-recomp patch (native Linux build): the PC button prompts are drawn with GDI+ (Windows only); without
-// them the game's own controller icons stay and clicks on prompts do nothing special
+// mechassault-recomp patch (native Linux build): the cursor on the menus is Windows only: clicks on prompts do nothing
+// special there
 namespace mechassault {
-void UpdatePrompts() {}
 int PromptUnderCursor() { return -1; }
 int MenuHover() { return 0; }
 bool MenuPointer(float&, float&) { return false; }

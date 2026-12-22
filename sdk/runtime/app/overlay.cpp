@@ -977,6 +977,8 @@ std::string VersionText() {
 }
 
 // a button's use in the foot: its key caps ("<>" draws the left and right arrows), then what it does, centred on y;
+std::atomic<const char*> g_pad_names[4] = {"A", "B", "LB", "RB"};  // SetPadNames
+
 // the width it took (d null: the width only, nothing drawn)
 float KeyHint(ImDrawList* d, float x, float y, float em, std::initializer_list<const char*> keys, const char* what) {
     ImFont* f = ImGui::GetFont();
@@ -1242,7 +1244,8 @@ void Menu() {
                 std::initializer_list<const char*> keys;
                 const char* what;
             };
-            const Use uses[] = {{{"A"}, "Change"}, {{"B"}, "Close"}, {{"LB", "RB"}, "Page"}, {{"<>"}, "Choose"}};
+            const char *a = g_pad_names[0], *b = g_pad_names[1], *lb = g_pad_names[2], *rb = g_pad_names[3];
+            const Use uses[] = {{{a}, "Change"}, {{b}, "Close"}, {{lb, rb}, "Page"}, {{"<>"}, "Choose"}};
             for (const Use& u : uses) {
                 if (fx + KeyHint(nullptr, fx, fy, em, u.keys, u.what) > bx) break;
                 fx += KeyHint(d, fx, fy, em, u.keys, u.what);
@@ -1423,6 +1426,9 @@ bool Pick(const char* id, int& index, const char* const* names, int count) {
     std::vector<std::pair<std::string, int>> items;
     for (int i = 0; i < count; i++) items.push_back({names[i], i});
     return Choice<int>(id, index, items);
+void SetPadNames(const char* a, const char* b, const char* previous, const char* next) {
+    g_pad_names[0] = a, g_pad_names[1] = b, g_pad_names[2] = previous, g_pad_names[3] = next;
+}
 }
 
 // mechassault-recomp patch: a button filling the control column, its label in the middle (dimmed when off: it then
