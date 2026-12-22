@@ -332,6 +332,7 @@ void Health(uint32_t mech, float scale, float fill) {
     if (!Ok(parts, 0x70)) return;
     for (uint32_t i = 0; i < 5; i++) {
         const uint32_t p = parts + 4 + 20 * i;
+        if (int(R32(p)) <= 1) continue;  // the cockpit's 1: scaled down to 0 it is gone, and the 'Mech with it at its next bump
         const int most = int(float(int(R32(p))) * scale);
         if (scale != 1) {
             W32(p, uint32_t(most));
