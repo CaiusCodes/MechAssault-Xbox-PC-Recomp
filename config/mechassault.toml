@@ -443,6 +443,19 @@ at = 0xFF713
 call = "MechAssaultPlusRespawn"
 on_true = 0xFF811
 
+# Grinder+: an enemy that does not see its target asks for a way there from the nearest place on the arena's map of ways
+# (0x1B6F26), but only one within 30 units of itself and of the target (ebx here); with none it walked straight ahead
+# into the next wall
+[[hook]]
+at = 0x1B6F7D
+call = "MechAssaultPlusWays"
+
+# Grinder+: an AI 'Mech has reached a place on its way (0x1A3670) within 10 units of it; one kept off a place, by a wall or
+# another 'Mech, walked around it for good
+[[hook]]
+at = 0x1A3768
+call = "MechAssaultPlusReached"
+
 # An AI 'Mech's choice of weapon (0x1A2F00) has four places on its stack and wrote a weapon in use of kind 4 or more
 # past them, over its return address: such a weapon is passed by
 [[hook]]

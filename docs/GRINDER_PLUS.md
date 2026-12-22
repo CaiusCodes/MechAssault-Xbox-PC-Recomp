@@ -49,6 +49,15 @@ game) but would show no waves and wrong enemy health.
   enemy fell (it blows up first, which costs whoever stands near up to half an Atlas).
 - **Enemy health** is scaled on every PC alike; how well enemies fight only matters on the host, which runs them.
 - **Respawns** are the game's own (the byte for type 6 in 0x109E30's table), held during a wave for "Next wave" (0xFF713).
+- **Enemies come for the players.** An AI 'Mech that does not see its target follows the arena's map of ways (0x1B6F26),
+  which had four things in the way, each seen to on the host and only in Grinder+:
+  - it asked for a way only within 30 units of a place on the map: 250 now (0x1B6F7D);
+  - the Colosseum's six gates are not joined to the arena's floor on the map (their doors were shut when it was made), so
+    enemies stood at the wall inside. Each gate is joined through its door, whose two triggers say where it is (`JoinWays`);
+  - a place on the way counts as reached within 10 units, and an enemy kept off one circled it: near is enough after 3
+    seconds (0x1A3768);
+  - some steps on the map lead up banks too steep for a 'Mech. An enemy stopped at one for 4 seconds strikes it off the map
+    and looks for another way (`TurnBack`), until the level is loaded again.
 - **An enemy that gets nowhere for 45 seconds** with no player within 300 units is put at another gate, so a wave can
   always be finished.
 - **In New Game** GRINDER+ is a second entry of type 6 in the type list (0x93A7D). The options borrow the rows' lists and
@@ -58,5 +67,23 @@ game) but would show no waves and wrong enemy health.
 
 ## Tests
 
-`XBE_GRINDER_PLUS=start,enemies,difficulty,respawn,repairs,bosses` makes any Grinder this PC hosts a Grinder+ one.
+`XBE_GRINDER_PLUS=start,enemies,difficulty,respawn,repairs,bosses` makes any Grinder this PC hosts a Grinder+ one, without
+the menus (difficulty 0 to 3; respawn 0 never, 1 next wave, 2 always; repairs 0 none, 1 half, 2 full; bosses 0 none, 1 to 3
+every 10, 5, 3 waves). The log has a line for each wave, enemy and announcement (`grinder+:`).
 
+Run on one PC with copies of the game and test players, 2026-12-23:
+
+| What | Result |
+| --- | --- |
+| New Game (Local, LAN): the type, its row and page, values kept, back to New Game, Staging, the games list | works |
+| One player, waves 4 to 6 with a boss, repairs, best wave kept | works |
+| Everyone down: "YOU REACHED WAVE n", Game Over with the wave, New Game with Grinder+ still chosen | works |
+| Twelve enemies, a player standing still in 7 places (5 in the Colosseum, 2 in River City), 95 to 110 seconds | in the end all within 250 units of the player or in sight; before, 5 of 12 from the Colosseum's high ground |
+| Split screen, two players | works, one line for both halves |
+| LAN, 2 copies (Colosseum) and 4 (River City), waves with a boss | same wave, count and health on every copy; enemies' places differ by 0.3 to 0.5 units (median) |
+| Respawns over LAN: Never, Next wave, Always | as chosen on both copies; Always after about 6 seconds |
+| A guest leaves in a wave; the host leaves | the match goes on; "The host Xbox has left the game", as in the other types |
+| The original Grinder over LAN, Team Destruction, the first mission | as before, nothing of Grinder+ in them |
+
+Not tested: two real PCs, people playing, LAN with other copies than this version's, the Linux build. The 2002 release has
+no Grinder+ (its game code is another one).

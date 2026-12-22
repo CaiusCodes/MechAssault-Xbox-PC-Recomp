@@ -281,7 +281,7 @@ void CloseOptions(X86Context& ctx) {
     s.options = false;
     mechassault::plus::KeepOptions(s.o);
     ShowRow(ctx);
-    Call(ctx, kSetFocus, s.self, {s.row.barrel, 0});
+    Call(ctx, kSetFocus, s.self, {R32(s.self + kType), 0});  // so that the next A goes on to Staging, not here again
 }
 
 // one of the buttons (4 and 8 accept, 5 and 9 go back) on any pad went down or was let go in this frame; taken: the screen

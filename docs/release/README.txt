@@ -76,6 +76,10 @@ shots show up about 150 ms sooner.
 Grinder (fighting waves of enemy 'Mechs together) can now be hosted from LAN / Virtual LAN too, for up to 4
 players; it is the first game type in New Game. The host's PC runs the waves and every enemy. Everyone needs
 this version: an older copy that joins a Grinder game stops with an error.
+Grinder+, next to it in New Game (Local and LAN / Virtual LAN), is Grinder in numbered waves: more and heavier
+'Mechs each wave, with repairs in between and a boss every few waves. Wave Options (or X) sets the start wave, the
+number of enemies, difficulty, respawns, repairs and bosses. The best wave you cleared is kept in
+settings\grinder_plus.toml.
 Xbox Live itself is gone; ONLINE takes its place in the menu, greyed out.
 
 Downloaded content

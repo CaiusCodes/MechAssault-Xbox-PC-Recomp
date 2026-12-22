@@ -78,6 +78,12 @@ Xbox Live no longer exists. **ONLINE** takes its place in the Multiplayer menu, 
 
 On the Xbox, Grinder (fighting waves of enemy 'Mechs together) could only be played by two players on one console. In this port you can also host it from **LAN / Virtual LAN**, for up to 4 players. It is the first game type in the host's New Game list. The host's PC runs the waves and every enemy, and sends them to the others, so the host needs the steadiest connection. Every player needs this version: an older copy that joins a Grinder game will stop with an error.
 
+## Grinder+
+
+**Grinder+** is the second game type in New Game, under Local and LAN / Virtual LAN. It is Grinder in numbered waves, for one player or up to four: every wave brings one more enemy, the enemies get heavier and tougher, and a boss comes every few waves. The top of the screen shows the wave and how many enemies are left. The host picks **Wave Options** (or presses X) to set the start wave, the number of enemies, the difficulty, whether destroyed players come back, how much is repaired between waves, and how often a boss comes. The best wave you cleared is kept on every PC, for each arena and each set of options.
+
+Everybody needs a version that has Grinder+. An older copy can join, but it shows no waves.
+
 ## Smoother 'Mechs
 
 The Xbox sent each 'Mech's movement to the other players 5 times a second. This port sends it 20 times a second, so the other 'Mechs and their shots show up about 150 ms sooner. It's always on, and it still plays with older copies of the port that send 5 times a second.

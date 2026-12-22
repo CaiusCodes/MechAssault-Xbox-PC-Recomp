@@ -21,6 +21,7 @@
 #include <toml++/toml.hpp>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
@@ -31,6 +32,7 @@
 #include <initializer_list>
 #include <random>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "app/app.h"
@@ -83,8 +85,13 @@ constexpr uint32_t kIsHost = 0xCE840;                            // thiscall (wo
 constexpr uint32_t kPlayersBegin = 0x3B3A8C, kPlayersEnd = 0x3B3A90, kMechOf = 0xDDED0;  // thiscall (player)
 constexpr uint32_t kGameTime = 0x38D758;                         // the game's time, a double, in seconds
 constexpr uint32_t kMechVt = 0x31FCA0, kSpawnerClass = 0x3B49F8;
+constexpr uint32_t kDoorVt = 0x331CA8, kEnemies = 5;  // MATriggerNationRadius: +0x90 its place, +0xA4 the side; the enemies' side
 constexpr uint32_t kRespawns = 0x109E5E;  // Grinder's byte in 0x109E30's table: 0 players respawn, 1 they don't
 constexpr uint32_t kEndMatch = 0x1CB600;  // thiscall (session; why, winner)
+constexpr uint32_t kPaths = 0x3B3880, kNearestPlace = 0x2383E0;  // the level's ways, +0xA4 for 'Mechs; thiscall (map; xyz, kind, radius)
+constexpr uint32_t kPlacesBegin = 0x3F8638, kPlacesEnd = 0x3F863C;  // the places kNearestPlace looked at
+constexpr uint32_t kLeadsTo = 0x239830;                             // thiscall (place; another): from the one to the other
+constexpr uint32_t kLeadsNot = 0x239650;                            // thiscall (place; another): no longer
 constexpr uint32_t kSounds = 0xDD870, kPlaySound = 0xDD6B0;  // cdecl (); thiscall (sounds; name, 0, 0): 0 if unknown
 
 constexpr int kMostAlive = 12;           // enemies on the field at once (docs/GRINDER_PLUS.md, performance)
@@ -174,6 +181,12 @@ struct Spawner {
 
 enum class Phase { kIntro, kFight, kBreak, kOver };
 
+struct Walk {             // an enemy on its way
+    uint32_t place = 0;   // the place it is after, and since when
+    double since = 0;
+    float at[3] = {};     // where it is, and since when
+    double still = 0;
+};
 struct Match {
     bool on = false;      // a Grinder+ level is being played
     uint32_t key = 0;     // the level: its database and players
@@ -187,6 +200,9 @@ struct Match {
     double next_spawn = 0, repair_at = 0;
     std::vector<Enemy> enemies;
     std::vector<Spawner> spawners;
+    std::vector<std::array<float, 3>> doors;  // the triggers that open a door for an enemy
+    bool ways = false;    // the arena's map of ways was seen to (JoinWays)
+    std::unordered_map<uint32_t, Walk> walks;  // per AI
     std::vector<uint32_t> roster;  // this wave's templates still to come
     std::string map;
     int best = 0;         // with these options, before this match
@@ -263,6 +279,7 @@ constexpr float kBossHealth = 2.5f, kWaveHealth = 0.04f;  // more health per wav
 // the campaign's own scales for Easy, Normal, Hard and its hardest (0x3B5198)
 constexpr float kAccuracy[4] = {0.75f, 1.0f, 1.25f, 1.5f}, kDelay[4] = {1.5f, 1.0f, 0.75f, 0.5f}, kFire[4] = {1.0f, 1.0f, 1.25f, 1.5f},
                 kHealth[4] = {0.75f, 1.0f, 1.15f, 1.3f};
+constexpr float kWays = 250;    // docs: MechAssaultPlusWays
 constexpr float kSight = 3000;  // the arena's own enemies see 400 units and wait at their gate
 
 // that 'Mech of the ladder from the spawner's own list, or the nearest to it that the list has (a lighter one first)
@@ -519,7 +536,7 @@ void Begin(X86Context& ctx, uint32_t key) {
     if (const size_t slash = g.map.find_last_of("\\/"); slash != std::string::npos) g.map = g.map.substr(slash + 1);
     if (const size_t dot = g.map.find('.'); dot != std::string::npos) g.map = g.map.substr(0, dot);
     g.best = BestWave(g.map, o);
-    // every object of the level once: its spawners
+    // every object of the level once: its spawners, and what opens its doors for the enemies
     const uint32_t db = Db(), b0 = R32(db + 0x30), b1 = R32(db + 0x34);
     if (b0 && b1 > b0 && b1 - b0 <= 4 * 65536)
         for (uint32_t b = b0; b < b1; b += 4) {
@@ -528,6 +545,7 @@ void Begin(X86Context& ctx, uint32_t key) {
                 const uint32_t obj = R32(e + 8);
                 if (Ok(obj, 0x104) && !(R32(obj + 4) & 0x10) && (Call(ctx, 0x6EF90, obj, {R32(kSpawnerClass)}) & 0xFF) && TemplateOf(obj, 0))
                     g.spawners.push_back({R32(obj + 0x28), 0});
+                if (Ok(obj, 0xA8) && R32(obj) == kDoorVt && R32(obj + 0xA4) == kEnemies) g.doors.push_back({Float(obj + 0x90), Float(obj + 0x94), Float(obj + 0x98)});
             }
         }
     std::sort(g.spawners.begin(), g.spawners.end(), [](const Spawner& a, const Spawner& b) { return a.id < b.id; });
@@ -545,10 +563,132 @@ void End() {
     LOGI("grinder+: over");
 }
 
+// The arena's map of ways, which an enemy that does not see its target follows (0x1B6F26): places 20 units apart, each
+// with the ones it leads to. The Colosseum's six gates are pieces of their own on it, since their doors were shut when it
+// was made, so an enemy inside one found no way and stood against the nearest wall. A door opens for the enemies' side
+// by two triggers, one before it and one behind it: the gate's place next to the one is joined to the place on the
+// arena's floor (the largest piece) next to the other
+void JoinWays(X86Context& ctx, const float* from) {
+    const uint32_t level = R32(kPaths), map = Ok(level, 0xA8) ? R32(level + 0xA4) : 0;
+    if (!Ok(map, 0x3C) || !R32(map + 0x1C)) return;
+    Call(ctx, kNearestPlace, map, {Bits(from[0]), Bits(from[1]), Bits(from[2]), 0, Bits(4000)});
+    const uint32_t begin = R32(kPlacesBegin), end = R32(kPlacesEnd);  // all it looked at: here the whole map
+    if (!begin || end <= begin || end - begin > 4 * 20000 || !Ok(begin, end - begin)) return;
+    struct Way {
+        uint32_t node;
+        float at[3];
+        int piece = -1;
+    };
+    std::vector<Way> ways;
+    std::unordered_map<uint32_t, int> index;
+    for (uint32_t i = begin; i < end; i += 4) {
+        const uint32_t n = R32(i);
+        if (Ok(n, 0x34) && index.emplace(n, int(ways.size())).second)
+            ways.push_back({n, {Float(n + 0xC), Float(n + 0x10), Float(n + 0x14)}});
+    }
+    std::vector<int> sizes, todo;
+    for (size_t i = 0; i < ways.size(); i++) {
+        if (ways[i].piece >= 0) continue;
+        const int piece = int(sizes.size());
+        sizes.push_back(0);
+        ways[i].piece = piece;
+        todo.push_back(int(i));
+        while (!todo.empty()) {
+            const uint32_t n = ways[todo.back()].node;
+            todo.pop_back();
+            sizes[piece]++;
+            const uint32_t to = R32(n + 0x18), stop = R32(n + 0x1C);
+            if (!to || stop <= to || stop - to > 4 * 256 || !Ok(to, stop - to)) continue;
+            for (uint32_t l = to; l < stop; l += 4)
+                if (const auto it = index.find(R32(l)); it != index.end() && ways[it->second].piece < 0) {
+                    ways[it->second].piece = piece;
+                    todo.push_back(it->second);
+                }
+        }
+    }
+    if (sizes.size() < 2) return;
+    const int floor = int(std::max_element(sizes.begin(), sizes.end()) - sizes.begin());
+    int joined = 0;
+    for (int piece = 0; piece < int(sizes.size()); piece++) {
+        if (piece == floor || sizes[piece] < 2) continue;
+        const auto next_to = [&](const float* at, int of, float& far) {
+            const Way* best = nullptr;
+            far = 40;
+            for (const Way& w : ways)
+                if (w.piece == of && std::fabs(w.at[1] - at[1]) < 10 && Apart(w.at, at) < far) best = &w, far = Apart(w.at, at);
+            return best;
+        };
+        const Way *a = nullptr, *b = nullptr;
+        float best = 1e9f;
+        for (const auto& in : g.doors)
+            for (const auto& out : g.doors) {
+                if (&in == &out || Apart(in.data(), out.data()) > 70) continue;
+                float near, far;
+                const Way *w = next_to(in.data(), piece, near), *v = next_to(out.data(), floor, far);
+                if (w && v && near + far < best) best = near + far, a = w, b = v;
+            }
+        if (!a) continue;
+        Call(ctx, kLeadsTo, a->node, {b->node});
+        Call(ctx, kLeadsTo, b->node, {a->node});
+        joined++;
+        LOGR("grinder+: way joined, (%.0f, %.0f) to (%.0f, %.0f)", a->at[0], a->at[2], b->at[0], b->at[2]);
+    }
+    LOGR("grinder+: map of ways: %d places in %d pieces, %d joined", int(ways.size()), int(sizes.size()), joined);
+}
+
+// an enemy on its way has not moved for a while; for longer when another 'Mech at its side may be what holds it up
+bool Stopped(Walk& w, uint32_t mech, double now) {
+    float p[3];
+    if (!Place(mech, p)) return false;
+    if (Apart(p, w.at) > 4 || now < w.still) {
+        std::copy(p, p + 3, w.at);
+        w.still = now;
+    }
+    if (now - w.still < 4) return false;
+    if (now - w.still < 10)
+        for (const Enemy& e : g.enemies) {
+            float q[3];
+            const uint32_t m = e.dead ? 0 : Find(e.id);
+            if (m && m != mech && Place(m, q) && Apart(p, q) < 30) return false;
+        }
+    w.still = now;
+    return true;
+}
+// The map also leads up banks too steep for a 'Mech, which then stood at the foot of one for good. The steps from the
+// last place it reached towards the one it is after are struck off the map, for every enemy, and it looks for another way.
+// Not at a door, which takes its time to open
+void TurnBack(X86Context& ctx, uint32_t ai) {
+    const uint32_t begin = R32(ai + 0x120), end = R32(ai + 0x124), at = R32(ai + 0x12C);
+    if (!begin || at <= begin || at >= end || !Ok(at - 4, 8)) return;
+    const uint32_t from = R32(at - 4), to = R32(at);
+    if (!Ok(from, 0x34) || !Ok(to, 0x34)) return;
+    float here[3];
+    if (!Place(R32(ai + 0x20), here)) return;
+    for (const auto& door : g.doors)
+        if (Apart(door.data(), here) < 60) return;  // it waits for the door
+    const float dx = Float(to + 0xC) - Float(from + 0xC), dz = Float(to + 0x14) - Float(from + 0x14);
+    std::vector<uint32_t> steps;
+    if (const uint32_t l = R32(from + 0x18), stop = R32(from + 0x1C); l && stop > l && stop - l <= 4 * 256 && Ok(l, stop - l))
+        for (uint32_t i = l; i < stop; i += 4) {
+            const uint32_t n = R32(i);
+            if (!Ok(n, 0x34)) continue;
+            const float x = Float(n + 0xC) - Float(from + 0xC), z = Float(n + 0x14) - Float(from + 0x14);
+            if (n == to || x * dx + z * dz > 0.6f * std::hypot(x, z) * std::hypot(dx, dz)) steps.push_back(n);
+        }
+    for (const uint32_t n : steps) Call(ctx, kLeadsNot, from, {n});
+    W32(ai + 0x100, 4);  // stands, and so asks for a way again
+    LOG_FIRST(40, "grinder+: no way on from (%.0f, %.0f) to (%.0f, %.0f): %zu steps struck off", Float(from + 0xC), Float(from + 0x14),
+              Float(to + 0xC), Float(to + 0x14), steps.size());
+}
+
 // the host's part of a frame: the next enemy, when there is one to come and room for it
 void SpawnNext(X86Context& ctx, double now) {
     if (g.roster.empty() || now < g.next_spawn || g.spawners.empty()) return;
     if (int(g.enemies.size()) - g.down >= kMostAlive) return;
+    if (!g.ways) {
+        g.ways = true;
+        if (!g.doors.empty()) JoinWays(ctx, g.doors[0].data());
+    }
     std::vector<float> taken;  // where 'Mechs stand
     const auto add = [&](uint32_t m) {
         float p[3];
@@ -812,6 +952,25 @@ void MechAssaultPlusSpawned(X86Context& ctx, uint8_t*) {
 // again next frame) while its wave goes on, when players come back with the next one
 bool MechAssaultPlusRespawn(X86Context&, uint8_t*) {
     return g.on && g.o.respawn == Options::kEachWave && (g.phase == Phase::kFight || g.phase == Phase::kOver);
+}
+
+// how far from an enemy, and from the player it is after, the nearest place on the map of ways may be (ebx, 30 in the
+// game): with a player up on a ridge, off the ways, every enemy that did not see them ran into the wall between
+void MechAssaultPlusWays(X86Context& ctx, uint8_t*) {
+    if (g.on) ctx.ebx = Bits(kWays);
+}
+
+// an enemy following its way (AI +0x100 1; +0x150 the place it is after) has reached a place within 10 units of it (the
+// third argument). One that has been after the same place for a while takes coming near for it, and goes on to the next
+void MechAssaultPlusReached(X86Context& ctx, uint8_t*) {
+    const uint32_t ai = ctx.esi;
+    if (!g.on || kernel::R32(ai + 0x100) != 1) return;
+    const uint32_t place = kernel::R32(ai + 0x150);
+    const double now = Now();
+    Walk& w = g.walks[ai];
+    if (w.place != place || now < w.since) w.place = place, w.since = now;
+    if (now - w.since > 3) kernel::W32(ctx.esp + 8, Bits(now - w.since > 6 ? 45.0f : 25.0f));
+    if (Stopped(w, kernel::R32(ai + 0x20), now)) TurnBack(ctx, ai);
 }
 
 // an AI 'Mech's choice of weapon (0x1A2F00) keeps the best of each kind in four places on its stack (kinds 0 to 3), but
