@@ -265,17 +265,21 @@ constexpr float kAccuracy[4] = {0.75f, 1.0f, 1.25f, 1.5f}, kDelay[4] = {1.5f, 1.
                 kHealth[4] = {0.75f, 1.0f, 1.15f, 1.3f};
 constexpr float kSight = 3000;  // the arena's own enemies see 400 units and wait at their gate
 
+// that 'Mech of the ladder from the spawner's own list, or the nearest to it that the list has (a lighter one first)
 uint32_t TemplateOf(uint32_t spawner, int kind) {
     const uint32_t b = R32(spawner + 0xF4), e = R32(spawner + 0xF8);
     if (!Ok(b, 4) || e <= b || e - b > 4 * 64) return 0;
-    uint32_t any = 0;
+    uint32_t have[kKinds] = {};
     for (uint32_t p = b; p < e; p += 4) {
         const uint32_t t = Find(R32(p));
         if (!Ok(t, 0x9B4) || R32(t) != kMechVt) continue;
-        if (R32(t + 0x2C) == kLadder[kind]) return t;
-        any = t;
+        for (int k = 0; k < kKinds; k++)
+            if (R32(t + 0x2C) == kLadder[k]) have[k] = t;
     }
-    return any;
+    for (int away = 0; away < kKinds; away++)
+        for (int k : {kind - away, kind + away})
+            if (k >= 0 && k < kKinds && have[k]) return have[k];
+    return 0;
 }
 
 std::vector<uint32_t> Roster(const Options& o, int wave, int size) {
@@ -650,6 +654,10 @@ void Frame(X86Context& ctx) {
         Begin(ctx, key);
     }
     g.seen = now;
+    if (kernel::G<uint8_t>(session + 0x600) && g.phase != Phase::kOver) {  // the match has its result
+        g.phase = Phase::kOver;
+        LOGI("grinder+: the match is over in wave %d", g.wave);
+    }
 
     for (Enemy& e : g.enemies) {
         if (e.dead) continue;
@@ -660,7 +668,7 @@ void Frame(X86Context& ctx) {
         }
     }
     if (g.phase == Phase::kFight && g.made >= g.size && g.down >= g.size) WaveCleared(ctx);
-    if (g.repair_at && now >= g.repair_at) Repair(ctx);
+    if (g.repair_at && now >= g.repair_at && g.phase != Phase::kOver) Repair(ctx);
 
     // the host's score screen comes when everyone is down and nobody comes back: in the original's way without
     // respawns, from here with them
@@ -669,7 +677,7 @@ void Frame(X86Context& ctx) {
         if (const uint32_t m = Call(ctx, kMechOf, player, {}); m && !Down(m) && !Spectator(m)) up++;
     const bool all_down = up == 0 && g.o.respawn != Options::kAlways && g.phase == Phase::kFight;
     if (all_down && !g.all_down) {
-        g.at = now + 3;
+        g.at = now + 2;
         char b[64];
         std::snprintf(b, sizeof b, Say("YOU REACHED WAVE %d", "DU HAST WELLE %d ERREICHT", "VOUS AVEZ ATTEINT LA VAGUE %d").c_str(), g.wave);
         Announce(b, 6);
@@ -704,6 +712,21 @@ int BestWave(const std::string& map, const Options& o) {
 }
 
 bool Playing() { return g.on; }
+
+// the line of the Game Over screen, once a match here is over
+std::string Result() {
+    if (!g.on || g.phase != Phase::kOver) return {};
+    char b[160];
+    std::snprintf(b, sizeof b, Say("You reached wave %d.", "Welle %d erreicht.", "Vague %d atteinte.").c_str(), g.wave);
+    std::string line = b;
+    if (g.new_best)
+        std::snprintf(b, sizeof b, Say(" New best: wave %d cleared.", " Neuer Rekord: Welle %d.", " Nouveau record : vague %d.").c_str(), g.cleared);
+    else if (g.best)
+        std::snprintf(b, sizeof b, Say(" Your best: wave %d cleared.", " Rekord: Welle %d.", " Record : vague %d.").c_str(), g.best);
+    else
+        return line;
+    return line + b;
+}
 
 Options LastOptions() {
     Options o;

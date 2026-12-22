@@ -49,7 +49,7 @@ void RememberStaging(X86Context& ctx, uint32_t self, uint32_t next);
 void StagingMouse(X86Context& ctx, uint32_t self, uint32_t next);  // src/game/staging_mouse.cpp
 void NetHandlerGuards();  // grinder_net.cpp
 namespace plus {
-void MenuFrame(uint32_t self);  // src/game/grinder_plus_menu.cpp
+void MenuFrame(X86Context& ctx, uint32_t self);  // src/game/grinder_plus_menu.cpp
 }
 void TypingFrame();       // src/common/keyboard_pad.cpp: the game's keyboard takes typed keys this frame
 std::string TakeTyped();  // and what was typed since: A-Z 0-9, '\b' Backspace, '\r' Enter, '\x7f' Delete, '\x16' paste
@@ -881,7 +881,7 @@ bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
     const uint32_t self = ctx.ecx;
     LogScreen(self);
     mechassault::RememberNewGame(ctx, self);  // the last hosted choices, before a restart's presses check them
-    mechassault::plus::MenuFrame(self);
+    mechassault::plus::MenuFrame(ctx, self);
     NewGameFrame(self);
     ConnectFailureText(Active());
     if (!g_kb_coded || g_boxes || !self || R32(self) != kKeyboardVtable || !Coding()) return false;

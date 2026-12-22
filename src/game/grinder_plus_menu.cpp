@@ -28,6 +28,7 @@
 namespace mechassault::plus {
 Options LastOptions();               // grinder_plus.cpp: as last hosted
 void KeepOptions(const Options& o);
+std::string Result();                // the match that just ended, in a line; empty when it was no Grinder+ one
 }  // namespace mechassault::plus
 
 namespace {
@@ -370,9 +371,23 @@ bool HostChose(Options& o) {
     return true;
 }
 
-// every menu, each frame: New Game was left
-void MenuFrame(uint32_t self) {
-    if (Rev1() && self && R32(self) != kNewGameVt) g_hosting = false, s = {};
+// every menu, each frame: New Game was left; and the Game Over screen (vtable 0x312280) gets how far the match went in the
+// line where other games name their winner (its widget at +0x54, made empty at 0x8950E)
+void MenuFrame(X86Context& ctx, uint32_t self) {
+    if (!Rev1() || !self) return;
+    if (R32(self) != kNewGameVt) g_hosting = false, s = {};
+    static uint32_t line = 0;
+    static std::string shown;
+    if (R32(self) != 0x312280) {
+        line = 0;
+        return;
+    }
+    const uint32_t w = R32(self + 0x54);
+    const std::string text = Ok(w, 0xE8) ? Result() : std::string();
+    if (text.empty() || (w == line && text == shown)) return;
+    line = w;
+    shown = text;
+    Call(ctx, kSetText, w, {Wide(From(text))});
 }
 
 // New Game, at the start of its update
