@@ -323,8 +323,8 @@ void FpsCounter(bool detailed) {
 
 // breakdown-recomp patch: every controller drives the menu (SDL, so PlayStation and Switch pads too; the Win32
 // backend's own XInput reading is compiled out)
-// mechassault-recomp patch: XBE_MENU_KEYS=<seconds>:<button>,... (tests): controller buttons held for a fifth of a
-// second at those times after the menu opens (up down left right a b lb rb), as the held menu buttons
+// mechassault-recomp patch: XBE_MENU_KEYS=<seconds>:<button>,... (tests): controller buttons held for 0.12 s (less
+// than the menu's repeat) at those times after the menu opens (up down left right a b lb rb), as the held menu buttons
 uint32_t TestMenuButtons() {
     struct Press {
         double at;
@@ -359,7 +359,7 @@ uint32_t TestMenuButtons() {
     double t = std::chrono::duration<double>(now - opened).count();
     uint32_t held = 0;
     for (const Press& p : presses)
-        if (t >= p.at && t < p.at + 0.2) held |= p.bit;
+        if (t >= p.at && t < p.at + 0.12) held |= p.bit;
     static uint32_t last = 0;
     if (held & ~last) LOGR("settings menu test: buttons %03X at %.2f s", held & ~last, t);
     last = held;

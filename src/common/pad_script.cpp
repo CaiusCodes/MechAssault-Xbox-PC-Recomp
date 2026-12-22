@@ -8,7 +8,10 @@
 // "menu" opens or closes the F1 settings menu; "set <key> <value>" changes a video setting live as the F1 menu would
 // (render_scale, aspect_ratio, anti_aliasing, upscaler, fsr_sharpness, brightness, fps_cap, vsync, width, height,
 // display_mode 0 fullscreen 1 borderless 2 windowed). "mouse <dx> <dy>" is one raw mouse report of those counts (the
-// spike guard sees it as a real one). '#' starts a comment. Merged into whatever the keyboard and controllers give.
+// spike guard sees it as a real one). "plug 054C:0CE6" makes up a controller with those USB ids (input::SimulatePad),
+// "unplug" takes it away; with "0 keys" in it a script stands for the keyboard rather than a controller while none is
+// plugged in, and "kbd" counts as a key pressed, for the button prompts; "restart" is the Restart mission key.
+// '#' starts a comment. Merged into whatever the keyboard and controllers give.
 #include <algorithm>
 #include <chrono>
 #include <cstdio>
@@ -46,6 +49,8 @@ extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
 void MouseReport(int dx, int dy);  // src/common/mouse_aim.cpp
 void OnChar(uint32_t c);           // src/common/keyboard_pad.cpp: a typed character
 bool InPlay();                     // src/game/campaign.cpp
+void AskRestart();
+void NoteKeyboardUse();            // src/common/keyboard_pad.cpp
 
 namespace {
 
@@ -100,6 +105,13 @@ std::vector<Step> Load() {
         }
         if (st.control == "set" || st.control == "memdump") {
             s >> st.key >> st.value;
+            st.until = st.at;
+            steps.push_back(st);
+            continue;
+        }
+        if (st.control == "plug" || st.control == "unplug" || st.control == "keys" || st.control == "kbd" ||
+            st.control == "restart") {
+            s >> st.key;
             st.until = st.at;
             steps.push_back(st);
             continue;
@@ -218,7 +230,8 @@ void ScriptPad(int port, input::Pad& pad) {
     double now = std::chrono::duration<double>(clock::now() - start).count();
     static const char* kButtons[] = {"up", "down", "left", "right", "start", "back", "l3", "r3"};
     static const char* kAnalog[] = {"a", "b", "x", "y", "black", "white", "lt", "rt"};
-    pad.connected = true;
+    static const bool keys = std::any_of(steps.begin(), steps.end(), [](const Step& s) { return s.control == "keys"; });
+    if (!keys) pad.connected = true;
     static size_t dumped = 0;
     for (size_t i = 0; i < steps.size(); i++) {
         const Step& st = steps[i];
@@ -226,6 +239,15 @@ void ScriptPad(int port, input::Pad& pad) {
         if (st.control == "mouse" && now >= st.at && i >= dumped) {
             dumped = i + 1;
             MouseReport(st.value, int(st.add));
+        }
+        if ((st.control == "plug" || st.control == "unplug" || st.control == "kbd" || st.control == "restart") &&
+            now >= st.at && i >= dumped) {
+            dumped = i + 1;
+            unsigned vendor = 0, product = 0;
+            if (st.control == "plug") std::sscanf(st.key.c_str(), "%x:%x", &vendor, &product);
+            if (st.control == "restart") AskRestart();
+            else if (st.control == "kbd") NoteKeyboardUse();
+            else input::SimulatePad(uint16_t(vendor), uint16_t(product));
         }
         // "prompts": the last frame's button prompt rectangles, in the window's client pixels
         if (st.control == "prompts" && now >= st.at && i >= dumped) {
@@ -338,6 +360,12 @@ void ScriptPad(int port, input::Pad& pad) {
             else if (st.key == "fov_percent") g_fov_percent = v;
             else if (st.key == "smooth_terrain") gpu::g_smooth_magnified = v != 0;  // A/B screenshots
             else if (st.key == "soft_shadows") gpu::g_soft_shadows = v != 0;
+            else  // any of the game's own settings, by its name in settings.toml
+                for (const app::Option& o : app::kGame.options)
+                    if (st.key == o.key) {
+                        if (o.flag) *o.flag = v != 0;
+                        else *o.value = v;
+                    }
             LOGR("pad script: set %s %u", st.key.c_str(), v);
             if (display) app::ApplyDisplay();
         }
