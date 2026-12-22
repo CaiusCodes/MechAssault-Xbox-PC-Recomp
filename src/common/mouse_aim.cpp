@@ -63,9 +63,12 @@ void OnWheel(int delta);  // keyboard_pad.cpp: the wheel as d-pad presses
 void OnChar(uint32_t c);  // keyboard_pad.cpp: a typed character, while the game's keyboard asks for a pass code
 void BindingsMenu();      // keyboard_pad.cpp
 
-// settings.toml: mouse_aim, mouse_sensitivity (percent; 100 = 0.05 degrees per count), mouse_invert_y
+// settings.toml: mouse_aim, mouse_sensitivity (left and right, percent; 100 = 0.05 degrees per count),
+// mouse_sensitivity_y (up and down; a settings file from before it had its own takes mouse_sensitivity's), mouse_invert_y
 bool g_mouse_aim = true;
-uint32_t g_mouse_sensitivity = 100;
+uint32_t g_mouse_sensitivity = 100, g_mouse_sensitivity_y = 100;
+float RightDeadzone();  // src/game/stick_response.cpp: the right stick's dead zone, of its travel
+extern uint32_t g_stick_sensitivity_x, g_stick_sensitivity_y;  // percent: the stick's rates
 bool g_mouse_invert_y = false;
 // settings.toml: stick_up_looks_up, earlier builds' F1 option (a controller's right stick up looks up); now the
 // game's own Invert Y Axis does it, and src/game/invert_y.cpp carries a player's "on" over to their profile
@@ -109,7 +112,8 @@ void NoteDevice(uintptr_t device) {
 
 void AddCounts(int32_t dx, int32_t dy, uintptr_t device) {
     NoteDevice(device);
-    float turn = float(std::max(std::abs(dx), std::abs(dy))) * 0.05f * float(g_mouse_sensitivity) / 100.0f;
+    float turn = std::max(float(std::abs(dx)) * float(g_mouse_sensitivity), float(std::abs(dy)) * float(g_mouse_sensitivity_y)) *
+                 0.05f / 100.0f;
     if (turn > kMaxReportTurn) {
         static std::atomic<int> dropped{0};
         int n = ++dropped;
@@ -218,7 +222,6 @@ struct Response {
 };
 constexpr Response kYaw{150.0f, 375.0f};
 constexpr Response kPitch{90.0f, 225.0f};
-constexpr float kDeadZone = 0.302f;
 constexpr float kMaxPending = 180.0f;  // degrees the mouse may run ahead of the torso
 
 struct Axis {
@@ -240,6 +243,7 @@ int16_t Deflection(Axis& a, const Response& r, float dt) {
     a.rate = std::copysign(rate, a.pending);
     a.pending -= a.rate * dt;
     float share = want / r.full;
+    const float kDeadZone = RightDeadzone() + 0.002f;  // the player's (F1 > Controls), 0.30 the game's
     return int16_t(std::copysign((kDeadZone + share * (1.0f - kDeadZone)) * 32767.0f, a.rate));
 }
 
@@ -325,9 +329,9 @@ void MouseAimPad(int port, input::Pad& pad) {
         ax = ay = {};
         return;
     }
-    float k = 0.05f * float(g_mouse_sensitivity) / 100.0f;
+    float k = 0.05f * float(g_mouse_sensitivity) / 100.0f, ky = 0.05f * float(g_mouse_sensitivity_y) / 100.0f;
     // mouse down (positive counts) looks down, the view's positive pitch, unless inverted
-    float yaw = float(dx) * k, pitch = float(dy) * k * (g_mouse_invert_y ? -1.0f : 1.0f);
+    float yaw = float(dx) * k, pitch = float(dy) * ky * (g_mouse_invert_y ? -1.0f : 1.0f);
     Target t;
     if (Find(t)) {
         g_direct_mech.store(t.mech, std::memory_order_relaxed);
@@ -405,11 +409,16 @@ void MouseAimPad(int port, input::Pad& pad) {
     }
     ax.pending = std::clamp(ax.pending + float(dx) * k, -kMaxPending, kMaxPending);
     // mouse down (positive counts) looks down, which is the stick's up (positive) in this game, unless inverted
-    ay.pending = std::clamp(ay.pending + float(dy) * k * (g_mouse_invert_y ? -1.0f : 1.0f), -kMaxPending, kMaxPending);
+    ay.pending = std::clamp(ay.pending + float(dy) * ky * (g_mouse_invert_y ? -1.0f : 1.0f), -kMaxPending, kMaxPending);
     // the pad's own right stick wins; the mouse's backlog is dropped
-    if (pad.rx == 0) pad.rx = Deflection(ax, kYaw, dt);
+    // at the rates the player's stick sensitivity gives it, so the mouse still turns by its own setting alone
+    auto rates = [](Response r, uint32_t percent) {
+        const float s = float(std::clamp(percent, 25u, 300u)) / 100.0f;
+        return Response{r.full * s, r.ramp * s};
+    };
+    if (pad.rx == 0) pad.rx = Deflection(ax, rates(kYaw, g_stick_sensitivity_x), dt);
     else ax = {};
-    if (pad.ry == 0) pad.ry = Deflection(ay, kPitch, dt);
+    if (pad.ry == 0) pad.ry = Deflection(ay, rates(kPitch, g_stick_sensitivity_y), dt);
     else ay = {};
 }
 

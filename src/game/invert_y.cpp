@@ -26,6 +26,7 @@
 
 namespace mechassault {
 extern bool g_stick_up_looks_up;  // src/common/mouse_aim.cpp: only read here, from older settings files
+extern uint32_t g_stick_invert_y;  // src/game/stick_response.cpp: F1 > Controls, 0 as the profile, 1 off, 2 on
 
 // the profile structs (the 2002 release: player 1's 0x386260, player 2's 0x3849F0, the same code around them)
 uint32_t ProfileP1() { return Current().progress; }
@@ -36,6 +37,7 @@ uint32_t ProfileP2() { return ByRelease(0x3B0788, 0x3849F0); }
 // a controller's right stick up looks up for this port's player (the keyboard's look keys keep their direction)
 bool StickUpLooksUp(int port) {
     if (!kernel::g_base) return false;
+    if (g_stick_invert_y) return g_stick_invert_y == 1;
     return kernel::G<uint8_t>(port == 0 ? kInvertP1 : kInvertP2) == 0;
 }
 }  // namespace mechassault

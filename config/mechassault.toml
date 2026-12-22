@@ -428,3 +428,23 @@ call = "MechAssaultShakeEnd"
 [[hook]]
 at = 0x15C746  # 2002: 0x149F16
 call = "MechAssaultShakeEnd"
+
+
+# F1 > Controls (src/game/stick_response.cpp): the sticks' dead zones in place of the game's; the right stick's tilt
+# before it moves the camera; whose 'Mech is being turned, and the rate it turns at
+[[hook]]
+at = 0x28A17  # 2002: 0x27797
+call = "MechAssaultStickDeadzone"
+on_true = 0x28A76
+
+[[hook]]
+at = 0x19DCDF  # 2002: 0x18464F
+call = "MechAssaultStickPitch"
+
+[[hook]]
+at = 0x19E233  # 2002: 0x184BF3
+call = "MechAssaultStickTurn"
+
+[[hook]]
+at = 0xFC2DB  # 2002: 0xF070B
+call = "MechAssaultStickTurnRate"
