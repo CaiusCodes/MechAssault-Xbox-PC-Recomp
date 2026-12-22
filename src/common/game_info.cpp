@@ -28,9 +28,16 @@ void GrinderBot(input::Pad& pad);  // XBE_TEST_BOT, src/game/grinder_net.cpp
 void MouseAimPad(int port, input::Pad& pad);
 void MouseWindow(void* hwnd);
 bool MouseMessage(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result);
-void MouseMenu();
+void ControlsPage();  // src/common/controls_page.cpp
+void CameraPage();
+void ControlsPad(int port, const input::Pad& pad);
+void ControlsLoaded(const void* table);
 extern bool g_mouse_aim;
-extern uint32_t g_mouse_sensitivity;
+extern uint32_t g_mouse_sensitivity, g_mouse_sensitivity_y;
+extern uint32_t g_left_deadzone, g_right_deadzone, g_stick_sensitivity_x, g_stick_sensitivity_y;  // src/game/stick_response.cpp
+extern uint32_t g_stick_invert_y, g_stick_response;
+extern uint32_t g_button_prompts, g_controller_icons;  // src/common/keyboard_pad.cpp
+extern uint32_t g_camera_distance, g_camera_height, g_camera_distance_2, g_camera_height_2, g_camera_shake;  // src/game/camera_view.cpp
 const gameimport::Profile& Profile();  // src/common/profile.cpp
 const wchar_t* ReleaseProgram(const std::vector<uint8_t>& xbe);
 const wchar_t* ReleaseNote(const std::string& xbe_code_sha1);
@@ -134,10 +141,11 @@ void Loaded() {
 void GamePage();
 void CheatsPage();
 
-// the F1 menu's game tabs: Controls, Gameplay (field of view, language, downloadable content), then Cheats (the
-// campaign unlock, any 'Mech, health, ammo, weapons, cooldown)
+// the F1 menu's game tabs: Controls, Camera (src/common/controls_page.cpp), Game (language, downloadable content), then
+// Cheats (the campaign unlock, any 'Mech, health, ammo, weapons, cooldown)
 void GameMenu() {
-    mechassault::MouseMenu();
+    if (app::MenuPage("Controls")) mechassault::ControlsPage();
+    if (app::MenuPage("Camera")) mechassault::CameraPage();
     if (app::MenuPage("Graphics")) {
         app::Row("Draw distance");
         if (app::Slider("##draw", mechassault::g_draw_distance, 100, 300, "%d%%")) app::Save();
@@ -170,9 +178,6 @@ void GameMenu() {
 }
 
 void GamePage() {
-    app::Row("Field of view");
-    if (app::Slider("##fov", mechassault::g_fov_percent, 80, 130, "%d%%")) app::Save();
-    app::Hint("Of the game's own view, for every camera including cutscenes; 100% is the original.");
     // the console language the game is told; it reads it as it starts
     static const std::pair<const char*, uint32_t> kLanguages[] = {{"English", 1}, {"Franç" "ais", 4}, {"Deutsch", 3}};
     int lang = 0;
@@ -237,6 +242,7 @@ void Pad(int port, input::Pad& pad) {
     if (port == 0) mechassault::GrinderBot(pad);  // XBE_TEST_BOT: a test bot plays (src/game/grinder_net.cpp)
     // a controller's right stick up looks up through the game's own Invert Y Axis, Off for a new profile
     // (src/game/invert_y.cpp)
+    mechassault::ControlsPad(port, pad);  // the sticks as F1 > Controls draws them
     mechassault::KeyboardPad(port, pad);
     mechassault::MouseAimPad(port, pad);
     if (port == 0) mechassault::RecordPad(pad);  // for F8 bug marks
@@ -272,7 +278,24 @@ const app::GameInfo app::kGame = {
     .images = {{"default.xbe", "MechAssault"}},
     .options = {{"mouse_aim", &mechassault::g_mouse_aim, nullptr},  // game settings kept in the settings file
                 {"mouse_sensitivity", nullptr, &mechassault::g_mouse_sensitivity},  // percent, 100 = 0.05 degrees a count
+                {"mouse_sensitivity_y", nullptr, &mechassault::g_mouse_sensitivity_y},
                 {"mouse_invert_y", &mechassault::g_mouse_invert_y, nullptr},
+                // a controller's sticks (src/game/stick_response.cpp): percent; 30 and 100 are the game's own
+                {"left_stick_deadzone", nullptr, &mechassault::g_left_deadzone},
+                {"right_stick_deadzone", nullptr, &mechassault::g_right_deadzone},
+                {"stick_sensitivity_x", nullptr, &mechassault::g_stick_sensitivity_x},
+                {"stick_sensitivity_y", nullptr, &mechassault::g_stick_sensitivity_y},
+                {"stick_invert_y", nullptr, &mechassault::g_stick_invert_y},  // 0 the profile's, 1 off, 2 on
+                {"stick_response", nullptr, &mechassault::g_stick_response},  // 0 the game's curve, 1 linear
+                // the button prompts (src/game/prompts.cpp): 0 automatic; which device, and which controller's icons
+                {"button_prompts", nullptr, &mechassault::g_button_prompts},
+                {"controller_icons", nullptr, &mechassault::g_controller_icons},
+                // F1 > Camera (src/game/camera_view.cpp), percent of the game's own; _2 the second split screen player's
+                {"camera_distance", nullptr, &mechassault::g_camera_distance},
+                {"camera_height", nullptr, &mechassault::g_camera_height},
+                {"camera_distance_2", nullptr, &mechassault::g_camera_distance_2},
+                {"camera_height_2", nullptr, &mechassault::g_camera_height_2},
+                {"camera_shake", nullptr, &mechassault::g_camera_shake},
                 // earlier builds' F1 option, kept until the game saves the profile (src/game/invert_y.cpp)
                 {"stick_up_looks_up", &mechassault::g_stick_up_looks_up, nullptr},
                 {"fov_percent", nullptr, &mechassault::g_fov_percent},  // field of view, 80-130
@@ -287,7 +310,8 @@ const app::GameInfo app::kGame = {
                 {"upgraded_weapons", &mechassault::g_upgraded_weapons, nullptr},
                 {"instant_charge", &mechassault::g_instant_charge, nullptr},
                 {"no_cooldown", &mechassault::g_no_cooldown, nullptr}},
-    .load = mechassault::LoadBindings,  // [bindings]: keys and mouse buttons (src/common/keyboard_pad.cpp)
+    .load = mechassault::ControlsLoaded,  // [bindings]: keys and mouse buttons (src/common/keyboard_pad.cpp), and
+                                          // settings of older files (src/common/controls_page.cpp)
     .save = mechassault::SaveBindings,
     .init = nullptr,
     .loaded = Loaded,  // the missing downloaded content box's text

@@ -61,7 +61,6 @@ namespace mechassault {
 
 void OnWheel(int delta);  // keyboard_pad.cpp: the wheel as d-pad presses
 void OnChar(uint32_t c);  // keyboard_pad.cpp: a typed character, while the game's keyboard asks for a pass code
-void BindingsMenu();      // keyboard_pad.cpp
 
 // settings.toml: mouse_aim, mouse_sensitivity (left and right, percent; 100 = 0.05 degrees per count),
 // mouse_sensitivity_y (up and down; a settings file from before it had its own takes mouse_sensitivity's), mouse_invert_y
@@ -522,24 +521,6 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
     (void)hwnd_, (void)msg, (void)wp, (void)lp, (void)result;
 #endif
     return false;
-}
-
-// the F1 menu's Controls section
-void MouseMenu() {
-#ifdef MECHASSAULT_APP
-    if (!app::MenuPage("Controls")) return;
-    app::Row("Mouse look");
-    bool changed = app::Toggle("##aim", g_mouse_aim);
-    app::Hint("The mouse turns your 'Mech and looks up and down. The cursor is held while you play.");
-    app::Row("Sensitivity");
-    changed |= app::Slider("##sens", g_mouse_sensitivity, 10, 400, "%d%%");
-    app::Hint("How far the mouse turns: 100% is 0.05 degrees a count.");
-    app::Row("Invert Y");
-    changed |= app::Toggle("##invert", g_mouse_invert_y);
-    app::Hint("Mouse up looks down.");
-    if (changed) app::Save();
-    BindingsMenu();
-#endif
 }
 
 }  // namespace mechassault

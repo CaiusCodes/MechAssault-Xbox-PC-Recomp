@@ -932,10 +932,11 @@ void TexturesPage(Settings& s) {
         OpenFolder(root / "dumps");
 }
 
-constexpr int kPages = 7;
+constexpr int kPages = 8;
 // mechassault-recomp patch (from Breakdown, j 2026-12-17): TEXTURES after GRAPHICS
-constexpr const char* kPageNames[kPages] = {"DISPLAY", "GRAPHICS", "TEXTURES", "GAME", "CONTROLS", "NETWORK", "CHEATS"};
-constexpr int kDisplay = 0, kGraphics = 1, kTextures = 2, kGamePage = 3, kControls = 4, kNetwork = 5, kCheats = 6;
+constexpr const char* kPageNames[kPages] = {"DISPLAY", "GRAPHICS", "TEXTURES", "GAME", "CONTROLS", "CAMERA", "NETWORK",
+                                             "CHEATS"};
+constexpr int kDisplay = 0, kGraphics = 1, kTextures = 2, kGamePage = 3, kControls = 4, kCamera = 5, kNetwork = 6, kCheats = 7;
 
 void Page(Settings& s, const Settings& before, int i) {
     Rows(true);
@@ -943,7 +944,7 @@ void Page(Settings& s, const Settings& before, int i) {
     if (i == kGraphics) GraphicsPage(s);
     if (i == kTextures) TexturesPage(s);
     if (i == kNetwork) NetworkPage(s);
-    if ((i == kGamePage || i == kControls || i == kCheats) && kGame.menu) kGame.menu();  // the game's pages (MenuPage)
+    if ((i == kGamePage || i == kControls || i == kCamera || i == kCheats) && kGame.menu) kGame.menu();  // the game's pages (MenuPage)
     Rows(false);
 }
 
@@ -976,9 +977,9 @@ std::string VersionText() {
     return text;
 }
 
-// a button's use in the foot: its key caps ("<>" draws the left and right arrows), then what it does, centred on y;
 std::atomic<const char*> g_pad_names[4] = {"A", "B", "LB", "RB"};  // SetPadNames
 
+// a button's use in the foot: its key caps ("<>" draws the left and right arrows), then what it does, centred on y;
 // the width it took (d null: the width only, nothing drawn)
 float KeyHint(ImDrawList* d, float x, float y, float em, std::initializer_list<const char*> keys, const char* what) {
     ImFont* f = ImGui::GetFont();
@@ -1122,13 +1123,16 @@ void Menu() {
         }
         // the pages as tabs: spaced capitals, the open one white over a glowing red line
         const float tabs_y = p0.y + 4.3f * em, tab_h = 2.1f * em, ls = 0.7f * em, lt = 0.13f * em;
-        float x = p0.x + pad;
+        float x = p0.x + pad, names = 0;
+        for (const char* n : kPageNames) names += TrackedWidth(n, ls, lt);
+        // the gap round each name, less when they would run past the edge
+        const float gap = std::clamp((p1.x - p0.x - 2 * pad - names) / kPages - 0.25f * em, 0.6f * em, 1.9f * em);
         for (int i = 0; i < kPages; i++) {
             if (want_tab == i && g_tab != i) {
                 g_tab = i;
                 LOGR("settings menu: page %s", kPageNames[i]);
             }
-            const float w = TrackedWidth(kPageNames[i], ls, lt) + 1.9f * em;
+            const float w = TrackedWidth(kPageNames[i], ls, lt) + gap;
             ImGui::SetCursorScreenPos(ImVec2(x, tabs_y));
             ImGui::PushID(i);
             if (ImGui::InvisibleButton("##tab", ImVec2(w, tab_h)) && g_tab != i) {
@@ -1140,7 +1144,7 @@ void Menu() {
             ImGui::RenderNavHighlight(ImRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax()), ImGui::GetItemID());
             ImGui::PopID();
             const bool sel = g_tab == i;
-            DrawTracked(d, ImVec2(x + 0.95f * em, tabs_y + (tab_h - ls) * 0.5f - 0.08f * em), ls, sel || lit ? text : muted,
+            DrawTracked(d, ImVec2(x + gap * 0.5f, tabs_y + (tab_h - ls) * 0.5f - 0.08f * em), ls, sel || lit ? text : muted,
                         kPageNames[i], lt);
             if (sel) {
                 const float lh = std::max(2.0f, 0.13f * em), y = tabs_y + tab_h - lh;
@@ -1422,13 +1426,13 @@ bool MenuPage(const char* name) {
     return on;
 }
 void EndMenuPage() {}
+void SetPadNames(const char* a, const char* b, const char* previous, const char* next) {
+    g_pad_names[0] = a, g_pad_names[1] = b, g_pad_names[2] = previous, g_pad_names[3] = next;
+}
 bool Pick(const char* id, int& index, const char* const* names, int count) {
     std::vector<std::pair<std::string, int>> items;
     for (int i = 0; i < count; i++) items.push_back({names[i], i});
     return Choice<int>(id, index, items);
-void SetPadNames(const char* a, const char* b, const char* previous, const char* next) {
-    g_pad_names[0] = a, g_pad_names[1] = b, g_pad_names[2] = previous, g_pad_names[3] = next;
-}
 }
 
 // mechassault-recomp patch: a button filling the control column, its label in the middle (dimmed when off: it then
