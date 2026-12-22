@@ -11,7 +11,7 @@ struct Options {
     enum Respawn { kNever, kEachWave, kAlways };
     enum Repairs { kNone, kHalf, kFull };
     int start = 1;       // the first wave, 1 to 63
-    int enemies = 3;     // 'Mechs in wave 1, 1 to 15; each wave has one more
+    int enemies = 2;     // 'Mechs in wave 1, 1 to 15; each wave has one more
     int difficulty = 1;  // 0 easy, 1 normal, 2 hard, 3 extreme
     int respawn = kEachWave;
     int repairs = kFull;  // after each wave

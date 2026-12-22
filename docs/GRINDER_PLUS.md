@@ -13,7 +13,7 @@ screen) turns the screen's six rows into:
 | Option | Choices | Default |
 | --- | --- | --- |
 | Start Wave | 1, 2, 3, 5, 8, 10, 15, 20, 25, 30 | 1 |
-| Enemies (in wave 1; each wave after it has one more) | 1 to 6, 8, 10, 12, 15 | 3 |
+| Enemies (in wave 1; each wave after it has one more) | 1 to 6, 8, 10, 12, 15 | 2 |
 | Difficulty | Easy, Normal, Hard, Extreme | Normal |
 | Respawns | Never, Next wave, Always | Next wave |
 | Repairs (after each wave) | None, Half, Full | Full |
@@ -84,6 +84,7 @@ Run on one PC with copies of the game and test players, 2026-12-23:
 | Respawns over LAN: Never, Next wave, Always | as chosen on both copies; Always after about 6 seconds |
 | A guest leaves in a wave; the host leaves | the match goes on; "The host Xbox has left the game", as in the other types |
 | 8 minutes on each arena, a test player that is healed | no crash; memory 433 and 424 MB at the end, level after the first minute; enemies within about 200 units nearly all the time |
+| How hard is wave 1 for one player: a simple test player (aims at the nearest enemy, fires, does not dodge), Normal, 3 minutes | the original Grinder, which sends one enemy at a time: alive after 3 minutes, 2 of 2 runs. Three enemies in wave 1: down in wave 1 in 2 of 3 runs. Two: wave 1 won in 4 of 4 runs, down in wave 2 in the 3 that played it out; so two is the default. People have not played it yet |
 | German and French, menus and waves | the texts fit |
 | The original Grinder on one PC, also right after a Grinder+ match in the same run | as before |
 | The original Grinder over LAN, Team Destruction, the first mission | as before, nothing of Grinder+ in them |
