@@ -78,11 +78,14 @@ Run on one PC with copies of the game and test players, 2026-12-23:
 | New Game (Local, LAN): the type, its row and page, values kept, back to New Game, Staging, the games list | works |
 | One player, waves 4 to 6 with a boss, repairs, best wave kept | works |
 | Everyone down: "YOU REACHED WAVE n", Game Over with the wave, New Game with Grinder+ still chosen | works |
-| Twelve enemies, a player standing still in 7 places (5 in the Colosseum, 2 in River City), 95 to 110 seconds | in the end all within 250 units of the player or in sight; before, 5 of 12 from the Colosseum's high ground |
+| Do enemies come for a player who stands still: twelve enemies, 100 seconds, two runs in each of 4 places in the Colosseum and 1 in River City | within 200 units or in sight: 91 of 96 (Colosseum) and 24 of 24, on average after 31 and 14 seconds, none put at another gate; without the changes to the map of ways 78 of 96 and 23 of 24, after 48 and 25 seconds, 18 put at another gate |
 | Split screen, two players | works, one line for both halves |
 | LAN, 2 copies (Colosseum) and 4 (River City), waves with a boss | same wave, count and health on every copy; enemies' places differ by 0.3 to 0.5 units (median) |
 | Respawns over LAN: Never, Next wave, Always | as chosen on both copies; Always after about 6 seconds |
 | A guest leaves in a wave; the host leaves | the match goes on; "The host Xbox has left the game", as in the other types |
+| 8 minutes on each arena, a test player that is healed | no crash; memory 433 and 424 MB at the end, level after the first minute; enemies within about 200 units nearly all the time |
+| German and French, menus and waves | the texts fit |
+| The original Grinder on one PC, also right after a Grinder+ match in the same run | as before |
 | The original Grinder over LAN, Team Destruction, the first mission | as before, nothing of Grinder+ in them |
 
 Not tested: two real PCs, people playing, LAN with other copies than this version's, the Linux build. The 2002 release has

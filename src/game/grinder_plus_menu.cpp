@@ -249,7 +249,7 @@ void HideRow(X86Context& ctx) {
 
 void Title(X86Context& ctx, bool options) {
     if (const uint32_t w = Named(R32(s.self + kTree), "Title"))
-        Call(ctx, kSetText, w, {options ? Wide(From(Say("GRINDER+ WAVES", "GRINDER+ WELLEN", "VAGUES DE GRINDER+"))) : kernel::CallGuest(ctx, kGameText, {6})});
+        Call(ctx, kSetText, w, {options ? Wide(From(Say("GRINDER+ WAVES", "FLEISCHWOLF+ WELLEN", "VAGUES DE BROYEUR+"))) : kernel::CallGuest(ctx, kGameText, {6})});
 }
 void OpenOptions(X86Context& ctx) {
     HideRow(ctx);

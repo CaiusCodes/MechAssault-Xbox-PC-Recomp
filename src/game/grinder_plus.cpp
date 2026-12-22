@@ -939,6 +939,11 @@ void MechAssaultPlusListName(X86Context& ctx, uint8_t*) {
     if (kernel::R32(ctx.esp + 0x40) == 6 && Options::Unpack(kernel::R32(ctx.esp + 0x44), o)) ctx.eax = PlusName(ctx.eax);
 }
 
+void MechAssaultPlusListLimit(X86Context& ctx, uint8_t*) {
+    Options o;
+    if (kernel::R32(ctx.esp + 0x14) == 6 && Options::Unpack(kernel::R32(ctx.esp + 0x18), o)) kernel::W32(ctx.esp + 0x18, 0);
+}
+
 // a spawn message was carried out (0x1D1015: esi the new 'Mech, ebx the message), on the other PCs
 void MechAssaultPlusSpawned(X86Context& ctx, uint8_t*) {
     Tag t;

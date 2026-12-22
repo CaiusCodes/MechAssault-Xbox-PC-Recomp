@@ -420,6 +420,12 @@ call = "MechAssaultPlusName"
 at = 0x92E08
 call = "MechAssaultPlusListName"
 
+# The LAN list's lines about the marked game (0x92B40), its settings just read: a Grinder+ game's points are its options,
+# which stood there as its kill limit
+[[hook]]
+at = 0x92B98
+call = "MechAssaultPlusListLimit"
+
 # The arena's own spawners stay quiet (0x12A2EB in MASpawner's update; on_true leaves it)
 [[hook]]
 at = 0x12A2EB
