@@ -325,15 +325,20 @@ uint32_t Make(X86Context& ctx, uint32_t spawner, uint32_t tmpl, const Tag& tag) 
     return R32(obj + 0x28);
 }
 
-// the maximum of a 'Mech's five parts scaled and filled up to that share of it (never less than it has)
+// a 'Mech's five parts filled up to that share of their maximum (never less than they have); scale: a new enemy's
+// maximum first, all of it its own
 void Health(uint32_t mech, float scale, float fill) {
     const uint32_t parts = Ok(mech, 0x1E8) ? R32(mech + 0x1E4) : 0;
     if (!Ok(parts, 0x70)) return;
     for (uint32_t i = 0; i < 5; i++) {
         const uint32_t p = parts + 4 + 20 * i;
         const int most = int(float(int(R32(p))) * scale);
-        if (scale != 1) W32(p, uint32_t(most));
-        W32(p + 4, uint32_t(std::max(int(R32(p + 4)), int(float(most) * fill))));
+        if (scale != 1) {
+            W32(p, uint32_t(most));
+            W32(p + 4, uint32_t(most));
+        } else {
+            W32(p + 4, uint32_t(std::max(int(R32(p + 4)), int(float(most) * fill))));
+        }
     }
 }
 
@@ -578,25 +583,25 @@ void SpawnNext(X86Context& ctx, double now) {
     LOGR("grinder+: enemy %d/%d: %u from template %u at spawner %u%s", g.made, g.size, id, R32(tmpl + 0x2C), s.id, tag.boss ? ", the boss" : "");
 }
 
-// the host's: an enemy that has not got anywhere for a long time while no player is near (behind its gate, or wedged in
-// the ground) is put back at another gate, so a wave always can be finished
+// the host's: an enemy that has not got anywhere for a long time while no player is near (behind its gate, wedged in the
+// ground, or pacing where it finds no way out) is put back at another gate, so a wave always can be finished
 void Unstick(X86Context& ctx, double now, const std::vector<uint32_t>& players) {
     for (Enemy& e : g.enemies) {
         if (e.dead || !e.dressed) continue;
         const uint32_t m = Find(e.id);
         float p[3];
         if (!m || !Place(m, p)) continue;
-        if (Apart(p, e.at) > 12 || !e.moved) {
+        if (Apart(p, e.at) > 60 || !e.moved) {
             std::copy(p, p + 3, e.at);
             e.moved = now;
             continue;
         }
-        if (now - e.moved < 30) continue;
+        if (now - e.moved < 45) continue;
         bool near = false;
         for (uint32_t player : players) {
             float q[3];
             const uint32_t pm = Call(ctx, kMechOf, player, {});
-            near = near || (pm && !Down(pm) && Place(pm, q) && Apart(p, q) < 260);
+            near = near || (pm && !Down(pm) && Place(pm, q) && Apart(p, q) < 300);
         }
         e.moved = now;
         if (near) continue;
@@ -611,7 +616,7 @@ void Unstick(X86Context& ctx, double now, const std::vector<uint32_t>& players) 
             for (uint32_t i = 0; i < 3; i++) W32(at + 4 * i, Bits(q[i]));
             Call(ctx, 0xF2E50, m, {at});
             ctx.esp = esp;
-            LOGR("grinder+: enemy %u stood still at (%.0f, %.0f, %.0f) for 30 s: to (%.0f, %.0f, %.0f)", e.id, p[0], p[1], p[2], q[0], q[1], q[2]);
+            LOGR("grinder+: enemy %u got nowhere at (%.0f, %.0f, %.0f) for 45 s: to (%.0f, %.0f, %.0f)", e.id, p[0], p[1], p[2], q[0], q[1], q[2]);
             break;
         }
     }
