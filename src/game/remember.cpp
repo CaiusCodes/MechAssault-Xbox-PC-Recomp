@@ -47,6 +47,13 @@ bool g_remember_mech = true;     // settings.toml remember_mech
 bool g_remember_hosting = true;  // settings.toml remember_hosting
 }  // namespace mechassault
 
+namespace mechassault::plus {
+// src/game/grinder_plus_menu.cpp: Grinder+ is New Game's second entry of the Grinder type
+bool MenuIsPlus(uint32_t self);  // it is the type chosen there now
+bool MenuOptionsUp();  // New Game's rows are its wave options
+void MenuPick(X86Context& ctx, uint32_t self);
+}  // namespace mechassault::plus
+
 namespace {
 
 using kernel::R32;
@@ -269,6 +276,7 @@ bool Same(const std::string& a, const std::string& b) {
 }
 
 struct Hosting {
+    bool plus = false;  // the type is Grinder+ (6 as Grinder, src/game/grinder_plus_menu.cpp)
     int64_t type = -1, score = -1, time = -1, open = -1, closed = -1;
     std::string map;
     bool local = false;
@@ -283,6 +291,7 @@ Hosting Read(uint32_t self, bool local) {
         return v ? int64_t(*v) : int64_t(-1);
     };
     h.type = value(kType);
+    h.plus = mechassault::plus::MenuIsPlus(self);
     h.score = value(kScore);
     h.time = value(kTime);
     h.open = value(kOpen);
@@ -300,10 +309,11 @@ bool Choose(X86Context& ctx, uint32_t barrel, int64_t value) {
     return false;
 }
 const char* Group(bool local) { return local ? "local" : "lan"; }
+std::string TypeKey(uint32_t type, bool plus) { return "type_" + std::to_string(type) + (plus ? "_plus" : ""); }
 
 // the map and limits last hosted with the type now chosen
-void ChooseForType(X86Context& ctx, uint32_t self, bool local, uint32_t type) {
-    const toml::table* t = Kept()["hosting"][Group(local)]["type_" + std::to_string(type)].as_table();
+void ChooseForType(X86Context& ctx, uint32_t self, bool local, uint32_t type, bool plus) {
+    const toml::table* t = Kept()["hosting"][Group(local)][TypeKey(type, plus)].as_table();
     if (!t) return;
     const std::string map = (*t)["map"].value_or(std::string());
     const uint32_t maps = R32(self + kMap);
@@ -317,7 +327,7 @@ void ChooseForType(X86Context& ctx, uint32_t self, bool local, uint32_t type) {
     if (!found) LOGR("remembered hosting: %s is not on this PC any more, the game's first map stays", map.c_str());
     Choose(ctx, R32(self + kScore), (*t)["score"].value_or(int64_t(-1)));
     Choose(ctx, R32(self + kTime), (*t)["time"].value_or(int64_t(-1)));
-    LOGR("remembered hosting: game type %u, map %s", type, found ? map.c_str() : "(the first)");
+    LOGR("remembered hosting: game type %u%s, map %s", type, plus ? "+" : "", found ? map.c_str() : "(the first)");
 }
 
 }  // namespace
@@ -328,7 +338,7 @@ namespace mechassault {
 void RememberNewGame(X86Context& ctx, uint32_t self) {
     const std::lock_guard<std::recursive_mutex> lock(g_lock);
     static Clock::time_point seen{};
-    static uint32_t type = ~0u;
+    static uint32_t type = ~0u;  // with Grinder+ as 0x106
     if (!g_remember_hosting || !self || R32(self) != kNewGameVt || !R32(self + 0x50)) return;
     for (uint32_t at : {kType, kMap, kScore, kTime, kOpen, kPrivate}) {
         const uint32_t w = R32(self + at);
@@ -340,10 +350,12 @@ void RememberNewGame(X86Context& ctx, uint32_t self) {
     const auto now = Clock::now();
     const bool opened = now - seen > std::chrono::milliseconds(500);
     seen = now;
+    if (mechassault::plus::MenuOptionsUp()) return;  // the rows are Grinder+'s options for now
     if (opened) {
         type = ~0u;
         const toml::node_view<toml::node> kept = Kept()["hosting"][Group(local)];
         Choose(ctx, R32(self + kType), kept["type"].value_or(int64_t(-1)));
+        if (kept["plus"].value_or(false)) mechassault::plus::MenuPick(ctx, self);
         if (!local) {
             // places this PC's own players leave free, as the game bounds the barrel (+0x198 to +0x19C)
             const uint32_t open = R32(self + kOpen);
@@ -352,9 +364,10 @@ void RememberNewGame(X86Context& ctx, uint32_t self) {
         }
     }
     const auto chosen = Value(R32(self + kType));
-    if (chosen && *chosen != type) {
-        type = *chosen;
-        ChooseForType(ctx, self, local, type);
+    const bool plus = mechassault::plus::MenuIsPlus(self);
+    if (chosen && (*chosen | (plus ? 0x100u : 0u)) != type) {
+        type = *chosen | (plus ? 0x100u : 0u);
+        ChooseForType(ctx, self, local, *chosen, plus);
     }
     g_pending = Read(self, local);
 }
@@ -373,8 +386,9 @@ void RememberStaging(X86Context& ctx, uint32_t self, uint32_t next) {
         if (h.type >= 0) {
             toml::table& t = Sub(Sub(Kept(), "hosting"), Group(h.local));
             t.insert_or_assign("type", h.type);
+            t.insert_or_assign("plus", h.plus);
             if (!h.local && h.open >= 0) t.insert_or_assign("open", h.open);
-            toml::table& by = Sub(t, "type_" + std::to_string(h.type));
+            toml::table& by = Sub(t, TypeKey(uint32_t(h.type), h.plus));
             by.insert_or_assign("map", h.map);
             by.insert_or_assign("score", h.score);
             by.insert_or_assign("time", h.time);

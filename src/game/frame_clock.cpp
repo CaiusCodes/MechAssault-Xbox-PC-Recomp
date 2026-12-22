@@ -28,7 +28,10 @@
 #include "cpu/x86_context.h"
 #include "kernel/kernel.h"
 
-void MechAssaultWholeMs(X86Context&, uint8_t*) {
+namespace mechassault { void GrinderPlusFrame(X86Context& ctx); }  // src/game/grinder_plus.cpp
+
+void MechAssaultWholeMs(X86Context& ctx, uint8_t*) {
+    mechassault::GrinderPlusFrame(ctx);
     static const bool off = [] {
         const char* v = std::getenv("XBE_MS_CARRY");
         return v && std::strcmp(v, "0") == 0;

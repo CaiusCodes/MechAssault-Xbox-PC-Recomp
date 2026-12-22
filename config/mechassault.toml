@@ -385,6 +385,71 @@ call = "MechAssaultGrinderSpawnPaint"
 at = 0x1D16AB
 call = "MechAssaultGrinderKillCredit"
 
+# Grinder+ (src/game/grinder_plus.cpp, docs/GRINDER_PLUS.md): Grinder in waves, a choice of its own beside Grinder, which
+# stays as it is (each hook asks first whether this game is a Grinder+ one).
+# In New Game (src/game/grinder_plus_menu.cpp): its update (0x94240, ecx the screen) runs the Wave Options row and the
+# options; its list of types gets GRINDER+ after GRINDER (0x93A7D, each type of the list done: esi the type, ebx the
+# screen), and the help line describes the rows (0x944F6, the text at [esp])
+[[hook]]
+at = 0x94240
+call = "MechAssaultPlusNewGame"
+
+[[hook]]
+at = 0x93A7D
+call = "MechAssaultPlusTypes"
+
+[[hook]]
+at = 0x944F6
+call = "MechAssaultPlusHelp"
+
+# Its name wherever a screen shows the game's type: after the name's look-up in Staging, in the match's result, in the
+# players' list of a match (the game this PC is in) and in the LAN list (each game's own settings)
+[[hook]]
+at = 0xA6CA3
+call = "MechAssaultPlusName"
+[[hook]]
+at = 0xA6CDF
+call = "MechAssaultPlusName"
+[[hook]]
+at = 0xA30C8
+call = "MechAssaultPlusName"
+[[hook]]
+at = 0x86ABD
+call = "MechAssaultPlusName"
+[[hook]]
+at = 0x92E08
+call = "MechAssaultPlusListName"
+
+# The arena's own spawners stay quiet (0x12A2EB in MASpawner's update; on_true leaves it)
+[[hook]]
+at = 0x12A2EB
+call = "MechAssaultPlusSpawner"
+on_true = 0x12A7F9
+
+# The host's options go out in the score limit, which the session's create (0x1CC620) has just set to 0 for Grinder
+[[hook]]
+at = 0x1CC679
+call = "MechAssaultPlusCreate"
+
+# The spawn message's handler (0x1D0E70) has made the enemy: which wave it belongs to (esi the 'Mech, ebx the message)
+[[hook]]
+at = 0x1D1015
+call = "MechAssaultPlusSpawned"
+
+# A player's time to come back has passed (0xFF713, esi the 'Mech): held until the wave is cleared (on_true asks again
+# next frame)
+[[hook]]
+at = 0xFF713
+call = "MechAssaultPlusRespawn"
+on_true = 0xFF811
+
+# An AI 'Mech's choice of weapon (0x1A2F00) has four places on its stack and wrote a weapon in use of kind 4 or more
+# past them, over its return address: such a weapon is passed by
+[[hook]]
+at = 0x1A3154
+call = "MechAssaultAiWeaponGuard"
+on_true = 0x1A3165
+
 # A terrain patch (0x63620) whose position is at the far edge of the terrain, or not a number, read past the end of the
 # terrain's row table and crashed (src/game/terrain_patch.cpp, a splitscreen crash). Held to the terrain here, after
 # 0x61540 has turned the position into the patch's first column and row ([ebp-0x18], [ebp-0x14])
