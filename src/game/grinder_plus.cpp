@@ -89,7 +89,7 @@ constexpr uint32_t kSounds = 0xDD870, kPlaySound = 0xDD6B0;  // cdecl (); thisca
 
 constexpr int kMostAlive = 12;           // enemies on the field at once (docs/GRINDER_PLUS.md, performance)
 constexpr int kMostInWave = 40;
-constexpr double kIntro = 4, kBreak = 9;  // seconds before the first wave, and between two
+constexpr double kIntro = 4, kBreak = 9, kRepair = 3;  // seconds before the first wave, between two, and to the repairs
 
 bool Ok(uint32_t va, uint32_t size) { return va >= 0x10000 && mem::IsCommitted(va) && mem::IsCommitted(va + size - 1); }
 uint32_t Bits(float v) {
@@ -184,7 +184,7 @@ struct Match {
     double at = 0;        // when the phase ends, or the match is ended
     int wave = 0, size = 0, made = 0, down = 0;
     bool boss = false, all_down = false, told_end = false;
-    double next_spawn = 0;
+    double next_spawn = 0, repair_at = 0;
     std::vector<Enemy> enemies;
     std::vector<Spawner> spawners;
     std::vector<uint32_t> roster;  // this wave's templates still to come
@@ -480,9 +480,16 @@ void WaveCleared(X86Context& ctx) {
     }
     Announce(line, 5);
     Voice(ctx, "MPVO-allattackersdest");
-    if (g.host && g.o.repairs)
-        for (uint32_t player : Players())
-            if (const uint32_t m = Call(ctx, kMechOf, player, {}); m && !Down(m) && !Spectator(m)) Health(m, 1, g.o.repairs == 2 ? 1.0f : 0.5f);
+    g.repair_at = Now() + kRepair;
+}
+
+// every player's 'Mech, on every PC alike: a guest's own comes back to it from the host, but nobody is told of the
+// host's. A moment after the last enemy went down, as that one blows up and takes much from whoever stands by
+void Repair(X86Context& ctx) {
+    g.repair_at = 0;
+    if (!g.o.repairs) return;
+    for (uint32_t player : Players())
+        if (const uint32_t m = Call(ctx, kMechOf, player, {}); m && !Down(m) && !Spectator(m)) Health(m, 1, g.o.repairs == 2 ? 1.0f : 0.5f);
 }
 
 void Begin(X86Context& ctx, uint32_t key) {
@@ -653,6 +660,7 @@ void Frame(X86Context& ctx) {
         }
     }
     if (g.phase == Phase::kFight && g.made >= g.size && g.down >= g.size) WaveCleared(ctx);
+    if (g.repair_at && now >= g.repair_at) Repair(ctx);
 
     // the host's score screen comes when everyone is down and nobody comes back: in the original's way without
     // respawns, from here with them
