@@ -280,3 +280,13 @@ call = "MechAssaultStickTurn"
 [[hook]]
 at = 0xF070B
 call = "MechAssaultStickTurnRate"
+
+# F1 > Game (src/game/remember.cpp): the last hosted New Game choices and each player's last 'Mech and skin. Every
+# menu's base update (Rev 1's 0x85250) and Staging's update (Rev 1's 0xA6360)
+[[hook]]
+at = 0x86BA0
+call = "MechAssaultRememberMenu"
+
+[[hook]]
+at = 0xA0C80
+call = "MechAssaultRememberStaging"

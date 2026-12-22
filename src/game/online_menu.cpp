@@ -44,6 +44,8 @@ void LanProfileChosen(X86Context& ctx);
 void LanGamesListFrame(X86Context& ctx, uint32_t self);
 bool LanStatusText(X86Context& ctx);
 void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next);
+void RememberNewGame(X86Context& ctx, uint32_t self);                 // src/game/remember.cpp
+void RememberStaging(X86Context& ctx, uint32_t self, uint32_t next);
 void StagingMouse(X86Context& ctx, uint32_t self, uint32_t next);  // src/game/staging_mouse.cpp
 void NetHandlerGuards();  // grinder_net.cpp
 void TypingFrame();       // src/common/keyboard_pad.cpp: the game's keyboard takes typed keys this frame
@@ -875,6 +877,7 @@ void NewGameFrame(uint32_t self) {
 bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
     const uint32_t self = ctx.ecx;
     LogScreen(self);
+    mechassault::RememberNewGame(ctx, self);  // the last hosted choices, before a restart's presses check them
     NewGameFrame(self);
     ConnectFailureText(Active());
     if (!g_kb_coded || g_boxes || !self || R32(self) != kKeyboardVtable || !Coding()) return false;
@@ -1124,6 +1127,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
         const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
         inside = false;
         mechassault::LanStagingAfter(ctx, self, r);
+        mechassault::RememberStaging(ctx, self, r);
         mechassault::StagingMouse(ctx, self, r);  // the mouse on 'Mech and Skin (j 2026-12-20)
         ctx.eax = r;
         return true;
@@ -1137,6 +1141,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
         inside = true;
         const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
         inside = false;
+        mechassault::RememberStaging(ctx, self, r);
         mechassault::StagingMouse(ctx, self, r);
         const uint32_t tree = R32(self + 0x50);
         if (r == 0 && tree && !kernel::G<uint8_t>(self + 0x160))
@@ -1147,6 +1152,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
     inside = true;
     const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
     inside = false;
+    mechassault::RememberStaging(ctx, self, r);
     mechassault::StagingMouse(ctx, self, r);
     const uint32_t tree = R32(self + 0x50);
     if (r == 0 && tree && !kernel::G<uint8_t>(self + 0x160)) {  // staying, and not leaving

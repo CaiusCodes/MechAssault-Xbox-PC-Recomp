@@ -48,6 +48,8 @@ bool DatagramOk(uint16_t port, const uint8_t* data, int size);  // src/common/da
 const char* OnlineCompat();  // src/common/online_games.cpp
 std::vector<uint8_t> MakeSearch();
 bool AnswerSearch(const uint8_t* search, int size, uint32_t host, std::vector<uint8_t>& announcement);
+extern bool g_remember_mech, g_remember_hosting;  // src/game/remember.cpp
+void ForgetRemembered(bool mechs);
 extern uint32_t g_draw_distance;
 extern bool g_unlock_campaign;  // src/game/campaign.cpp
 extern bool g_any_mech;         // src/game/any_mech.cpp
@@ -190,6 +192,17 @@ void GamePage() {
         app::Save();
     }
     app::Hint("Text and speech, from the next time the game starts.");
+    app::Row("Remember 'Mech and skin");
+    if (app::Toggle("##remembermech", mechassault::g_remember_mech)) app::Save();
+    app::Hint("Multiplayer starts each profile with the 'Mech and skin it last chose, when the game being played "
+              "allows them. The campaign picks its own.");
+    app::Row("Remember hosting settings");
+    if (app::Toggle("##rememberhost", mechassault::g_remember_hosting)) app::Save();
+    app::Hint("New Game starts with the game type, map, limits and places you last hosted with. Each game type keeps "
+              "its own map and limits.");
+    app::Row("Hosting defaults");
+    if (app::Button("##forgethost", "Restore")) mechassault::ForgetRemembered(false);
+    app::Hint("Forgets what you last hosted with: New Game opens with the game's own defaults next time.");
     if (mechassault::Rev1()) DlcRow();  // the original 2002 release has no downloadable content (issue #11)
 }
 
@@ -302,6 +315,9 @@ const app::GameInfo app::kGame = {
                 {"draw_distance", nullptr, &mechassault::g_draw_distance},  // percent of the game's, 100-300
                 {"smooth_terrain", &gpu::g_smooth_magnified, nullptr},  // F1 > Graphics > Terrain filtering
                 {"soft_shadows", &gpu::g_soft_shadows, nullptr},        // F1 > Graphics > Shadow edges
+                // F1 > Game (src/game/remember.cpp); the choices themselves are in remembered.toml
+                {"remember_mech", &mechassault::g_remember_mech, nullptr},
+                {"remember_hosting", &mechassault::g_remember_hosting, nullptr},
                 {"unlock_campaign", &mechassault::g_unlock_campaign, nullptr},
                 {"any_mech", &mechassault::g_any_mech, nullptr},  // every 'Mech in Select 'Mech (src/game/any_mech.cpp)
                 // F1 > Cheats for player 1's 'Mech (src/game/cheats.cpp)
