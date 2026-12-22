@@ -21,11 +21,11 @@ Pad Poll(int port);
 void NoteTitleRead(int port, const Pad& pad);
 Pad LastTitleRead(int port);
 // mechassault-recomp patch: presses for a menu to make on the player's behalf on port 0, one a 240 ms: U D L R (the
-// d-pad), A. For the host's New Game after a match: its game type and mission picked again (src/game/online_menu.cpp)
+// d-pad), A, S (Start), - (none, a wait). For the host's New Game after a match: its game type and mission picked
+// again (src/game/online_menu.cpp)
 void QueueTaps(const std::string& taps);
 bool Tapping();
 bool AnyController();  // mechassault-recomp patch: a real controller is connected
-void Rumble(int port, uint16_t left, uint16_t right);
 // mechassault-recomp patch (from Breakdown): the kind of the controller on a port, for the button prompts (SDL's gamepad
 // type and USB ids)
 enum class Family { None, OriginalXbox, Xbox, PlayStation, Nintendo, SteamDeck, Other };
@@ -33,6 +33,7 @@ Family PadFamily(int port);
 // mechassault-recomp patch, developers' tests: a made-up controller with those USB ids (SDL's virtual joystick) plugged
 // into the lowest free port, so what a kind of controller does here can be tried without one; vendor 0 unplugs it
 void SimulatePad(uint16_t vendor, uint16_t product);
+void Rumble(int port, uint16_t left, uint16_t right);
 void DeviceEvent(uint32_t id, bool added);  // breakdown-recomp patch (native Linux build): a pad plugged in or out
 
 // breakdown-recomp patch: every controller at once, for the PC settings menu (overlay.cpp). Holding Back and pressing

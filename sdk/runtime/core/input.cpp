@@ -252,7 +252,8 @@ void ApplyTaps(Pad& p) {
         case 'L': p.buttons |= 4; break;
         case 'R': p.buttons |= 8; break;
         case 'A': p.analog[0] = 0xFF; break;
-        default: break;
+        case 'S': p.buttons |= 16; break;
+        default: break;  // '-': wait one press
     }
 }
 }  // namespace

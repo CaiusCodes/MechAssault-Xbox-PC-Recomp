@@ -53,6 +53,7 @@ bool g_upgraded_weapons = false;  // upgraded_weapons
 bool g_instant_charge = false;    // instant_charge
 bool g_no_cooldown = false;       // no_cooldown
 bool CheatsOff();
+bool CampaignPlay();
 }  // namespace mechassault
 
 namespace {
@@ -259,6 +260,7 @@ void MechAssaultCheats(X86Context& ctx, uint8_t*) {
 
 // F1 > Cheats greys out while player 1 plays a 'Mech where no cheat acts (a multiplayer game)
 bool mechassault::CheatsOff() { return PlayerMech() && Off(); }
+bool mechassault::CampaignPlay() { return PlayerMech() && !Off(); }  // player 1 in a 'Mech in a campaign mission
 
 // the charge's percent (0x1164C4, after the __ftol: eax the percent, esi the barrel), stored next into +0xA8
 void MechAssaultInstantCharge(X86Context& ctx, uint8_t*) {

@@ -31,6 +31,7 @@
 #endif
 
 namespace mechassault {
+bool CampaignPlay();  // src/game/cheats.cpp: player 1 is in a 'Mech in a campaign mission
 bool InPlay();  // src/game/campaign.cpp: a mission is being played (not a menu or the pause menu)
 int PromptUnderCursor();  // src/game/prompts.cpp: the control whose button prompt is under the cursor, -1 none
 int MenuHover();          // src/game/prompts.cpp: publishes the cursor for the menus
@@ -58,6 +59,7 @@ enum Control : int {
     kDUp, kDDown, kDLeft, kDRight,
     kMoveUp, kMoveDown, kMoveLeft, kMoveRight,
     kLookUp, kLookDown, kLookLeft, kLookRight,
+    kRestart,  // the port's own: not a button of the pad
     kControls
 };
 
@@ -92,6 +94,7 @@ constexpr ControlInfo kInfo[kControls] = {
     {"look_down", "Look up"},
     {"look_left", "Rotate torso left"},
     {"look_right", "Rotate torso right"},
+    {"restart_mission", "Restart mission (asks first)"},
 };
 
 constexpr int kSlots = 2;
@@ -125,6 +128,7 @@ constexpr uint8_t kDefaults[kControls][kSlots] = {
     {'I', 0},  // look up
     {'J', 0},
     {'L', 0},
+    {0, 0},  // restart mission: the player's to bind
 };
 
 std::atomic<uint8_t> g_bind[kControls][kSlots];
@@ -480,6 +484,14 @@ int ControllerIconStyle() {
 #endif
 }
 
+// Restart mission (a key of the player's choice): the game's own pause menu, opened and walked to its question (Abort
+// mission and restart?), which is left for the player to answer. Campaign missions only
+void AskRestart() {
+#ifdef MECHASSAULT_APP
+    if (!g_menu && !app::MenuOpen() && !input::Tapping() && CampaignPlay()) input::QueueTaps("S---DA");
+#endif
+}
+
 void KeyboardPad(int port, input::Pad& pad) {
     NotePad(port, pad);  // still the controller's own report here
 #ifdef MECHASSAULT_APP
@@ -515,6 +527,12 @@ void KeyboardPad(int port, input::Pad& pad) {
         bool used = Down(VK_LBUTTON) || Down(VK_RBUTTON) || WheelNow() != 0;
         for (int c = 0; c < kControls && !used; c++) used = Held(c);
         if (used) g_keyboard_ms = NowMs();
+    }
+    {
+        static bool was_restart = false;
+        const bool restart = Held(kRestart);
+        if (restart && !was_restart) AskRestart();
+        was_restart = restart;
     }
     // buttons: dpad up/down/left/right, start, back, left thumb, right thumb
     const int kButtons[] = {kDUp, kDDown, kDLeft, kDRight, kStart, kBack, kL3, kR3};
