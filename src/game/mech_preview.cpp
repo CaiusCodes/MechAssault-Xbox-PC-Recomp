@@ -44,6 +44,15 @@ uint32_t F(float f) {
     return u;
 }
 
+float F32(uint32_t va) {
+    const uint32_t u = kernel::R32(va);
+    float f;
+    std::memcpy(&f, &u, 4);
+    return f;
+}
+
+constexpr float kNearPlane = 1.0f;  // metres: the preview camera's near clip (issue #14)
+
 uint32_t Call(X86Context& ctx, uint32_t self, uint32_t fn, std::initializer_list<uint32_t> args) {
     const uint32_t ecx = ctx.ecx;
     ctx.ecx = self;
@@ -184,7 +193,18 @@ bool Build(X86Context& ctx, int profile, uint32_t rect) {
     g.camera = cam;
     if (cam) {
         Call(ctx, cam, 0x57C20, {rect});
-        Call(ctx, cam, 0x57C10, {0, F(200.0f), F(64.0f), 0});
+        // 0x57C10 hands near, far, field of view and "orthographic" to the camera's lens (cam +0x168, vtable 0x30A240,
+        // setter 0x3A680), which keeps them at +0x80, +0x84 and +0x88 and rebuilds its projection (0x3A400; see
+        // src/game/widescreen.cpp). The near plane was 0 here (issue #14): D3DX's perspective then gives every point the
+        // same depth (z / w = 1), so which of the model's faces showed was left to rounding and draw order, and some
+        // GPUs (a GTX 1080 Ti) showed the 'Mech inside out. 1 m is the lens's own default; the camera stays 14 m away.
+        Call(ctx, cam, 0x57C10, {F(kNearPlane), F(200.0f), F(64.0f), 0});
+        static bool logged = false;
+        if (const uint32_t lens = kernel::R32(cam + 0x168); lens && !logged) {
+            logged = true;
+            LOGR("mechassault: 3D 'Mech preview: camera near %.2f far %.0f field of view %.0f", F32(lens + 0x80),
+                 F32(lens + 0x84), F32(lens + 0x88));
+        }
         VCall(ctx, cam, 0x30, {vec(0, 4, -14)});
         Call(ctx, cam, 0x57D10, {vec(0, 4, 0)});
         Call(ctx, cam, 0x4D580, {1, 1});
