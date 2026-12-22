@@ -39,8 +39,12 @@ Graphics, textures and the lobby, as on Windows: soft 'Mech shadow edges, smooth
 anisotropic filtering (F1 > Graphics), optional AI textures (F1 > Textures > AI 2x or 4x, through Vulkan), 3D
 'Mechs in Select 'Mech for the six without a video, and in the LAN lobby a click on your 'Mech or Skin changes it.
 
-Not in this version yet: the keyboard and mouse button pictures in the game's menus (the controller's are shown)
-and the problem report zip (send the logs folder).
+Controls and camera, as on Windows: button icons that match your controller (Steam Deck, Xbox, PlayStation, Nintendo
+Switch or the original Xbox's) or the keyboard and mouse, stick dead zones, sensitivity and Invert Y in F1 > Controls;
+camera distance, height, shake and field of view in F1 > Camera; and multiplayer remembers your last 'Mech, skin and
+hosting settings (F1 > Game).
+
+Not in this version yet: the problem report zip (send the logs folder).
 To host for players outside your network by address, forward UDP 21000-21002 to this PC and turn on F1 > Network >
 Players from the internet (as on Windows, the game opens no router ports itself).
 

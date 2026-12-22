@@ -31,8 +31,9 @@ screenshots; "reasoned" means written and checked by reading only.
 ## Native build: MechAssault's own pieces
 
 - `src/common/app_build.h` MECHASSAULT_APP; keyboard_pad.cpp takes it; mouse_aim.cpp uses SDL's relative mouse.
-- Windows only for now: the PC button prompts (GDI+; the game's controller icons stay), `--check-copy`, the problem
-  report zip, updates in place (the release page opens). The lobby goes through curl.
+- The button prompts draw without GDI+ since the Kenney icons (`src/game/prompt_canvas.cpp`), so the native build has
+  them too; not seen on a Deck yet.
+- Windows only for now: `--check-copy`, the problem report zip, updates in place (the release page opens). The lobby goes through curl.
 - Monitors through SDL, network adapters through getifaddrs, F8 pictures through SDL.
 - `--import` imports, builds the game code and exits. Rev 1 only, as the Windows release.
 

@@ -1207,3 +1207,8 @@ stb_dxt v1.13 (https://github.com/nothings/stb), Rich Geldreich, Fabian Giesen a
 
 PBRify_UpscalerSPANV4 (https://github.com/Kim2091/PBRify_Remix), Kim2091: the AI texture upscaler's model, CC0 1.0
 (public domain dedication, https://creativecommons.org/publicdomain/zero/1.0/)
+
+
+Input Prompts 1.5A (https://kenney.nl/assets/input-prompts), Kenney (www.kenney.nl): the button icons for Xbox,
+PlayStation, Nintendo Switch and Steam Deck controllers, the keyboard and the mouse, CC0 1.0 (public domain dedication,
+https://creativecommons.org/publicdomain/zero/1.0/)

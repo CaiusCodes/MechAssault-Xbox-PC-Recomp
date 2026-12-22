@@ -29,14 +29,17 @@ Free and open-source.
 - **Softer look, same art:** soft edges on 'Mech shadows and smooth filtering of the stretched ground textures, each with an Original setting
 - **AI textures (optional, experimental):** F1 > Textures > AI 2x or AI 4x upscales the game's textures on your own PC from your own game files, and keeps them for next time
 - **Draw distance:** up to 3x the original with adjustable field of view and brightness
+- **Camera (F1 > Camera):** third-person distance from 50% to 200%, height and camera shake, each player in split-screen with their own; 100% is the original view
 - **Display options:** fullscreen, borderless or windowed, V-Sync, FPS limit and FPS counter
 
 ### Controls & Quality of Life
 
 - **Keyboard and mouse:** mouse look and aim, fully rebindable keys and mouse buttons, and mouse support in menus
-- **Dynamic input prompts:** on-screen prompts show your keys when no controller is plugged in (Windows)
+- **Button icons that match what you hold:** the original Xbox art, or Xbox, PlayStation, Nintendo Switch, Steam Deck or keyboard and mouse icons, picked automatically from what you used last or set in F1 > Controls
 - **3D 'Mechs in Select 'Mech:** the six 'Mechs that had no video walk on the spot in real time instead of a black panel
-- **Controller support:** any XInput or SDL controller, with the original console layout; right stick up looks up (Start > Controller Options > Invert Y Axis to change it)
+- **Controller support:** any XInput or SDL controller, with the original console layout; separate dead zones and horizontal and vertical sensitivity for the sticks, with a live view of them; right stick up looks up (F1 > Controls > Invert Y to change it)
+- **Remembers your choices:** multiplayer starts with your last 'Mech and skin, and New Game with the settings you last hosted with
+- **Quick restart:** a key of your choice opens the pause menu's Restart Mission question
 - **Settings at any time:** press F1, and changes apply straight away
 - **Built-in updater** and **Exit Game** on the title menu
 - **Portable installation:** saves and settings stay in the game folder
@@ -85,7 +88,7 @@ Playing on a Steam Deck? See [Steam Deck setup](docs/steam-deck.md).
 
 ## Controls
 
-Press **F1** at any time to open the PC settings, or on a controller hold **View** (Back) and press **Menu** (Start). Keys and mouse buttons can be customised under **F1 → Controls**, and controllers use the original console controls.
+Press **F1** at any time to open the PC settings, or on a controller hold **View** (Back) and press **Menu** (Start). Keys, mouse buttons, sensitivity, dead zones and button icons are under **F1 → Controls**; controllers use the original console layout.
 
 <img src="docs/screenshots/settings.jpg" alt="The F1 settings menu" width="100%">
 
@@ -120,7 +123,7 @@ Use **F1 → Check for updates**. The update installs in a click and keeps your 
 ## Known Limitations
 
 - Not every campaign mission has been played through on this version yet.
-- The Linux version has mostly been tested on the Steam Deck, and its menus show controller prompts only. It needs a Rev 1 copy: the original 2002 disc plays on Windows only for now.
+- The Linux version has mostly been tested on the Steam Deck. It needs a Rev 1 copy: the original 2002 disc plays on Windows only for now.
 - LAN / Virtual LAN only finds games hosted with the same version of this port.
 - LAN / Virtual LAN is the supported way to play together over a network. Online in the Multiplayer menu is greyed out and not part of this build.
 - Windows SmartScreen or your antivirus may warn about the unsigned executable; the release's `README.txt` explains how to allow it.
@@ -157,6 +160,7 @@ Releases contain no game code: each player's PC builds it from their own copy on
 - [XbSymbolDatabase](https://github.com/Cxbx-Reloaded/XbSymbolDatabase) by the Cxbx-Reloaded team – Xbox library symbol data.
 - [LLVM](https://llvm.org) – Builds the game on your PC.
 - [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) and [vkd3d](https://gitlab.winehq.org/wine/vkd3d) – DirectX 12 on Vulkan for the Linux version.
+- [Input Prompts](https://kenney.nl/assets/input-prompts) by [Kenney](https://kenney.nl) (CC0) – Button icons.
 - [SDL3](https://www.libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui), [toml++](https://github.com/marzer/tomlplusplus), [Zydis](https://github.com/zyantific/zydis), [SMAA](https://github.com/iryoku/smaa), [ncnn](https://github.com/Tencent/ncnn) (with glslang), [stb_dxt](https://github.com/nothings/stb) and Kim2091's [PBRify_UpscalerSPANV4](https://github.com/Kim2091/PBRify_Remix) (CC0), the optional AI texture upscaler.
 - AMD FidelityFX Super Resolution 1 – Upscaling algorithm.
 

@@ -36,7 +36,8 @@ as many pixels as the picture gets on your screen (at most 2x on integrated grap
 larger than it is rendered, FSR 1 upscales it (or plain bilinear, your choice). Anti-aliasing (FXAA or SMAA),
 anisotropic filtering, sharpening, texture sharpness, upscaling, FSR sharpening, draw distance, terrain filtering
 and shadow edges are in F1 > Graphics;
-brightness in F1 > Display; field of view and language in F1 > Game; the campaign unlock, any 'Mech, infinite health,
+brightness in F1 > Display; field of view, camera distance, height and shake in F1 > Camera; language in F1 > Game;
+the campaign unlock, any 'Mech, infinite health,
 infinite ammo, upgraded weapons, instant weapon charge and no weapon cooldown in F1 > Cheats (campaign missions only:
 no cheat works in a Local, LAN or online game).
 AI textures (experimental, off by default): F1 > Textures > AI 2x or AI 4x upscales the game's textures on your own PC,
@@ -86,6 +87,13 @@ damaged ones are left out; your copy is only read. Multiplayer lists them from t
 A host with packs offers their 'Mechs too, so only players with the same packs can join. If someone has none, they
 host, or the host turns off F1 > Game > Use downloaded content (from the next time Multiplayer opens; the packs stay
 imported). F1 > Game > Remove downloaded content deletes the imported packs, not your copy.
+Remembered choices
+------------------
+Multiplayer starts each profile with the 'Mech and skin it last used (each split screen player their own), and New Game
+with the game type, map, limits and places you last hosted with; each game type keeps its own map and limits. Joining
+someone else's game changes nothing. F1 > Game turns either off, and Hosting defaults > Restore forgets the hosting
+settings. They are kept in resources\settings\remembered.toml.
+
 A new display mode or resolution asks to be kept and goes back by itself after 15 seconds.
 
 Keys
@@ -94,14 +102,19 @@ F1      settings (also: hold Back and press Start on a controller)
 F2      FPS counter
 F8      mark a bug: saves a picture and a note of the game's state in resources\logs\bugs
 Controller: any XInput/SDL controller, as on the Xbox. Right stick up looks up; to make it look down, as the
-  game had it, set Start > Controller Options > Invert Y Axis to Yes.
+  game had it, set F1 > Controls > Invert Y to On, or Start > Controller Options > Invert Y Axis to Yes.
+  F1 > Controls also has each stick's dead zone (with a live picture of the sticks), horizontal and vertical
+  sensitivity and response; every default is the original's.
+Button icons: they follow what you used last, a controller (Xbox, PlayStation, Nintendo Switch, Steam Deck, or the
+  original Xbox's own art) or the keyboard and mouse. F1 > Controls > Button prompts and Controller icons fix them.
 Keyboard and mouse (defaults, all rebindable in F1 > Controls):
   WASD move, mouse turns the 'Mech and aims (or IJKL), left click fire, right click, Q or the mouse wheel cycle weapons,
   1 energy weapon, 2 ballistic weapon, 3 missile weapon, Space jump jets (hold), Left Shift or F defense,
   Enter fire / confirm, Backspace back, Esc pause, M start menu, Tab scoreboard, arrows d-pad.
   In the menus (and the pause menu) the highlight follows the mouse, left click selects, right click goes back and the
-  wheel moves; in Select Mission the wheel or a click on the arrows above and below the list moves through it. With no
-  controller plugged in, the game's button prompts show the mouse and keys instead, and a click on a prompt presses it.
+  wheel moves; in Select Mission the wheel or a click on the arrows above and below the list moves through it. A click
+  on a button prompt presses it.
+Restart mission: pause and pick Restart Mission, or bind a key to it in F1 > Controls; both ask first.
 
 Folders
 -------

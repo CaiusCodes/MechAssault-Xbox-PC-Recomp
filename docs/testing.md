@@ -8,6 +8,7 @@ Switches for unattended test runs of the Windows build. None of them changes how
 |---|---|
 | `XBE_BACKGROUND=1` | A small window in the screen's corner that never takes the focus, no splash: runs on a PC someone is using |
 | `XBE_PAD_SCRIPT=<file>` | Scripted controller input (`src/common/pad_script.cpp` describes the steps) |
+| `XBE_SHAKELOG=1` | Logs each camera shake: how far it may move the camera, and F1 > Camera > Camera shake's share of it |
 | `XBE_SETUP_TEST=1` | The first-run setup runs by itself (windowed, no shortcut); `XBE_SETUP_SOURCE=<.iso or folder>` names the copy |
 | `XBE_SELFTEST=1` | Checks of the recompiled code at the first camera build (`src/game/selftest.cpp`), logged as `selftest:` |
 | `XBE_MENU_TAB=<name>` | The F1 menu opens on that tab (screenshots) |
@@ -21,6 +22,19 @@ Switches for unattended test runs of the Windows build. None of them changes how
 | `XBE_JET_KICK=0`, `XBE_JETLOG=1` | Jump jets start with the frame rate's own kick again (`src/game/jet_kick.cpp`; for comparisons); log every frame the jets burn |
 | `MECHASSAULT_UPDATE_URL=<url>` | The updater asks this address instead of GitHub's `releases/latest` for the newest release |
 | `MECHASSAULT_REPORT_DIR=<folder>` | `MechAssault.exe --save-report` ("Make a problem report.bat") writes its zip there instead of the Desktop; exit 0 when written |
+
+## Pad script steps for controls and prompts
+
+Besides buttons and sticks (`src/common/pad_script.cpp` has the whole list), a pad script can:
+
+| Step | Effect |
+|---|---|
+| `set <key> <value>` | Changes a number or on/off setting of settings.toml live, e.g. `20 set camera_distance 150` |
+| `plug <vendor>:<product>` | Makes up a controller with those USB ids, e.g. `plug 054C:0CE6` (DualSense), `045E:0B12` (Xbox Series), `057E:2009` (Switch Pro), `28DE:1205` (Steam Deck), `045E:0202` (original Xbox). Only its name and icons: not a test of the real one |
+| `unplug` | Takes it away |
+| `keys` | The script stands for the keyboard, not a controller, while none is plugged in |
+| `kbd` | Counts as a key press, for the prompts |
+| `restart` | The Restart mission key |
 
 ## Relaunches
 
