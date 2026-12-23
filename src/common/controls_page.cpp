@@ -271,7 +271,7 @@ void CameraPage() {
     app::Row("Walking sway");
     changed |= app::Slider("##sway", g_first_person_sway, 0, 100, "%d%%");
     app::Hint("How much the cockpit view moves with your 'Mech's steps; 100% is the head's own movement, 0% holds it still.");
-    app::Row("Second player's view");
+    app::Row("Second player in the cockpit");
     from("##view2", g_first_person_view_2);
     app::Hint("Split screen: whether the second player looks from the cockpit. D-pad up on their controller changes it.");
     ImGui::EndDisabled();
