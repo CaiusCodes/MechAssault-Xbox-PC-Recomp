@@ -779,6 +779,8 @@ void Status(X86Context& ctx, double now) {
             std::snprintf(b, sizeof b, Say("WAVE %d", "WELLE %d", "VAGUE %d").c_str(), g.wave);
         line = b;
     }
+    // the big line names the wave as it begins: the small one, which names it too, waits until that has gone
+    if (g.phase == Phase::kFight && now < g_big_until) line.clear();
     Show(ctx, g_status, line, "\\Fonts\\English\\EurostileXboxThin16.mgFont", 24, 0x80808080u);
     Show(ctx, g_big, now < g_big_until ? g_big_text : std::string(), "\\Fonts\\English\\EigenstateReg16.mgFont", 96, 0x80808080u);
 }

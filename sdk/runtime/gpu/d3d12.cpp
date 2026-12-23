@@ -4108,8 +4108,20 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
     bool known = hud_sticky_.count(tex) != 0;
     if (!edges && !text) return 0;  // only text by a splitscreen player's piece moves without HUD at the edges
     if (!text && !known && (hud_text_last_ || !wide::g_hud_learn)) {
-        // mechassault-recomp patch: a piece the title knows by its picture moves at once (wide::KnownHud)
-        if (!HudSignatureKnown(tex)) return 0;
+        // mechassault-recomp patch: a piece the title knows by its picture moves at once (wide::KnownHud), and so does
+        // one drawn once beside a piece that moved last frame, with no popup up: a timed match has text on screen in
+        // every frame, and the jump jets' symbol and the defence's arc, drawn before it, were never learned there
+        // (v0.8.3 in LAN Destruction: both stayed in the 4:3 place while the gauge moved)
+        auto beside = [&]() {
+            if (shift == 0 || hud_box_last_ || hud_box_now_ || !wide::g_hud_learn) return false;
+            const float reach = 0.08f * w;
+            for (const auto& r : hud_rects_last_)
+                if (r[5] == 0 && r[4] == shift && lo < r[2] + reach && hi > r[0] - reach && top < r[3] + reach &&
+                    bottom > r[1] - reach)
+                    return true;
+            return false;
+        };
+        if (!HudSignatureKnown(tex) && !beside()) return 0;
         known = true;
         hud_sticky_.insert(tex);
     }
