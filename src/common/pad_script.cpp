@@ -46,6 +46,7 @@ void ToggleMenu();  // app/overlay.cpp
 namespace mechassault {
 
 extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
+extern uint32_t g_hud_style;  // src/game/hud_remaster.cpp
 void MouseReport(int dx, int dy);  // src/common/mouse_aim.cpp
 void OnChar(uint32_t c);           // src/common/keyboard_pad.cpp: a typed character
 bool InPlay();                     // src/game/campaign.cpp
@@ -360,6 +361,8 @@ void ScriptPad(int port, input::Pad& pad) {
             else if (st.key == "fov_percent") g_fov_percent = v;
             else if (st.key == "smooth_terrain") gpu::g_smooth_magnified = v != 0;  // A/B screenshots
             else if (st.key == "soft_shadows") gpu::g_soft_shadows = v != 0;
+            else if (st.key == "hud_edges") g.hud_edges = v != 0;
+            else if (st.key == "hud_style") g_hud_style = v;  // src/game/hud_remaster.cpp
             else  // any of the game's own settings, by its name in settings.toml
                 for (const app::Option& o : app::kGame.options)
                     if (st.key == o.key) {

@@ -773,6 +773,7 @@ public:
     void Clear(const State& s, uint32_t count, const uint8_t* rects, uint32_t flags, uint32_t color, float z,
                uint32_t stencil) override;
     void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) override;
+    void Shapes(const State& s, const ShapeVertex* v, uint32_t count, const ShapeBox& box) override;  // mechassault-recomp patch
     void Copy(const Surface& src, const Surface& dst, uint32_t count, uint32_t src_rects, uint32_t dst_points) override;
     void Present(const Surface& front) override;
     void WaitGpuFrame(uint64_t n) override;
@@ -901,6 +902,7 @@ private:
                          GuestExtent size, DrawConstants& c);
     void FillTextureConstants(const State& s, const DrawShaders& sh, const DrawTextures& stages, DrawConstants& c);
     float HudShift(const State& s, GuestExtent size, float factor);
+    float ShapeShift(const ShapeBox& box, float w, float factor);  // mechassault-recomp patch
     // mechassault-recomp patch: a texture's picture signature (size, format, top level's bytes), cached by header
     uint64_t HudSignature(uint32_t header);
     bool HudSignatureKnown(uint32_t header) { return wide::KnownHud(HudSignature(header)); }
@@ -932,6 +934,7 @@ private:
     ID3DBlob* Compile(const std::string& src, const char* entry, const char* profile, uint64_t& hash);
     // Blit's pipeline
     ID3D12PipelineState* EnsureBlitPipeline(DXGI_FORMAT rtv, bool over = false);
+    ID3D12PipelineState* EnsureShapesPipeline(DXGI_FORMAT rtv);  // mechassault-recomp patch
     D3D12_GRAPHICS_PIPELINE_STATE_DESC FullScreenPipelineDesc(ID3DBlob* vs, ID3DBlob* ps, DXGI_FORMAT rtv) const;
     // Init, in order, each callee right after its caller
     bool CreateDevice();
@@ -1137,6 +1140,7 @@ private:
     std::unordered_map<uint32_t, uint8_t> hud_sides_last_, hud_sides_now_;  // 1 left half, 2 right (issue #10)
     uint32_t hud_3d_now_ = 0, hud_moved_ = 0;
     bool hud_text_ = false;
+    std::vector<std::array<float, 4>> hud_digits_;  // where the ammo count's glyphs were last drawn, no popup up
     uint32_t hud_play_misses_ = 0;  // frames in a row that did not show play (issue #10)
     // mechassault-recomp patch: a splitscreen game: a known piece took a player's half this frame; the game counts as
     // one until 30 frames in a row had none (a frame with no HUD, a respawn)
@@ -4016,13 +4020,29 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
     // radar's blips: an enemy's square, a nav point's triangle) moves with it, whatever it is taken for below: a blip
     // drawn more than once a frame counts as text, and one not yet learned would otherwise stay in the 4:3 layout,
     // outside the radar that moved
+    // the ammo count is written in the font of the popups (a kNotHud picture, drawn once a glyph): with no popup up, its
+    // digits inside the gauge go with the gauge (v0.8.3 left the number in the 4:3 place, beside the gauge); under a
+    // popup, which stops the game, only the glyphs where the digits last were
+    // a larger picture inside a moved piece, not known yet (the weapon symbol, its level bars), is the HUD's too: it is
+    // learned at once, with no popup up, and not only once a frame without text has shown it
+    const bool popup = hud_box_last_ || hud_box_now_, not_hud = wide::NotHud(HudSignature(tex));
     if (edges || !hud_rects_last_.empty()) {
         for (const auto* rects : {&hud_rects_now_, &hud_rects_last_})
             for (const auto& r : *rects) {
                 const float rw = r[2] - r[0], rh = r[3] - r[1];
-                if (r[4] != 0 && lo >= r[0] - 1 && hi <= r[2] + 1 && top >= r[1] - 1 && bottom <= r[3] + 1 &&
-                    hi - lo <= 0.5f * rw && bottom - top <= 0.5f * rh && !wide::NotHud(HudSignature(tex)))
+                if (r[4] == 0 || lo < r[0] - 1 || hi > r[2] + 1 || top < r[1] - 1 || bottom > r[3] + 1) continue;
+                const bool fits = hi - lo <= 0.5f * rw && bottom - top <= 0.5f * rh;
+                if (fits && not_hud && uses > 1) {
+                    const std::array<float, 4> glyph{lo, top, hi, bottom};
+                    if (popup && std::find(hud_digits_.begin(), hud_digits_.end(), glyph) == hud_digits_.end()) continue;
+                    if (!popup) {
+                        if (hud_digits_.size() >= 16) hud_digits_.erase(hud_digits_.begin());
+                        hud_digits_.push_back(glyph);
+                    }
                     return r[4];
+                }
+                if (fits && !not_hud) return r[4];
+                if (!fits && !not_hud && !popup && uses == 1 && r[5] == 0 && !HudSignatureKnown(tex)) hud_sticky_.insert(tex);
             }
     }
     bool text = many || (hud_text_ && !hud_sticky_.count(tex) && !HudSignatureKnown(tex));
@@ -4737,6 +4757,92 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     // by the index after the draw's own in frame.txt
     static const bool steps = std::getenv("XBE_CAPTURE_STEPS") != nullptr;
     if (cap_ && steps && k.blend && bound_rt_) Capture(*bound_rt_, "blend", bound_rt_->range);
+}
+
+// mechassault-recomp patch: HudShift for the game layer's own shapes (gpu/shapes.h), by the piece of the original HUD
+// they stand for: to the screen's edge with HUD at the edges, and in a side by side splitscreen game with its player's
+// half. The pieces are recorded as the original's are, so what goes by them (a splitscreen player's lock-on bracket)
+// still finds them
+float D3D12Backend::ShapeShift(const ShapeBox& box, float w, float factor) {
+    if (factor == 1.0f || !hud_play_) return 0;
+    const bool edges = app::Get().hud_edges;
+    const float out = 0.5f * w * (1.0f / factor - 1.0f);
+    float shift = 0;
+    if (box.split) {
+        const bool right = box.x0 + box.x1 > w;
+        const float hw = 0.5f * w, mid = (0.5f * (box.x0 + box.x1) - (right ? hw : 0.0f)) / hw;
+        const float outward = right ? 1.0f : -1.0f;
+        shift = outward * 0.5f * out;
+        if (edges && (mid < 0.4f || mid > 0.6f)) shift += (mid < 0.4f ? -0.5f : 0.5f) * out + outward * 0.024f * w;
+        hud_split_now_ = true;
+    } else if (edges) {
+        shift = box.x1 <= 0.36f * w ? -out : box.x0 >= 0.64f * w ? out : 0.0f;
+    }
+    if (shift != 0 || box.split) {
+        hud_moved_++;
+        hud_rects_now_.push_back({box.x0, box.y0, box.x1, box.y1, shift, box.split ? 1.0f : 0.0f});
+    }
+    return shift;
+}
+
+constexpr char kShapesHlsl[] = R"(
+struct V { float4 pos : SV_Position; float4 col : COLOR0; };
+V vs(float2 p : ATTR0, float4 c : ATTR1) { V o; o.pos = float4(p, 0, 1); o.col = c; return o; }
+float4 psmain(V v) : SV_Target { return v.col; }
+)";
+constexpr uint64_t kShapesKey = ~1ull;  // Shapes' pipelines in blit_psos_, less the target's format
+
+ID3D12PipelineState* D3D12Backend::EnsureShapesPipeline(DXGI_FORMAT rtv) {
+    auto& pso = blit_psos_[kShapesKey - (uint64_t(rtv) << 40)];
+    if (pso) return pso.Get();
+    uint64_t h;
+    ID3DBlob* vs = Compile(kShapesHlsl, "vs", "vs_5_0", h);
+    ID3DBlob* ps = Compile(kShapesHlsl, "psmain", "ps_5_0", h);
+    if (!vs || !ps) return nullptr;
+    D3D12_GRAPHICS_PIPELINE_STATE_DESC d = FullScreenPipelineDesc(vs, ps, rtv);
+    D3D12_INPUT_ELEMENT_DESC el[2] = {
+        {"ATTR", 0, DXGI_FORMAT_R32G32_FLOAT, 0, 0, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0},
+        {"ATTR", 1, DXGI_FORMAT_R8G8B8A8_UNORM, 0, 8, D3D12_INPUT_CLASSIFICATION_PER_VERTEX_DATA, 0}};
+    d.InputLayout = {el, 2};
+    auto& b = d.BlendState.RenderTarget[0];
+    b.BlendEnable = TRUE;
+    b.SrcBlend = D3D12_BLEND_SRC_ALPHA;
+    b.DestBlend = D3D12_BLEND_INV_SRC_ALPHA;
+    b.SrcBlendAlpha = D3D12_BLEND_ZERO;
+    b.DestBlendAlpha = D3D12_BLEND_ONE;
+    b.BlendOp = b.BlendOpAlpha = D3D12_BLEND_OP_ADD;
+    if (FAILED(dev_->CreateGraphicsPipelineState(&d, IID_PPV_ARGS(&pso)))) return nullptr;
+    return pso.Get();
+}
+
+void D3D12Backend::Shapes(const State& s, const ShapeVertex* v, uint32_t count, const ShapeBox& box) {
+    if (CurrentFrame().used > kUploadSize - kUploadReserve) Submit(true);
+    if (!BindTargets(s) || !bound_rt_) return;
+    Target& t = *bound_rt_;
+    GuestExtent size;
+    SurfaceSize(s.rt, size.w, size.h);
+    if (!size.w || !size.h) return;
+    ID3D12PipelineState* pso = EnsureShapesPipeline(t.fmt);
+    if (!pso) return;
+    // the title's flat draws at its 640 x 480: squeezed about the middle on a wide screen, as shaders.cpp does
+    const float w = float(size.w), h = float(size.h), k = wide::Factor(size.w, size.h, false);
+    const float shift = ShapeShift(box, w, k);
+    Alloc vb = Upload(uint64_t(count) * sizeof(ShapeVertex), 16);
+    ShapeVertex* to = reinterpret_cast<ShapeVertex*>(vb.cpu);
+    for (uint32_t i = 0; i < count; i++) {
+        const float x = 0.5f * w + (v[i].x + shift - 0.5f * w) * k;
+        to[i] = {x * 2.0f / w - 1.0f, 1.0f - v[i].y * 2.0f / h, v[i].rgba};
+    }
+    D3D12_CPU_DESCRIPTOR_HANDLE rh = Cpu(rtv_heap_.Get(), t.view, rtv_inc_);
+    cl_->OMSetRenderTargets(1, &rh, FALSE, nullptr);
+    SetFullViewport(t.w, t.h);
+    cl_->SetPipelineState(pso);
+    D3D12_VERTEX_BUFFER_VIEW view{vb.gpu, count * uint32_t(sizeof(ShapeVertex)), sizeof(ShapeVertex)};
+    cl_->IASetVertexBuffers(0, 1, &view);
+    cl_->IASetPrimitiveTopology(D3D_PRIMITIVE_TOPOLOGY_TRIANGLELIST);
+    cl_->DrawInstanced(count, 1, 0, 0);
+    binds_ = {};
+    bound_rt_ = bound_ds_ = nullptr;  // the next draw binds its own, with its depth buffer
 }
 
 // a guest rect scaled to the target and clamped to it
@@ -5581,6 +5687,7 @@ void D3D12Backend::Present(const Surface& front) {
     }
     ResizeSwap();
     gpu::wide::SetView(app::WideView());  // breakdown-recomp patch: the next frame's draws
+    g_shape_pixels = scale_ / wide::View();  // mechassault-recomp patch (gpu/shapes.h)
     hud_tex_last_.swap(hud_tex_now_);  // mechassault-recomp patch: HudShift's frame
     hud_rects_last_.swap(hud_rects_now_);
     hud_box_last_ = hud_box_now_;

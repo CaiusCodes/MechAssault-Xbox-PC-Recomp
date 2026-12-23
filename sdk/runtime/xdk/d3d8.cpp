@@ -1816,6 +1816,15 @@ void Walk(uint32_t end) {
 }  // namespace
 }  // namespace d3d
 
+// mechassault-recomp patch (gpu/shapes.h)
+void d3d::DrawShapes(const gpu::ShapeVertex* v, uint32_t count, const gpu::ShapeBox& box) {
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    if (!g_backend || !v || !count) return;
+    Walk(Dev(kDevPush));  // what the title pushed before this comes first
+    SyncDeferred();
+    g_backend->Shapes(g_state, v, count, box);
+}
+
 HLE_STDCALL(D3DDevice_DrawVerticesUP, 4) {
     std::lock_guard<std::recursive_mutex> lock(g_lock);
     Walk(Dev(kDevPush));

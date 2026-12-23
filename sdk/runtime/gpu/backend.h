@@ -4,6 +4,7 @@
 #include <memory>
 #include <string>
 
+#include "gpu/shapes.h"
 #include "gpu/state.h"
 
 namespace gpu {
@@ -25,6 +26,8 @@ public:
                        uint32_t stencil) = 0;
     // indices: the title's 16 bit indices, null for non indexed draws, then start is the first vertex
     virtual void Draw(const State& s, uint32_t prim, uint32_t start, uint32_t count, const uint8_t* indices) = 0;
+    // mechassault-recomp patch: a triangle list of the game layer's own, into the state's colour target (gpu/shapes.h)
+    virtual void Shapes(const State& /*s*/, const ShapeVertex* /*v*/, uint32_t /*count*/, const ShapeBox& /*box*/) {}
     virtual void Copy(const Surface& src, const Surface& dst, uint32_t count, uint32_t src_rects_va,
                       uint32_t dst_points_va) = 0;
     virtual void Present(const Surface& front) = 0;

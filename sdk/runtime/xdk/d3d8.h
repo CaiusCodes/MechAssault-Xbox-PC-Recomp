@@ -3,6 +3,7 @@
 #include <cstdint>
 #include <mutex>
 
+#include "gpu/shapes.h"
 #include "gpu/state.h"
 
 namespace d3d {
@@ -18,6 +19,9 @@ struct PanelLight {
 };
 void BeginPanelScene(const PanelLight* lights = nullptr, int count = 0, uint32_t ambient = 0);
 void EndPanelScene();
+// mechassault-recomp patch: a triangle list of the game layer's own into the title's bound colour target, in order with
+// the title's draws (gpu/shapes.h); the title's thread
+void DrawShapes(const gpu::ShapeVertex* v, uint32_t count, const gpu::ShapeBox& box);
 // breakdown-recomp patch: vertical blanks whose title callback has run, and a wait for the next one (false on the
 // timeout, or when no blank thread runs)
 uint64_t BlanksDone();
