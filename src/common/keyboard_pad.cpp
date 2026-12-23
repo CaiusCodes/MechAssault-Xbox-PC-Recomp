@@ -40,8 +40,9 @@ bool StickUpLooksUp(int port);  // src/game/invert_y.cpp: the game's Invert Y Ax
 // and a click on it, which cycles it
 int StagingCellUnderCursor();
 void StagingCellClicked(int cell);
-void FirstPersonPad(int port, const input::Pad& pad);  // src/game/first_person.cpp: D-pad up switches the view
+void FirstPersonPad(int port, const input::Pad& pad);  // src/game/first_person.cpp: its D-pad switches the view
 void SwitchView(int port);
+void PickShoulder(int port, int side);
 int MenuArrow();          // src/game/prompts.cpp: the arrow under the cursor: a setting's side (-1, 1), a list's (-2, 2)
 }
 
@@ -61,7 +62,7 @@ enum Control : int {
     kDUp, kDDown, kDLeft, kDRight,
     kMoveUp, kMoveDown, kMoveLeft, kMoveRight,
     kLookUp, kLookDown, kLookLeft, kLookRight,
-    kRestart, kSwitchView,  // the port's own: not a button of the pad
+    kRestart, kSwitchView, kShoulder,  // the port's own: not a button of the pad
     kControls
 };
 
@@ -97,7 +98,8 @@ constexpr ControlInfo kInfo[kControls] = {
     {"look_left", "Rotate torso left"},
     {"look_right", "Rotate torso right"},
     {"restart_mission", "Restart mission (asks first)"},
-    {"switch_view", "Switch view (F1 > Camera, first-person view)"},
+    {"switch_view", "Switch view (F1 > Camera, Views)"},
+    {"switch_shoulder", "Other shoulder (over-the-shoulder view)"},
 };
 
 constexpr int kSlots = 2;
@@ -132,7 +134,8 @@ constexpr uint8_t kDefaults[kControls][kSlots] = {
     {'J', 0},
     {'L', 0},
     {0, 0},  // restart mission: the player's to bind
-    {'V', 0},  // switch view: does nothing until F1 > Camera offers the first-person view
+    {'V', 0},  // switch view: does nothing until F1 > Camera offers another view
+    {'C', 0},  // other shoulder: only in that view
 };
 
 std::atomic<uint8_t> g_bind[kControls][kSlots];
@@ -542,6 +545,10 @@ void KeyboardPad(int port, input::Pad& pad) {
         const bool change = Held(kSwitchView);
         if (change && !was_switch && !g_menu && !app::MenuOpen()) SwitchView(0);
         was_switch = change;
+        static bool was_shoulder = false;
+        const bool shoulder = Held(kShoulder);
+        if (shoulder && !was_shoulder && !g_menu && !app::MenuOpen()) PickShoulder(0, 0);
+        was_shoulder = shoulder;
     }
     // buttons: dpad up/down/left/right, start, back, left thumb, right thumb
     const int kButtons[] = {kDUp, kDDown, kDLeft, kDRight, kStart, kBack, kL3, kR3};
@@ -613,9 +620,12 @@ void LoadBindings(const void* table) {
         }
     }
     // a file from before a control had its own key keeps a key it gave to something else
-    if (!b->contains(kInfo[kSwitchView].key))
-        for (int c = 0; c < kSwitchView; c++)
-            if (g_bind[c][0] == 'V' || g_bind[c][1] == 'V') g_bind[kSwitchView][0] = 0;
+    for (int added : {kSwitchView, kShoulder}) {
+        if (b->contains(kInfo[added].key)) continue;
+        const uint8_t key = kDefaults[added][0];
+        for (int c = 0; c < kControls; c++)
+            if (c != added && (g_bind[c][0] == key || g_bind[c][1] == key)) g_bind[added][0] = 0;
+    }
 #else
     (void)table;
 #endif

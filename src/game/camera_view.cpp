@@ -14,12 +14,19 @@
 // 100% nothing is written. Only this camera does it: cutscenes, scripted cameras (MACameraPan, MACameraSpiral) and the
 // menus' previews are other classes. Each split screen player has a camera, with a distance and height of its own.
 //
+// Over the shoulder (F1 > Camera; first_person.cpp says who looks from it): the same way, with the point beside the
+// 'Mech's head instead of above it, by the camera's own x (+0x130, which the game leaves at 0), and the camera closer and
+// lower. The rays go from that point and from the 'Mech, so walls and ground work beside it as behind it. The place comes
+// from the 'Mech's own size, and all of it moves over 0.3 s when a player changes view or shoulder.
+//
 // Shake: explosions, big footfalls, landings and collapsing buildings carry a "Camera Shake" modifier
 // (MAModSubObjectCamShake, vtable 0x32B608) whose update, 0x15C480, moves every player camera by a random offset of up
 // to its "Max Offset" (+0xF8, metres) on each axis while it runs, and starts the rumble. The setting scales that offset;
 // the random numbers drawn, the rumble and everything else stay the same, so nothing in play changes.
 #include <algorithm>
 #include <atomic>
+#include <chrono>
+#include <cmath>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -34,12 +41,21 @@ namespace mechassault {
 uint32_t g_camera_distance = 100, g_camera_height = 100;
 uint32_t g_camera_distance_2 = 100, g_camera_height_2 = 100;
 uint32_t g_camera_shake = 100;
+uint32_t g_shoulder_left = 0, g_shoulder_left_2 = 0;  // over the shoulder (first_person.cpp): 1 the left one
 void FirstPersonCamera(X86Context& ctx, uint32_t cam);  // first_person.cpp
+uint32_t ShoulderMech(uint32_t cam, bool second);       // first_person.cpp: the 'Mech it looks over the shoulder of, or 0
 }  // namespace mechassault
 
 namespace {
 
-constexpr uint32_t kFocusUp = 0x134, kDistance = 0x158, kShakeOffset = 0xF8;
+constexpr uint32_t kFocusSide = 0x130, kFocusUp = 0x134, kFocusAhead = 0x138, kElevation = 0x150, kElevationTo = 0x154,
+                   kDistance = 0x158, kShakeOffset = 0xF8;
+constexpr uint32_t kTall = 0xE0;                       // 'Mech: its height, metres
+#define kWide (mechassault::ByRelease(0x608, 0x604))  // 'Mech: half its width
+// over the shoulder, metres: the point the camera looks past is this far outside the 'Mech's side and at this much of its
+// height, and the camera this far behind it, raised by degrees that leave the crosshair level when the stick's pitch is 0
+constexpr float kBeside = 1.3f, kUp = 0.88f, kBackLeast = 14.0f, kBackTall = 0.55f, kOverShoulder = 5.5f;
+constexpr float kBlend = 0.3f;  // seconds from one view to the other
 // the distance looking up draws the camera in to, metres (12)
 #define kLookUpDistance (mechassault::ByRelease(0x374A54, 0x34BE28))
 
@@ -56,9 +72,22 @@ void WriteF(uint32_t va, float v) {
 }
 
 // the game's own numbers while an update runs on the changed ones
+constexpr uint32_t kFields[] = {kFocusSide, kFocusUp, kFocusAhead, kElevation, kElevationTo, kDistance};
 struct Saved {
-    uint32_t camera = 0, distance = 0, up = 0, look_up = 0;
+    uint32_t camera = 0, field[std::size(kFields)] = {}, look_up = 0;
+    bool elevation = false;  // changed too
 } g_saved;
+
+// over the shoulder, for each player: how far the camera has come from the original's place (0) to the shoulder's (1),
+// and from the left (-1) to the right (1)
+struct Shoulder {
+    uint32_t camera = 0;
+    float in = 0, side = 1, tall = 0, wide = 0;
+    std::chrono::steady_clock::time_point at{};
+} g_shoulder[2];
+
+float Toward(float v, float to, float step) { return v < to ? std::min(v + step, to) : std::max(v - step, to); }
+float Smooth(float t) { return t * t * (3 - 2 * t); }
 
 struct SavedShake {
     uint32_t modifier = 0, offset = 0;
@@ -74,19 +103,52 @@ void MechAssaultCameraBegin(X86Context& ctx, uint8_t*) {
     const bool second = kernel::R32(cam + 8) != kernel::R32(Current().pilot);
     const float d = float(std::clamp(second ? g_camera_distance_2 : g_camera_distance, 50u, 200u)) / 100.0f;
     const float h = float(std::clamp(second ? g_camera_height_2 : g_camera_height, 50u, 150u)) / 100.0f;
-    if (d == 1.0f && h == 1.0f) return;
-    g_saved = {cam, kernel::R32(cam + kDistance), kernel::R32(cam + kFocusUp), kernel::R32(kLookUpDistance)};
-    WriteF(cam + kDistance, ReadF(cam + kDistance) * d);
-    WriteF(cam + kFocusUp, ReadF(cam + kFocusUp) * h);
+
+    Shoulder& s = g_shoulder[second];
+    const uint32_t mech = ShoulderMech(cam, second);
+    const float over = mech ? 1.0f : 0.0f;
+    const float left = (second ? g_shoulder_left_2 : g_shoulder_left) ? -1.0f : 1.0f;
+    const auto now = std::chrono::steady_clock::now();
+    const float passed = std::chrono::duration<float>(now - s.at).count();
+    if (s.camera != cam || passed > 0.5f) s = {cam, over, left};
+    s.at = now;
+    s.in = Toward(s.in, over, passed / kBlend);
+    s.side = Toward(s.side, left, 2 * passed / kBlend);
+    if (mech) {
+        s.tall = ReadF(mech + kTall), s.wide = ReadF(mech + kWide);
+        if (!(s.tall > 1 && s.tall < 40)) s.tall = 11;
+        if (!(s.wide > 0.2f && s.wide < 12)) s.wide = 4;  // a pilot on foot 0.35
+    }
+    if (d == 1.0f && h == 1.0f && s.in == 0) return;
+
+    g_saved.camera = cam;
+    for (size_t i = 0; i < std::size(kFields); i++) g_saved.field[i] = kernel::R32(cam + kFields[i]);
+    g_saved.look_up = kernel::R32(kLookUpDistance);
+    g_saved.elevation = s.in > 0;
+    const float own = ReadF(cam + kDistance);
+    auto blend = [&](uint32_t field, float to, float scale = 1.0f) {
+        const float from = ReadF(cam + field);
+        WriteF(cam + field, (from + (to - from) * Smooth(s.in)) * scale);
+    };
+    blend(kDistance, kBackLeast + s.tall * kBackTall, d);
+    blend(kFocusUp, s.tall * kUp, h);
+    if (s.in > 0) {
+        blend(kFocusSide, (s.wide + kBeside) * std::sin(s.side * 1.5707963f));
+        blend(kFocusAhead, 0);
+        blend(kElevation, kOverShoulder);
+        WriteF(cam + kElevationTo, ReadF(cam + kElevation));
+    }
     // looking up from closer in must not push the camera out again
-    if (d < 1.0f) WriteF(kLookUpDistance, ReadF(kLookUpDistance) * d);
+    const float closer = own > 0 ? ReadF(cam + kDistance) / own : 1.0f;
+    if (closer < 1.0f) WriteF(kLookUpDistance, ReadF(kLookUpDistance) * closer);
 }
 
 // 0xEF26B, its one way out: esi the camera
 void MechAssaultCameraEnd(X86Context& ctx, uint8_t*) {
     if (g_saved.camera) {
-        kernel::W32(g_saved.camera + kDistance, g_saved.distance);
-        kernel::W32(g_saved.camera + kFocusUp, g_saved.up);
+        for (size_t i = 0; i < std::size(kFields); i++)
+            if (g_saved.elevation || (kFields[i] != kElevation && kFields[i] != kElevationTo))
+                kernel::W32(g_saved.camera + kFields[i], g_saved.field[i]);
         kernel::W32(kLookUpDistance, g_saved.look_up);
         g_saved.camera = 0;
     }

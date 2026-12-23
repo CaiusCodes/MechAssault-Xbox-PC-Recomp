@@ -1,7 +1,9 @@
-// First-person view (F1 > Camera, off by default): the camera at the 'Mech's head, for each split screen player by
-// itself. V or a controller's D-pad up (nothing in the game's own play) goes from one view to the other.
+// The views besides the original (F1 > Camera, off by default), for each split screen player by itself: which one a
+// player looks from, and the first-person one, the camera at the 'Mech's head. V or a controller's D-pad up (nothing in
+// the game's own play) goes through the views that are on. The one over the shoulder is in src/game/camera_view.cpp; C
+// or D-pad left and right, unused in play as well, picks its shoulder.
 //
-// The view stays the game's own MACameraThird (src/game/camera_view.cpp): its update (0xEE7E0) runs as always, with its
+// First person stays the game's own MACameraThird (src/game/camera_view.cpp): its update (0xEE7E0) runs as always, with its
 // distance, walls and ground, and at its end the camera is put at the 'Mech's cockpit window, looking where the 'Mech
 // aims. So everything that asks the camera keeps working: the crosshair's ray, the targeting, the HUD, the sound (at the
 // 'Mech), and going back at any moment. Cutscenes, menus and scripted cameras are other classes and never change. A
@@ -41,10 +43,11 @@
 #include "kernel/memory.h"
 
 namespace mechassault {
-bool g_first_person = false;                                  // settings.toml first_person: the view is offered
-uint32_t g_first_person_view = 1, g_first_person_view_2 = 1;  // first_person_view, _2: 1 that player looks from the head
-uint32_t g_first_person_sway = 50;                            // first_person_sway, percent
-bool InPlay();                                                // campaign.cpp
+bool g_first_person = false, g_shoulder_view = false;  // settings.toml first_person, shoulder_view: the view is offered
+uint32_t g_view = 0, g_view_2 = 0;  // view, view_2, each player's: 0 the original, 1 the cockpit, 2 over the shoulder
+uint32_t g_first_person_sway = 50;  // first_person_sway, percent
+extern uint32_t g_shoulder_left, g_shoulder_left_2;  // camera_view.cpp
+bool InPlay();                                       // campaign.cpp
 }  // namespace mechassault
 
 namespace {
@@ -152,9 +155,18 @@ uint32_t MechOf(uint32_t cam) {
     return R32(mech + kDown) ? 0 : mech;
 }
 
+uint32_t ViewNow(bool second) {
+    using namespace mechassault;
+    const uint32_t view = second ? g_view_2 : g_view;
+    return (view == 1 && g_first_person) || (view == 2 && g_shoulder_view) ? view : 0;
+}
+
 }  // namespace
 
 namespace mechassault {
+
+// the 'Mech whose shoulder that player's camera looks over, or 0: another view, or it is going down
+uint32_t ShoulderMech(uint32_t cam, bool second) { return ViewNow(second) == 2 ? MechOf(cam) : 0; }
 
 // the end of a MACameraThird's update (src/game/camera_view.cpp)
 void FirstPersonCamera(X86Context& ctx, uint32_t cam) {
@@ -162,8 +174,7 @@ void FirstPersonCamera(X86Context& ctx, uint32_t cam) {
     if (second && Since(g_moved[1]) > 1000) g_first_pad = int(R32(kernel::CallGuest(ctx, kSession, {}) + kSessionPad) & 3);
     g_moved[second] = Clock::now();
     View& v = g_views[second];
-    const bool wanted = g_first_person && (second ? g_first_person_view_2 : g_first_person_view) != 0;
-    const uint32_t mech = wanted ? MechOf(cam) : 0;
+    const uint32_t mech = ViewNow(second) == 1 ? MechOf(cam) : 0;
     const uint32_t scene_camera = R32(cam + 0x9C), model = mech ? R32(mech + 0xA8) : 0;
     const uint32_t mover = mech ? R32(mech + 0xA4) : 0, body = mech ? R32(mech + 0xA0) : 0;
     if (!mech || !Ok(scene_camera, 0x170) || !Ok(model, kNodeSize) || !(mover ? Ok(mover, 0x2C) : Ok(body, 0x78))) {
@@ -231,25 +242,45 @@ void ViewMenuUp(uint32_t menu) {
     if (menu && R32(menu) != kPlayMenu) g_menu_up = Clock::now();
 }
 
-// the view of the player on that port changed for the other (the key, the D-pad), in play
+// the view of the player on that port changed for the next one offered (the key, the D-pad), in play: the original, over
+// the shoulder, the cockpit, nearer each time
 void SwitchView(int port) {
     const bool second = Since(g_moved[1]) < 1000 && port != g_first_pad;
-    if (!g_first_person || !InPlay() || Since(g_moved[second]) > 200 || Since(g_menu_up) < 200) return;
-    uint32_t& view = second ? g_first_person_view_2 : g_first_person_view;
-    view = !view;
-    LOGR("first-person view: player %d looks from %s", second ? 2 : 1, view ? "the head" : "behind");
+    if (!(g_first_person || g_shoulder_view) || !InPlay() || Since(g_moved[second]) > 200 || Since(g_menu_up) < 200) return;
+    const uint32_t from = ViewNow(second), next = from == 0 && g_shoulder_view ? 2 : from != 1 && g_first_person ? 1 : 0;
+    (second ? g_view_2 : g_view) = next;
+    LOGR("view: player %d looks from %s", second ? 2 : 1, next == 2 ? "the shoulder" : next == 1 ? "the head" : "behind");
 #ifdef MECHASSAULT_APP
     app::Save();
 #endif
 }
 
-// D-pad up of a controller, in play
+// the shoulder the player on that port looks over, in that view: -1 the left, 1 the right, 0 the other one
+void PickShoulder(int port, int side) {
+    const bool second = Since(g_moved[1]) < 1000 && port != g_first_pad;
+    if (ViewNow(second) != 2 || !InPlay() || Since(g_moved[second]) > 200 || Since(g_menu_up) < 200) return;
+    uint32_t& left = second ? g_shoulder_left_2 : g_shoulder_left;
+    const uint32_t to = side ? side < 0 : !left;
+    if (left == to) return;
+    left = to;
+#ifdef MECHASSAULT_APP
+    app::Save();
+#endif
+}
+
+// a controller's D-pad, in play: up the next view, left and right the shoulder. The report comes here before F1's menu
+// takes it, whose own choices the D-pad moves through
 void FirstPersonPad(int port, const input::Pad& pad) {
-    static bool held[4] = {};
+    static uint32_t held[4] = {};
     if (port < 0 || port > 3) return;
-    const bool up = pad.connected && (pad.buttons & 1);
-    if (up && !held[port]) SwitchView(port);
-    held[port] = up;
+    const uint32_t now = pad.connected ? pad.buttons & 0xD : 0, pressed = now & ~held[port];
+    held[port] = now;
+#ifdef MECHASSAULT_APP
+    if (app::MenuOpen()) return;
+#endif
+    if (pressed & 1) SwitchView(port);
+    if (pressed & 4) PickShoulder(port, -1);
+    if (pressed & 8) PickShoulder(port, 1);
 }
 
 }  // namespace mechassault

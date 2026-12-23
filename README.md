@@ -110,6 +110,7 @@ Press **F1** at any time to open the PC settings, or on a controller hold **View
 | Tab | Scoreboard |
 | T | Team chat |
 | M | Start menu |
+| V / C | Change view / other shoulder, when F1 > Camera has another view on |
 | Arrow Keys | D-pad |
 | Enter / Backspace | Confirm / back in menus |
 | Esc | Pause |
