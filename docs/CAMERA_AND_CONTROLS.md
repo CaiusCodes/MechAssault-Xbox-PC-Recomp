@@ -50,9 +50,9 @@ split-screen player has their own, and the choice is kept. Cutscenes keep their 
 outside, and message boxes and the pause menu ignore the switch. It is one player's picture only: nothing is sent to
 the other players of a LAN game, who can use either view.
 
-- The eye is the cockpit glass of the 'Mech's own model, which all twenty have, so each sees from its true height. It
-  turns with the torso and moves with the walk; `first_person_sway` is how much of that shows. The horizon stays level.
-  It goes at most 3.3 m ahead of the 'Mech's middle, because a 'Mech stops 4.7 m or more from a wall.
+- The eye is the cockpit glass of the 'Mech's own model, which all twenty have, so each sees from its true height (the
+  Elemental has none: the top of its torso). It turns with the torso and moves with the walk; `first_person_sway` is
+  how much of that shows. The horizon stays level. It goes at most 3.3 m ahead of the 'Mech's middle, because a 'Mech stops 4.7 m or more from a wall.
 - Shots go where the crosshair is. The game casts the crosshair's ray from the camera and its weapons fire at what it
   meets, whichever camera that is; from the head the ray starts at the eye, so a target right in front counts.
 - The player's own 'Mech is left out of their own first-person picture, with the shadow and every other view keeping it.

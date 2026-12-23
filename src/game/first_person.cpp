@@ -9,8 +9,9 @@
 //
 // The eye: every 'Mech's model has its cockpit glass as a node of its own ("atl_glass", "mad_glass", "Own_glass" ...),
 // whose bounding sphere the game keeps up to date with the skeleton. The eye is the front of that sphere, so it turns
-// with the torso and moves with the walk; the horizon stays level. A model without one (the Elemental) gets a point near
-// the top of its own bounds. first_person_sway is how much of the walk's sway shows: 100 all of it (an Atlas's head goes
+// with the torso and moves with the walk; the horizon stays level. The Elemental has none: its eye is at the top of the
+// front of its "Torso" (not of the whole model, whose sphere takes in the dust of its steps and grows to 20 m as it
+// walks). first_person_sway is how much of the walk's sway shows: 100 all of it (an Atlas's head goes
 // up and down by a metre), 0 none.
 //
 // Aim: the targeting computer (vtable 0x334F50, update 0x1A02A0) casts a ray from the camera through the crosshair's
@@ -28,6 +29,7 @@
 #include <cstdint>
 #include <cstring>
 #include <string>
+#include <string_view>
 
 #include "app/app.h"
 #include "common/app_build.h"
@@ -102,28 +104,31 @@ uint32_t CallThis(X86Context& ctx, uint32_t self, uint32_t fn, std::initializer_
 // scene nodes (vtable 0x30C028 and its kin): the children's vector, the name, the bounding sphere (world), the matrix
 constexpr uint32_t kChildren = 0x08, kName = 0x20, kSphere = 0xD8, kPlace = 0x140, kNodeSize = 0x150;
 
-bool IsGlass(uint32_t node) {
-    const uint32_t at = R32(node + kName), end = R32(node + kName + 4);
-    if (at < 0x10000 || end < at + 6 || end - at > 64 || !mem::IsCommitted(at) || !mem::IsCommitted(end - 1)) return false;
-    for (int i = 0; i < 6; i++)
-        if ((kernel::G<uint8_t>(end - 6 + uint32_t(i)) | 0x20) != ("_glass"[i] | 0x20)) return false;
+// the node's name ends in this, or (whole) is this, in any case
+bool Named(uint32_t node, std::string_view name, bool whole) {
+    const uint32_t at = R32(node + kName), end = R32(node + kName + 4), size = uint32_t(name.size());
+    if (at < 0x10000 || end < at + size || end - at > 64 || !mem::IsCommitted(at) || !mem::IsCommitted(end - 1)) return false;
+    if (whole && end - at != size) return false;
+    for (uint32_t i = 0; i < size; i++)
+        if ((kernel::G<uint8_t>(end - size + i) | 0x20) != (name[i] | 0x20)) return false;
     return true;
 }
 
-uint32_t FindGlass(uint32_t node, int depth = 0) {
+uint32_t Find(uint32_t node, std::string_view name, bool whole, int depth = 0) {
     if (!Ok(node, kNodeSize)) return 0;
-    if (IsGlass(node)) return node;
+    if (Named(node, name, whole)) return node;
     const uint32_t first = R32(node + kChildren), last = R32(node + kChildren + 4);
     if (depth >= 16 || last <= first || last - first > 4096 || !Ok(first, last - first)) return 0;
     for (uint32_t c = first; c < last; c += 4)
-        if (const uint32_t found = FindGlass(R32(c), depth + 1)) return found;
+        if (const uint32_t found = Find(R32(c), name, whole, depth + 1)) return found;
     return 0;
 }
 
 struct View {
     uint32_t camera = 0, scene_camera = 0;  // the MACameraThird and the camera of the scene it moves; 0 the original view
-    uint32_t mech = 0, model = 0, glass = 0;
-    uint32_t glass_name = 0;
+    uint32_t mech = 0, model = 0;
+    uint32_t part = 0, part_name = 0;  // the node the eye is at, and its name's place (another there: look again)
+    bool glass = false;                // it is the cockpit's glass
     float yaw = 0;  // of the last update, degrees: the view the skeleton was last posed for
     V3 steady;      // the eye from the 'Mech's place without the walk's sway: right, up, ahead
     Clock::time_point at{};  // of the last update; none yet: steady is not set
@@ -167,27 +172,29 @@ void FirstPersonCamera(X86Context& ctx, uint32_t cam) {
         return;
     }
     const float yaw = F(cam + 0x160), pitch = F(cam + 0x178);
-    if (v.mech != mech || v.camera != cam || v.model != model || (v.glass && R32(v.glass + kName) != v.glass_name)) {
+    if (v.mech != mech || v.camera != cam || v.model != model || (v.part && R32(v.part + kName) != v.part_name)) {
         v = {};
         v.camera = cam;
         v.mech = mech;
         v.model = model;
-        v.glass = FindGlass(model);
-        v.glass_name = v.glass ? R32(v.glass + kName) : 0;
+        v.part = Find(model, "_glass", false);
+        v.glass = v.part != 0;
+        if (!v.part) v.part = Find(model, "torso", true);
+        v.part_name = v.part ? R32(v.part + kName) : 0;
         v.yaw = yaw;
-        LOGR("first-person view: player %d, 'Mech %u%s", second ? 2 : 1, R32(mech + 0x2C), v.glass ? "" : ", no cockpit glass");
+        LOGR("first-person view: player %d, 'Mech %u%s", second ? 2 : 1, R32(mech + 0x2C), v.glass ? "" : v.part ? ", no cockpit glass: its torso" : ", no part to look from");
     }
     v.scene_camera = scene_camera;
     g_any = true;
 
     // the eye from the 'Mech's place, in the axes of the view its skeleton was posed for
-    const uint32_t seen = v.glass ? v.glass : model;
+    const uint32_t seen = v.part ? v.part : model;
     const V3 middle = Read(seen + kSphere), root = Read(model + kPlace);
     const float r = F(seen + kSphere + 0xC);
     const float s = std::sin(v.yaw * kRad), c = std::cos(v.yaw * kRad), dx = middle.x - root.x, dz = middle.z - root.z;
-    float right = dx * c - dz * s, up = middle.y - root.y, ahead = dx * s + dz * c + (v.glass ? r : r * 0.3f);
-    if (!v.glass) up += r * 0.5f;
-    if (!(std::fabs(right) < 20 && up > 0 && up < 40 && std::fabs(ahead) < 20)) right = 0, up = 11, ahead = 2;
+    float right = dx * c - dz * s, up = middle.y - root.y, ahead = dx * s + dz * c + (v.glass ? r : r * 0.5f);
+    if (!v.glass) up += r * 0.3f;
+    if (!v.part || !(std::fabs(right) < 20 && up > 0 && up < 40 && std::fabs(ahead) < 20)) right = 0, up = 11, ahead = 2;
     v.yaw = yaw;
     const auto now = Clock::now();
     const float passed = std::min(std::chrono::duration<float>(now - v.at).count(), 0.25f);
