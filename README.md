@@ -18,6 +18,14 @@ Free and open-source.
 
 </div>
 
+## New in v0.8.4
+
+- **New:** Grinder+, first-person and over-the-shoulder views, camera settings, a remastered HUD option, stick and button icon settings, a restart mission key, remembered 'Mech and hosting choices, and the original 2002 disc on Linux and the Steam Deck
+- **Fixed:** hollow or inside-out 3D 'Mechs in Select 'Mech ([#14](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/14))
+- **Fixed:** on a wide screen, the ammo number, weapon level bars, jump jet symbol and defence arc now stay with the weapon gauge at the screen's edge
+
+Details of every version are on the [Releases page](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases).
+
 ## Features
 
 ### Graphics & Performance
@@ -52,7 +60,7 @@ Free and open-source.
 - **LAN / Virtual LAN** (the Xbox's System Link): over a home network, or online with a virtual LAN (Radmin VPN, ZeroTier, Hamachi: no settings needed; Tailscale with a join address) or direct address ([how to play online](docs/multiplayer.md)); 'Mechs update 20 times a second instead of 5
 - **A friendlier games list:** your profile is asked for once, each game shows its ping, X searches again at once, and the lobby shows how many players are in. Two players on one PC can join a LAN game together (second controller), and when the host quits a match everyone gets back into a lobby with the same settings. In the lobby, click your 'Mech or Skin to change it
 - **Grinder for up to 4 players:** the co-op mode against waves of enemy 'Mechs, now over LAN / Virtual LAN too
-- **Grinder+:** Grinder in numbered waves, alone or together, with a start wave, number of enemies, difficulty, respawns, repairs and bosses of your choice; it keeps your best wave
+- **Grinder+:** Grinder in numbered waves, alone or together, with a start wave, number of enemies, difficulty, respawns, repairs and bosses of your choice; it keeps your best wave (Rev 1 only)
 - **Cheats (F1 > Cheats):** unlock the whole campaign, any 'Mech in missions, infinite health and ammo, upgraded weapons, instant weapon charge and no weapon cooldown. Campaign only, never in multiplayer
 - **Three languages:** text and speech in English, Français and Deutsch
 - **Downloadable content:** import the multiplayer maps, 'Mechs and game types you downloaded on your own Xbox, from setup or F1 > Game (none is included)
@@ -87,7 +95,7 @@ Playing on a Steam Deck? See [Steam Deck setup](docs/steam-deck.md).
 
 - **Windows:** Windows 10 or 11 (64-bit) with a DirectX 12 compatible graphics card
 - **Linux:** 64-bit (x86-64) with Vulkan 1.3 drivers and glibc 2.39 or newer
-- Your own copy of **MechAssault (USA) Rev 1**, the 2003 reissue most copies are. Region-free and HDD-ready copies work. The original 2002 disc, MechAssault (USA, Europe), also plays the campaign and split screen; LAN, downloadable content and any 'Mech in missions need Rev 1
+- Your own copy of **MechAssault (USA) Rev 1**, the 2003 reissue most copies are. Region-free and HDD-ready copies work. The original 2002 disc, MechAssault (USA, Europe), also plays the campaign and split screen, on Windows and Linux; LAN / Virtual LAN, Grinder+, downloadable content and any 'Mech in missions need Rev 1
 
 ## Controls
 
@@ -123,6 +131,8 @@ Press **F1** at any time to open the PC settings, or on a controller hold **View
 ## Updates
 
 Use **F1 → Check for updates**. The update installs in a click and keeps your game, saves and settings. On Linux it needs `curl` and `tar`, which SteamOS and most desktops include.
+
+**Using the 2002 disc on Linux?** The updater in v0.8.3 and older doesn't know about the 2002 disc's program and leaves it out. Download the [Linux release](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz) once and extract it over your folder. Rev 1 copies can update in the game as usual.
 
 ## Known Limitations
 

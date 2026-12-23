@@ -2,11 +2,15 @@
 
 ## Setup won't accept my copy
 
-This version supports **MechAssault (USA) Rev 1**, the 2003 reissue most copies are. The original 2002 disc, MechAssault (USA, Europe), is not supported yet. Copies patched by a mod pack or dump tool (region-free, HDD-ready, re-signed) are fine as long as the game code is unchanged.
+This version supports **MechAssault (USA) Rev 1**, the 2003 reissue most copies are. The original 2002 disc, MechAssault (USA, Europe), plays the campaign and Local split screen; LAN / Virtual LAN, Grinder+, downloadable content and any 'Mech in missions need Rev 1. Copies patched by a mod pack or dump tool (region-free, HDD-ready, re-signed) are fine as long as the game code is unchanged.
 
 Setup accepts a disc image made from your original disc (`.iso`: a full disc dump or an xiso), or a folder of extracted game files with `default.xbe` and the `.mgf` files beside it.
 
 If setup says your copy isn't supported, it saves `MechAssault-copy-check.txt` on your Desktop with the copy's region, version, build date and fingerprints. Attach that file to a [GitHub Issue](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues). On Windows, you can run the same check on any copy with `MechAssault.exe --check-copy`. It only reads your files.
+
+## My 2002 disc doesn't start on Linux after an update
+
+If it says the program for your copy could not start, the update came from v0.8.3 or older, whose updater leaves that program out. Download the [Linux release](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz) and extract it over your MechAssault folder. Your game, saves and settings are kept.
 
 ## Windows SmartScreen or my antivirus blocks the game
 
