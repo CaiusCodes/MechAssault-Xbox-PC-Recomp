@@ -34,6 +34,7 @@ namespace mechassault {
 uint32_t g_camera_distance = 100, g_camera_height = 100;
 uint32_t g_camera_distance_2 = 100, g_camera_height_2 = 100;
 uint32_t g_camera_shake = 100;
+void FirstPersonCamera(X86Context& ctx, uint32_t cam);  // first_person.cpp
 }  // namespace mechassault
 
 namespace {
@@ -82,12 +83,14 @@ void MechAssaultCameraBegin(X86Context& ctx, uint8_t*) {
 }
 
 // 0xEF26B, its one way out: esi the camera
-void MechAssaultCameraEnd(X86Context&, uint8_t*) {
-    if (!g_saved.camera) return;
-    kernel::W32(g_saved.camera + kDistance, g_saved.distance);
-    kernel::W32(g_saved.camera + kFocusUp, g_saved.up);
-    kernel::W32(kLookUpDistance, g_saved.look_up);
-    g_saved.camera = 0;
+void MechAssaultCameraEnd(X86Context& ctx, uint8_t*) {
+    if (g_saved.camera) {
+        kernel::W32(g_saved.camera + kDistance, g_saved.distance);
+        kernel::W32(g_saved.camera + kFocusUp, g_saved.up);
+        kernel::W32(kLookUpDistance, g_saved.look_up);
+        g_saved.camera = 0;
+    }
+    mechassault::FirstPersonCamera(ctx, ctx.esi);
 }
 
 // 0x15C4CE, a camera shake that is running: esi the modifier

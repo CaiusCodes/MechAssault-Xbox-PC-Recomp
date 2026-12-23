@@ -38,6 +38,8 @@ extern uint32_t g_left_deadzone, g_right_deadzone, g_stick_sensitivity_x, g_stic
 extern uint32_t g_stick_invert_y, g_stick_response;
 extern uint32_t g_button_prompts, g_controller_icons;  // src/common/keyboard_pad.cpp
 extern uint32_t g_camera_distance, g_camera_height, g_camera_distance_2, g_camera_height_2, g_camera_shake;  // src/game/camera_view.cpp
+extern bool g_first_person;  // src/game/first_person.cpp
+extern uint32_t g_first_person_view, g_first_person_view_2, g_first_person_sway;
 const gameimport::Profile& Profile();  // src/common/profile.cpp
 const wchar_t* ReleaseProgram(const std::vector<uint8_t>& xbe);
 const wchar_t* ReleaseNote(const std::string& xbe_code_sha1);
@@ -309,6 +311,11 @@ const app::GameInfo app::kGame = {
                 {"camera_distance_2", nullptr, &mechassault::g_camera_distance_2},
                 {"camera_height_2", nullptr, &mechassault::g_camera_height_2},
                 {"camera_shake", nullptr, &mechassault::g_camera_shake},
+                // the view from the 'Mech's head (src/game/first_person.cpp): offered, and who looks from it
+                {"first_person", &mechassault::g_first_person, nullptr},
+                {"first_person_view", nullptr, &mechassault::g_first_person_view},
+                {"first_person_view_2", nullptr, &mechassault::g_first_person_view_2},
+                {"first_person_sway", nullptr, &mechassault::g_first_person_sway},
                 // earlier builds' F1 option, kept until the game saves the profile (src/game/invert_y.cpp)
                 {"stick_up_looks_up", &mechassault::g_stick_up_looks_up, nullptr},
                 {"fov_percent", nullptr, &mechassault::g_fov_percent},  // field of view, 80-130

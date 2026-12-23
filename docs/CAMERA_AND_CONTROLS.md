@@ -11,6 +11,9 @@ game's behaviour except the last section's, which only fills in menus.
 | `camera_height`, `camera_height_2` | 100 (50 to 150) | Camera | `src/game/camera_view.cpp` |
 | `camera_shake` | 100 (0, 25, 50, 75, 100) | Camera | `src/game/camera_view.cpp` |
 | `fov_percent` | 100 | Camera (was Game) | `src/game/widescreen.cpp` |
+| `first_person` | false | Camera | `src/game/first_person.cpp` |
+| `first_person_view`, `first_person_view_2` | 1 cockpit, 0 original; used when `first_person` is on | Camera | `src/game/first_person.cpp` |
+| `first_person_sway` | 50 (0 to 100) | Camera | `src/game/first_person.cpp` |
 | `left_stick_deadzone`, `right_stick_deadzone` | 30 (0 to 40) | Controls | `src/game/stick_response.cpp` |
 | `stick_sensitivity_x`, `stick_sensitivity_y` | 100 (25 to 300) | Controls | `src/game/stick_response.cpp` |
 | `stick_invert_y` | 0 the profile's, 1 off, 2 on | Controls | `src/game/invert_y.cpp` |
@@ -20,6 +23,7 @@ game's behaviour except the last section's, which only fills in menus.
 | `controller_icons` | 0 automatic, 1 original Xbox, 2 Xbox, 3 PlayStation, 4 Nintendo, 5 Steam Deck | Controls | `src/common/keyboard_pad.cpp` |
 | `remember_mech`, `remember_hosting` | true | Game | `src/game/remember.cpp` |
 | `[bindings] restart_mission` | none | Controls | `src/common/keyboard_pad.cpp` |
+| `[bindings] switch_view` | V | Controls | `src/common/keyboard_pad.cpp` |
 
 A settings file from an earlier version keeps working: `mouse_sensitivity_y` starts at the old `mouse_sensitivity`, and
 values out of range are brought into it (`ControlsLoaded`, `src/common/controls_page.cpp`).
@@ -37,6 +41,23 @@ previews are other classes and never change. Each split-screen player has a came
 - The shake setting scales one effect, the "Camera Shake" of explosions, heavy footfalls, landings and collapsing
   buildings. It is the only shake there is: the view's sway as a 'Mech walks is the 'Mech's own movement, so there is no
   separate movement setting. Rumble stays.
+
+## First-person view
+
+Off by default, and off means the original in everything. On, a player looks from their 'Mech's cockpit window; V, or
+D-pad up on a controller (which the game's play does not use), goes to the original view and back at any time. Each
+split-screen player has their own, and the choice is kept. Cutscenes keep their cameras, a 'Mech going down is seen from
+outside, and message boxes and the pause menu ignore the switch. It is one player's picture only: nothing is sent to
+the other players of a LAN game, who can use either view.
+
+- The eye is the cockpit glass of the 'Mech's own model, which all twenty have, so each sees from its true height. It
+  turns with the torso and moves with the walk; `first_person_sway` is how much of that shows. The horizon stays level.
+  It goes at most 3.3 m ahead of the 'Mech's middle, because a 'Mech stops 4.7 m or more from a wall.
+- Shots go where the crosshair is. The game casts the crosshair's ray from the camera and its weapons fire at what it
+  meets, whichever camera that is; from the head the ray starts at the eye, so a target right in front counts.
+- The player's own 'Mech is left out of their own first-person picture, with the shadow and every other view keeping it.
+  There is no cockpit around the picture.
+- The camera distance and height settings are for the original view.
 
 ## Sticks
 

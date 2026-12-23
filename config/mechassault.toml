@@ -501,6 +501,17 @@ call = "MechAssaultCameraBegin"
 at = 0xEF26B  # 2002: 0xE3B9B
 call = "MechAssaultCameraEnd"
 
+# First-person view (src/game/first_person.cpp): the scene's walk for one camera, about to look at a node; true: that
+# camera passes it by (the player's own 'Mech in their own view)
+[[hook]]
+at = 0x500A3
+call = "MechAssaultSkipNode"
+on_true = 0x5018F
+# the crosshair's ray, about to be started ahead of the camera: from the head it starts at the eye
+[[hook]]
+at = 0x19ECCD
+call = "MechAssaultAimStart"
+
 [[hook]]
 at = 0x15C4CE  # 2002: 0x149C9E
 call = "MechAssaultShakeBegin"

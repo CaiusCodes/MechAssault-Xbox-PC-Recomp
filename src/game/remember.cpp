@@ -45,6 +45,7 @@
 namespace mechassault {
 bool g_remember_mech = true;     // settings.toml remember_mech
 bool g_remember_hosting = true;  // settings.toml remember_hosting
+void ViewMenuUp(uint32_t menu);  // first_person.cpp: a menu is up (every menu's update comes by here)
 }  // namespace mechassault
 
 namespace mechassault::plus {
@@ -336,6 +337,7 @@ namespace mechassault {
 
 // New Game, each frame before its update (MechAssaultMenuFrame, src/game/online_menu.cpp, for every menu)
 void RememberNewGame(X86Context& ctx, uint32_t self) {
+    ViewMenuUp(self);
     const std::lock_guard<std::recursive_mutex> lock(g_lock);
     static Clock::time_point seen{};
     static uint32_t type = ~0u;  // with Grinder+ as 0x106

@@ -30,6 +30,8 @@ void ShapeStick(uint32_t percent, float& x, float& y);
 extern uint32_t g_button_prompts, g_controller_icons;  // keyboard_pad.cpp
 extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
 extern uint32_t g_camera_distance, g_camera_height, g_camera_distance_2, g_camera_height_2, g_camera_shake;
+extern bool g_first_person;  // src/game/first_person.cpp
+extern uint32_t g_first_person_view, g_first_person_view_2, g_first_person_sway;
 
 namespace {
 
@@ -134,6 +136,8 @@ void ControlsLoaded(const void* table) {
     for (uint32_t* v : {&g_camera_distance, &g_camera_distance_2}) *v = std::clamp(*v, 50u, 200u);
     for (uint32_t* v : {&g_camera_height, &g_camera_height_2}) *v = std::clamp(*v, 50u, 150u);
     g_camera_shake = std::min(g_camera_shake, 100u);
+    for (uint32_t* v : {&g_first_person_view, &g_first_person_view_2}) *v = std::min(*v, 1u);
+    g_first_person_sway = std::min(g_first_person_sway, 100u);
     if (g_stick_invert_y > 2) g_stick_invert_y = 0;
     if (g_stick_response > 1) g_stick_response = 0;
 #endif
@@ -247,6 +251,30 @@ void CameraPage() {
     }
     app::Hint("How much explosions, heavy footsteps, landings and falling buildings shake the view; 100% is the "
               "original. Your 'Mech's own walk and the vibration are not changed.");
+    app::Heading("First-person view");
+    app::Row("Available in play");
+    changed |= app::Toggle("##firstperson", g_first_person);
+    app::Hint("Look from your 'Mech's cockpit window. In play, V or D-pad up on a controller changes between it and the "
+              "original view (the key is yours to change in F1 > Controls). Shots go where the crosshair is in both. "
+              "Off is the original: neither button does anything.");
+    ImGui::BeginDisabled(!g_first_person);
+    auto from = [&](const char* id, uint32_t& view) {
+        bool head = view != 0;
+        if (app::Toggle(id, head)) {
+            view = head;
+            changed = true;
+        }
+    };
+    app::Row("Look from the cockpit");
+    from("##view1", g_first_person_view);
+    app::Hint("The view now; the key and D-pad up change this same choice, and it is kept for the next game.");
+    app::Row("Walking sway");
+    changed |= app::Slider("##sway", g_first_person_sway, 0, 100, "%d%%");
+    app::Hint("How much the cockpit view moves with your 'Mech's steps; 100% is the head's own movement, 0% holds it still.");
+    app::Row("Second player's view");
+    from("##view2", g_first_person_view_2);
+    app::Hint("Split screen: whether the second player looks from the cockpit. D-pad up on their controller changes it.");
+    ImGui::EndDisabled();
     app::Heading("Second player, split screen");
     app::Row("Camera distance");
     changed |= app::Slider("##distance2", g_camera_distance_2, 50, 200, "%d%%");
@@ -259,6 +287,9 @@ void CameraPage() {
     if (app::Button("##camreset", "Restore")) {
         g_fov_percent = g_camera_distance = g_camera_height = g_camera_distance_2 = g_camera_height_2 = 100;
         g_camera_shake = 100;
+        g_first_person = false;
+        g_first_person_view = g_first_person_view_2 = 1;
+        g_first_person_sway = 50;
         changed = true;
     }
     app::Hint("Everything on this page back to the original.");
