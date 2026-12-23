@@ -419,6 +419,101 @@ int HandOver(const std::filesystem::path& exe, const wchar_t* extra) {
     return int(code);
 }
 
+// mechassault-recomp patch: app.h. RecompLauncher waits on the program it started. That program used to close at
+// every mission's end (the restart, kernel::Relaunch), so the launcher ended the play session there: it copied the
+// saves, counted the time, and after ten minutes or more asked "How did it run?" in front of the game, which then lost
+// the focus (and in fullscreen at a changed display mode stepped aside for the desktop: a black screen) during the
+// next mission's movie. The game's programs go in a job of this waiter's, which follows every one of them.
+bool HostSession(int* code) {
+    HANDLE job = CreateJobObjectW(nullptr, nullptr);
+    HANDLE port = job ? CreateIoCompletionPort(INVALID_HANDLE_VALUE, nullptr, 0, 1) : nullptr;
+    JOBOBJECT_ASSOCIATE_COMPLETION_PORT link{job, port};
+    if (!port || !SetInformationJobObject(job, JobObjectAssociateCompletionPortInformation, &link, sizeof(link))) {
+        if (port) CloseHandle(port);
+        if (job) CloseHandle(job);
+        return false;
+    }
+    wchar_t exe[MAX_PATH];
+    GetModuleFileNameW(nullptr, exe, MAX_PATH);
+    std::wstring line = std::wstring(GetCommandLineW()) + L" --session-child";
+    STARTUPINFOW si{sizeof(si)};
+    si.dwFlags = STARTF_USESTDHANDLES;  // the launcher reads the game's output from this program's
+    si.hStdInput = GetStdHandle(STD_INPUT_HANDLE);
+    si.hStdOutput = GetStdHandle(STD_OUTPUT_HANDLE);
+    si.hStdError = GetStdHandle(STD_ERROR_HANDLE);
+    PROCESS_INFORMATION pi{};
+    if (!CreateProcessW(exe, line.data(), nullptr, nullptr, TRUE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
+        CloseHandle(port);
+        CloseHandle(job);
+        return false;
+    }
+    if (!AssignProcessToJobObject(job, pi.hProcess)) {
+        // no job (an old Windows without nested jobs): the first game program alone, as HandOver waits
+        ResumeThread(pi.hThread);
+        AllowSetForegroundWindow(pi.dwProcessId);
+        CloseHandle(pi.hThread);
+        WaitForSingleObject(pi.hProcess, INFINITE);
+        DWORD c = 1;
+        GetExitCodeProcess(pi.hProcess, &c);
+        CloseHandle(pi.hProcess);
+        CloseHandle(port);
+        CloseHandle(job);
+        *code = int(c);
+        return true;
+    }
+    // the exit code given back is the last one other than 0 of this package's programs (a crash's, which a problem
+    // report started from the crash outlives with 0), 0 when they all ended well; helpers (the compiler) don't count
+    std::wstring dir = ExeDir().wstring();
+    auto ours = [&](HANDLE h) {
+        wchar_t path[MAX_PATH];
+        DWORD n = MAX_PATH;
+        if (!QueryFullProcessImageNameW(h, 0, path, &n)) return false;
+        std::wstring p(path, n);
+        size_t slash = p.find_last_of(L"\\/");
+        return slash != std::wstring::npos && CompareStringOrdinal(p.c_str(), int(slash), dir.c_str(), int(dir.size()), TRUE) == CSTR_EQUAL;
+    };
+    struct Program {
+        DWORD pid;
+        HANDLE h;
+        bool ours;
+    };
+    std::vector<Program> programs{{pi.dwProcessId, pi.hProcess, true}};
+    DWORD result = 0;
+    auto ended = [&](DWORD pid) {
+        for (size_t i = 0; i < programs.size(); i++) {
+            if (programs[i].pid != pid) continue;
+            DWORD c = 0;
+            if (programs[i].ours && GetExitCodeProcess(programs[i].h, &c) && c != 0 && c != STILL_ACTIVE) result = c;
+            CloseHandle(programs[i].h);
+            programs.erase(programs.begin() + i);
+            return;
+        }
+    };
+    ResumeThread(pi.hThread);
+    CloseHandle(pi.hThread);
+    AllowSetForegroundWindow(pi.dwProcessId);
+    for (;;) {
+        DWORD msg = 0;
+        ULONG_PTR key = 0;
+        LPOVERLAPPED data = nullptr;
+        if (!GetQueuedCompletionStatus(port, &msg, &key, &data, INFINITE)) break;
+        if (key != ULONG_PTR(job)) continue;
+        DWORD pid = DWORD(uintptr_t(data));
+        if (msg == JOB_OBJECT_MSG_NEW_PROCESS && pid != pi.dwProcessId) {
+            if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, pid)) programs.push_back({pid, h, ours(h)});
+        } else if (msg == JOB_OBJECT_MSG_EXIT_PROCESS || msg == JOB_OBJECT_MSG_ABNORMAL_EXIT_PROCESS) {
+            ended(pid);
+        } else if (msg == JOB_OBJECT_MSG_ACTIVE_PROCESS_ZERO) {
+            break;
+        }
+    }
+    for (auto& p : programs) CloseHandle(p.h);
+    CloseHandle(port);
+    CloseHandle(job);
+    *code = int(result);
+    return true;
+}
+
 // the imported game's xbe, read before anything else (no log yet): the program for its release, if not this one
 std::filesystem::path ImportedReleaseExe() {
     if (!kGame.release_exe || !Paths().portable) return {};
@@ -530,6 +625,11 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     bool prepare = std::wcsstr(GetCommandLineW(), L"--prepare") != nullptr;
     if (check_updates || install_update || save_report || check_copy) log += "-update";
     if (prepare) log += "-prepare";
+    // mechassault-recomp patch: under RecompLauncher this program waits for the game, which runs as its child
+    // (HostSession), so leaving a mission no longer looks to the launcher like the end of play
+    if (!(check_updates || install_update || save_report || check_copy || prepare) && !relaunched &&
+        app::update::ByLauncher() && !std::wcsstr(GetCommandLineW(), L"--session-child"))
+        if (int code = 0; app::HostSession(&code)) return code;
     // mechassault-recomp patch: a game already imported that another program of the package runs (the original 2002
     // release): that one starts in this one's place, for the game, its setup and --prepare alike
     if (!(check_updates || install_update || save_report || check_copy) && !app::HandedOver())
