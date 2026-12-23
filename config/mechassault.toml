@@ -406,3 +406,51 @@ call = "MechAssaultPreviewDraw"
 [[hook]]
 at = 0xACBC0
 call = "MechAssaultPreviewEnd"
+
+# The Remastered HUD (F1 > Display > HUD style; src/game/hud_remaster.cpp): each kind of HUD component's draw, which the
+# port's own drawing stands in for while it is on; every hook leaves the original alone while it is off. The
+# 2002 release's are in config/2002/mechassault.toml
+[[hook]]
+at = 0x91690  # Image: draw
+call = "MechAssaultHudImage"
+on_true = "ret"
+
+[[hook]]
+at = 0xAE040  # Slider: draw
+call = "MechAssaultHudSlider"
+on_true = "ret"
+
+[[hook]]
+at = 0xB4CF0  # SpriteStat: draw
+call = "MechAssaultHudSprite"
+on_true = "ret"
+
+[[hook]]
+at = 0x8F5A0  # Text: draw (StatText, the ammo count)
+call = "MechAssaultHudText"
+on_true = "ret"
+
+[[hook]]
+at = 0xB9FA0  # TargetingModeIndicator: draw
+call = "MechAssaultHudTargeting"
+on_true = "ret"
+
+[[hook]]
+at = 0xC521D  # Compass, Directicator, FlagDirecticator: draw, past the angle
+call = "MechAssaultHudCompass"
+on_true = 0xC53DD
+
+[[hook]]
+at = 0xC728B  # Radar: draw, each contact once its place is known
+call = "MechAssaultHudContact"
+on_true = 0xC72D7
+
+[[hook]]
+at = 0xA9D45  # PowerupIcon: draw, past its fade
+call = "MechAssaultHudSalvage"
+on_true = 0xA9E45
+
+[[hook]]
+at = 0x1B28D9  # the crosshair: draw, past its colour
+call = "MechAssaultHudCrosshair"
+on_true = 0x1B2915

@@ -42,6 +42,7 @@ const char* OnlineCompat();  // src/common/online_games.cpp
 std::vector<uint8_t> MakeSearch();
 bool AnswerSearch(const uint8_t* search, int size, uint32_t host, std::vector<uint8_t>& announcement);
 extern uint32_t g_draw_distance;
+extern uint32_t g_hud_style;  // src/game/hud_remaster.cpp
 extern bool g_unlock_campaign;  // src/game/campaign.cpp
 extern bool g_any_mech;         // src/game/any_mech.cpp
 extern bool g_infinite_health, g_infinite_ammo, g_upgraded_weapons, g_instant_charge, g_no_cooldown;  // src/game/cheats.cpp
@@ -165,6 +166,17 @@ void GameMenu() {
         app::Hint("Soft gives the shadows of 'Mechs and vehicles a soft edge instead of a hard, jagged one. Same shape "
                   "and darkness.");
     }
+    if (app::MenuPage("Display")) {  // src/game/hud_remaster.cpp; j 2026-12-22
+        app::Row("HUD style");
+        int style = mechassault::g_hud_style == 1 ? 1 : 0;
+        const char* kStyles[] = {"Original", "Remastered"};
+        if (app::Pick("##hud_style", style, kStyles, 2)) {
+            mechassault::g_hud_style = uint32_t(style);
+            app::Save();
+        }
+        app::Hint("Remastered draws the weapon gauge, the radar and the crosshairs anew, sharp at any resolution and in "
+                  "the same places. You can switch at any time.");
+    }
     if (app::MenuPage("Game")) GamePage();
     if (app::MenuPage("Cheats")) CheatsPage();
 }
@@ -279,6 +291,7 @@ const app::GameInfo app::kGame = {
                 {"draw_distance", nullptr, &mechassault::g_draw_distance},  // percent of the game's, 100-300
                 {"smooth_terrain", &gpu::g_smooth_magnified, nullptr},  // F1 > Graphics > Terrain filtering
                 {"soft_shadows", &gpu::g_soft_shadows, nullptr},        // F1 > Graphics > Shadow edges
+                {"hud_style", nullptr, &mechassault::g_hud_style},  // F1 > Display: 0 original, 1 Remastered
                 {"unlock_campaign", &mechassault::g_unlock_campaign, nullptr},
                 {"any_mech", &mechassault::g_any_mech, nullptr},  // every 'Mech in Select 'Mech (src/game/any_mech.cpp)
                 // F1 > Cheats for player 1's 'Mech (src/game/cheats.cpp)

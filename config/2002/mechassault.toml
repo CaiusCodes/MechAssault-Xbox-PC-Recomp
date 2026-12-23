@@ -238,3 +238,50 @@ call = "MechAssaultTerrainPatchClamp"
 [[hook]]
 at = 0x60311
 call = "MechAssaultTerrainPatchSize"
+
+# The Remastered HUD (F1 > Display > HUD style; src/game/hud_remaster.cpp): the hooks of config/mechassault.toml, at
+# the same code here
+[[hook]]
+at = 0x8F070  # Image: draw
+call = "MechAssaultHudImage"
+on_true = "ret"
+
+[[hook]]
+at = 0xA8880  # Slider: draw
+call = "MechAssaultHudSlider"
+on_true = "ret"
+
+[[hook]]
+at = 0xAF4A0  # SpriteStat: draw
+call = "MechAssaultHudSprite"
+on_true = "ret"
+
+[[hook]]
+at = 0x8CF50  # Text: draw (StatText, the ammo count)
+call = "MechAssaultHudText"
+on_true = "ret"
+
+[[hook]]
+at = 0xB4760  # TargetingModeIndicator: draw
+call = "MechAssaultHudTargeting"
+on_true = "ret"
+
+[[hook]]
+at = 0xBE1ED  # Compass, Directicator, FlagDirecticator: draw, past the angle
+call = "MechAssaultHudCompass"
+on_true = 0xBE3AD
+
+[[hook]]
+at = 0xC02EB  # Radar: draw, each contact once its place is known
+call = "MechAssaultHudContact"
+on_true = 0xC0337
+
+[[hook]]
+at = 0xA4435  # PowerupIcon: draw, past its fade
+call = "MechAssaultHudSalvage"
+on_true = 0xA4535
+
+[[hook]]
+at = 0x198BA9  # the crosshair: draw, past its colour
+call = "MechAssaultHudCrosshair"
+on_true = 0x198BE5

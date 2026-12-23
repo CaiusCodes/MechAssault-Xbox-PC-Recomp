@@ -45,7 +45,7 @@ constexpr uint32_t kHeaderRing = 1u << 20;  // guest memory for header copies; a
 
 enum class WaitFor : uint8_t { ReadBack, Resource, Fence, Flush, Copy, Frame, Count };
 
-enum class Op : uint8_t { State, Draw, Clear, Copy, Present, Sync, RecordLate, Flush, Gamma, ClearReport, GetReport };
+enum class Op : uint8_t { State, Draw, Clear, Copy, Present, Sync, RecordLate, Flush, Gamma, ClearReport, GetReport, Shapes, Count };
 
 struct Cmd {
     Op op;
@@ -136,6 +136,28 @@ public:
         for (uint32_t tex : s.textures) Use(tex);
         for (uint32_t pal : s.palettes) Use(pal);
         for (const auto& st : s.streams) Use(st.vb);
+        Use(s.rt.header);
+        Use(s.zs.header);
+        Written(s.rt);
+        if (cur_->cmds.size() >= kBatchCommands) Submit();
+        g_perf_capture_ns += Ns(t);
+        g_title_record_ns += Ns(t);
+    }
+
+    // mechassault-recomp patch (gpu/shapes.h)
+    void Shapes(const State& s, const ShapeVertex* v, uint32_t count, const ShapeBox& box) override {
+        if (!v || !count) return;
+        auto t = Clock::now();
+        SendState(s);
+        Cmd c{Op::Shapes};
+        c.a = count;
+        std::vector<uint8_t>& bytes = shape_bytes_;
+        bytes.resize(sizeof(box) + size_t(count) * sizeof(ShapeVertex));
+        std::memcpy(bytes.data(), &box, sizeof(box));
+        std::memcpy(bytes.data() + sizeof(box), v, size_t(count) * sizeof(ShapeVertex));
+        c.data = Put(bytes.data(), bytes.size());
+        c.size = uint32_t(bytes.size());
+        cur_->cmds.push_back(c);
         Use(s.rt.header);
         Use(s.zs.header);
         Written(s.rt);
@@ -450,7 +472,7 @@ private:
             // logged with its time by command kind
             if (diag::Perf()) {
                 auto bt = Clock::now();
-                uint64_t op_ns[11] = {}, op_n[11] = {};
+                uint64_t op_ns[size_t(Op::Count)] = {}, op_n[size_t(Op::Count)] = {};
                 for (const Cmd& c : b->cmds) {
                     auto ct = Clock::now();
                     Execute(*b, c);
@@ -458,9 +480,9 @@ private:
                     op_n[size_t(c.op)]++;
                 }
                 if (uint64_t ns = Ns(bt); ns > 8000000) {
-                    static const char* names[] = {"state", "draw", "clear", "copy", "present", "sync", "late", "flush", "gamma", "clear report", "report"};
+                    static const char* names[size_t(Op::Count)] = {"state", "draw", "clear", "copy", "present", "sync", "late", "flush", "gamma", "clear report", "report", "shapes"};
                     std::string k;
-                    for (size_t i = 0; i < 11; i++)
+                    for (size_t i = 0; i < size_t(Op::Count); i++)
                         if (op_ns[i] > 500000) k += std::string(k.empty() ? "" : ", ") + names[i] + " " + std::to_string(op_n[i]) + " " + std::to_string(op_ns[i] / 100000 / 10.0).substr(0, 5) + " ms";
                     if (static int n = 0; n++ < 64) LOGR("render thread: batch %llu took %.2f ms, %zu commands: %s", (unsigned long long)b->id, ns / 1e6, b->cmds.size(), k.c_str());
                 }
@@ -509,6 +531,13 @@ private:
             case Op::Gamma: inner_->SetGamma(data); break;
             case Op::ClearReport: inner_->ClearReport(); break;
             case Op::GetReport: inner_->GetReport(c.a); break;
+            case Op::Count: break;
+            case Op::Shapes: {  // mechassault-recomp patch
+                ShapeBox box;
+                std::memcpy(&box, data, sizeof(box));
+                inner_->Shapes(state_, reinterpret_cast<const ShapeVertex*>(data + sizeof(box)), c.a, box);
+                break;
+            }
         }
     }
 
@@ -534,6 +563,7 @@ private:
     uint64_t ring_pos_ = 0;
     Batch* cur_ = nullptr;
     State sent_;  // the state as the render thread will have it
+    std::vector<uint8_t> shape_bytes_;  // mechassault-recomp patch: Shapes' box and vertices, put together
     std::unordered_map<uint32_t, uint64_t> last_use_;
     std::unordered_set<uint32_t> written_;  // surfaces drawn since their last read-back, by data address
     std::unordered_set<uint64_t> logged_;   // perf diagnostic: read-backs named once, by address and kind
