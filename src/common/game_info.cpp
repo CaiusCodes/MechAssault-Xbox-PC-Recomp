@@ -380,6 +380,10 @@ const app::GameInfo app::kGame = {
     .online_build = 1,  // raise with each release that fixes a network hole (online/signal MIN_BUILD)
     // the original 2002 release's own program in the package (issue #11; src/common/profile.cpp)
     .release_exe = mechassault::ReleaseProgram,
+#ifdef _WIN32
     .other_exes = {L"resources\\runtime\\2002\\MechAssault.exe"},
+#else
+    .other_exes = {L"resources/runtime/2002/MechAssault"},  // with its stand-in library in stub/ (make_linux_release.sh)
+#endif
     .release_note = mechassault::ReleaseNote,  // the installer warns that the 2002 release has no multiplayer
 };

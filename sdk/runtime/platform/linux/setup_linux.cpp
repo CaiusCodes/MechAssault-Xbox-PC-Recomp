@@ -183,7 +183,7 @@ std::string ReleaseNote(const gameimport::Check& check) {
 bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
     Ui ui;
     if (!ui.Open((app::GameName() + " setup").c_str())) return false;
-    fs::path here = app::ExeDir();
+    fs::path here = app::PackageDir();  // mechassault-recomp patch: the package folder
     std::vector<fs::path> found = gameimport::Candidates(here, profile);
     fs::path source = found.empty() ? fs::path() : found.front();
     gameimport::Check check;
@@ -239,8 +239,8 @@ bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
             if (ImGui::Button("Choose a disc image...")) SDL_ShowOpenFileDialog(OnPicked, &picked, ui.Window(), kIso, 1, here.c_str(), false);
             ImGui::Spacing();
             ImGui::Separator();
-            // mechassault-recomp patch (j, 2026-12-20): a release the Linux version cannot run (the original 2002
-            // release, which on Windows has its own program in the package) is named in plain words, and not installed
+            // mechassault-recomp patch (j, 2026-12-20): a release this version cannot run is named in plain words, and
+            // not installed (none since the 2002 release's program joined the Linux package, 2026-12-22)
             const std::string other_release = ReleaseNote(check);
             if (!source.empty()) {
                 ImGui::TextWrapped("%s", source.string().c_str());
@@ -251,6 +251,16 @@ bool RunSetup(const gameimport::Profile& profile, app::GameFiles&) {
                 } else if (check.ok) {
                     Dim(check.title_name + ", " + std::to_string(check.files) + " files, " + Size(check.bytes) +
                         (check.release_match ? "" : " (a copy this build accepts by its code)"));
+                    // mechassault-recomp patch (2026-12-22): a copy that plays but not in full (the original 2002
+                    // release, run by its own program in the package), as the Windows installer says
+                    if (const wchar_t* note = app::kGame.release_note && !check.xbe_code_sha1.empty()
+                                                  ? app::kGame.release_note(check.xbe_code_sha1) : nullptr) {
+                        std::string text;
+                        for (const wchar_t* c = note; *c; c++) text += char(*c < 0x80 ? *c : '?');
+                        ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.93f, 0.73f, 0.36f, 1.0f));
+                        ImGui::TextWrapped("%s", text.c_str());
+                        ImGui::PopStyleColor();
+                    }
                 } else {
                     ImGui::PushStyleColor(ImGuiCol_Text, kRedHover);
                     ImGui::TextWrapped("%s", check.problem.c_str());

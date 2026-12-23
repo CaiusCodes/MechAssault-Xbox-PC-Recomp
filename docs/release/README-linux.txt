@@ -15,8 +15,9 @@ First start
 2. Start ./MechAssault (double click it in the file manager, or run it in a terminal).
 3. The setup window asks for your game: a disc image made from your original disc (.iso), or the folder with the
    extracted game files (default.xbe and the .mgf files beside it). A copy beside this folder is found by itself.
-   MechAssault (USA) Rev 1 is the release this version supports (the original 2002 disc plays on Windows only for
-   now; the setup says so). Press Install once your copy checks out. Your own image or folder is only read, never
+   MechAssault (USA) Rev 1 is the release this version supports. The original 2002 disc, MechAssault (USA, Europe),
+   plays single player and Local split screen; LAN, downloadable content and any 'Mech in missions need Rev 1 (the
+   setup says so). Press Install once your copy checks out. Your own image or folder is only read, never
    changed. Without a desktop (Steam Deck Game Mode) import once from desktop mode, or run
    ./MechAssault --import /path/to/your/copy
    which imports, builds the game's code for your PC and exits; the next start goes straight into the game.
