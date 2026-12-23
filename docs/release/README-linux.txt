@@ -1,4 +1,4 @@
-MechAssault - native Linux version 0.8.3 (unofficial)
+MechAssault - native Linux version 0.8.4 (unofficial)
 ==========================================================
 
 This is a native Linux version of MechAssault (original Xbox, 2002), made by static recompilation. It runs without
@@ -42,7 +42,8 @@ anisotropic filtering (F1 > Graphics), optional AI textures (F1 > Textures > AI 
 
 Controls and camera, as on Windows: button icons that match your controller (Steam Deck, Xbox, PlayStation, Nintendo
 Switch or the original Xbox's) or the keyboard and mouse, stick dead zones, sensitivity and Invert Y in F1 > Controls;
-camera distance, height, shake and field of view in F1 > Camera; and multiplayer remembers your last 'Mech, skin and
+camera distance, height, shake, field of view and the first-person and over-the-shoulder views in F1 > Camera; the
+remastered HUD in F1 > Display > HUD style; and multiplayer remembers your last 'Mech, skin and
 hosting settings (F1 > Game).
 
 Not in this version yet: the problem report zip (send the logs folder).
