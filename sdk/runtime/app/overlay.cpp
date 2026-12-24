@@ -647,7 +647,7 @@ void DisplayPage(Settings& s, const Settings& before) {
             list.push_back({"Display " + std::to_string(m.number) + "  (" + std::to_string(m.width) + " x " +
                                 std::to_string(m.height) + (m.primary ? ", main)" : ")"),
                             m.device});
-        if (RowChoice<std::string>("Monitor", s.monitor, list, "Which display the game opens on.")) {
+        if (RowChoice<std::string>("Monitor", s.monitor, list, "Which display the game opens on. Moving the game window to another display picks it here too.")) {
             s.width = s.height = 0;
             s.refresh_hz = 0;
             new_monitor = true;
