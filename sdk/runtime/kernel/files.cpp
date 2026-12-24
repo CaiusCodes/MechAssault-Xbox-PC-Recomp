@@ -336,6 +336,10 @@ bool ContentHidden(const std::string& host) {
     return Upper(NameText(p)) == "$C" && Upper(NameText(p.parent_path().parent_path())) == "TDATA";
 }
 
+// mechassault-recomp patch: a file the game leaves out for now (app::GameInfo::file_hidden, e.g. the intro movie under
+// F1 > Game > Skip intro): opening it finds nothing, on the disc image as in a folder
+bool TitleHidden(const std::string& name) { return app::kGame.file_hidden && app::kGame.file_hidden(name); }
+
 // the disc image is read only: nothing on it is created, replaced or written
 uint32_t OpenOnDisc(const Disc::Entry* e, const std::string& name, uint32_t handle_out, uint32_t iosb, uint32_t disposition,
                     uint32_t options) {
@@ -389,6 +393,10 @@ KERNEL_EXPORT(190, NtCreateFile, 9) {
     uint32_t root;
     std::string name = ObjectName(attrs, &root);
     if (app::kGame.file_opened) app::kGame.file_opened(name);  // mechassault-recomp patch
+    if ((disposition == 1 || disposition == 4) && TitleHidden(name)) {  // mechassault-recomp patch
+        IoStatus(iosb, kObjectNameNotFound, 5);
+        return kObjectNameNotFound;
+    }
     Target t = Resolve(name, root);
     if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, disposition, options);
     const std::string& host = t.host;
@@ -506,6 +514,10 @@ KERNEL_EXPORT(202, NtOpenFile, 6) {
     uint32_t root;
     std::string name = ObjectName(attrs, &root);
     if (app::kGame.file_opened) app::kGame.file_opened(name);  // mechassault-recomp patch
+    if (TitleHidden(name)) {  // mechassault-recomp patch
+        IoStatus(iosb, kObjectNameNotFound, 5);
+        return kObjectNameNotFound;
+    }
     Target t = Resolve(name, root);
     if (t.disc) return OpenOnDisc(t.entry, name, handle_out, iosb, 1, options);
     const std::string& host = t.host;
@@ -831,6 +843,7 @@ KERNEL_EXPORT(207, NtQueryDirectoryFile, 10) {
 
 KERNEL_EXPORT(210, NtQueryFullAttributesFile, 2) {
     std::string name = ReadAnsiString(R32(a[0] + 4));
+    if (TitleHidden(name)) return kObjectNameNotFound;  // mechassault-recomp patch
     Target t = Resolve(name, R32(a[0]));
     std::error_code ec;
     if (t.disc ? !t.entry : t.host.empty() || !fs::exists(t.host, ec) || ContentHidden(t.host)) {

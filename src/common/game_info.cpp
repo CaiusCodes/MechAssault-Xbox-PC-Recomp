@@ -14,6 +14,7 @@
 #include <chrono>
 #include <cctype>
 #include <cstdlib>
+#include <cstring>
 #include <string>
 
 #include <imgui.h>
@@ -63,6 +64,7 @@ void UpdatePrompts();          // src/game/prompts.cpp
 void RecordPad(const input::Pad& pad);  // src/common/bug_state.cpp
 std::vector<std::string> BugState();
 void NetRate();  // src/common/net_rate.cpp
+bool g_skip_intro = false;  // settings.toml skip_intro: F1 > Game > Skip intro (FileHidden below)
 }
 
 namespace {
@@ -207,6 +209,10 @@ void GamePage() {
         app::Save();
     }
     app::Hint("Text and speech, from the next time the game starts.");
+    app::Row("Skip intro");
+    if (app::Toggle("##skipintro", mechassault::g_skip_intro)) app::Save();
+    app::Hint("The game starts at the title screen, without the intro movie and its sound. From the next time the "
+              "game starts.");
     app::Row("Remember 'Mech and skin");
     if (app::Toggle("##remembermech", mechassault::g_remember_mech)) app::Save();
     app::Hint("Multiplayer starts each profile with the 'Mech and skin it last chose, when the game being played "
@@ -292,6 +298,26 @@ void FileOpened(const std::string& path) {
     gpu::SetPipelineStage("z" + base);
 }
 
+// F1 > Game > Skip intro (j, 2026-12-24): the intro movie, which only the title screen's first stage (the "Title/Legal
+// Screen", vtable Rev 1 0x313630) plays as the game starts, is not on the disc for the game. That stage then finds no
+// movie and moves straight on to the title screen, as on the console without the file: the movie is never opened, so
+// none of its picture or sound plays, not even a first frame. Both discs (Movie\NTSC or Movie\PAL\MAIntro.bik,
+// the only place either uses it), Windows and Linux; a mission end's restart goes back to the menus without it anyway
+bool FileHidden(const std::string& path) {
+    if (!mechassault::g_skip_intro) return false;
+    std::string p = path;
+    for (char& c : p) c = c == '/' ? '\\' : char(std::tolower(static_cast<unsigned char>(c)));
+    auto ends = [&p](const char* tail) {
+        const size_t n = std::strlen(tail);
+        return p.size() >= n && p.compare(p.size() - n, n, tail) == 0;
+    };
+    if (!ends("\\movie\\ntsc\\maintro.bik") && !ends("\\movie\\pal\\maintro.bik")) return false;
+    static bool logged = false;
+    if (!logged) LOGR("skip intro: the intro movie is left out");
+    logged = true;
+    return true;
+}
+
 }  // namespace
 
 // what the runtime asks of the game; strings must be set, hooks may stay null
@@ -342,6 +368,7 @@ const app::GameInfo app::kGame = {
                 // F1 > Game (src/game/remember.cpp); the choices themselves are in remembered.toml
                 {"remember_mech", &mechassault::g_remember_mech, nullptr},
                 {"remember_hosting", &mechassault::g_remember_hosting, nullptr},
+                {"skip_intro", &mechassault::g_skip_intro, nullptr},  // F1 > Game > Skip intro, off by default
 
                 {"hud_style", nullptr, &mechassault::g_hud_style},  // F1 > Display: 0 original, 1 Remastered
                 {"unlock_campaign", &mechassault::g_unlock_campaign, nullptr},
@@ -400,4 +427,5 @@ const app::GameInfo app::kGame = {
     .other_exes = {L"resources/runtime/2002/MechAssault"},  // with its stand-in library in stub/ (make_linux_release.sh)
 #endif
     .release_note = mechassault::ReleaseNote,  // the installer warns that the 2002 release has no multiplayer
+    .file_hidden = FileHidden,  // F1 > Game > Skip intro: the intro movie
 };

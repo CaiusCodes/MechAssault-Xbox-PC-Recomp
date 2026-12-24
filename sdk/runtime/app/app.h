@@ -327,6 +327,10 @@ struct GameInfo {
     // mechassault-recomp patch (j, 2026-12-20): a word for the player on a release that plays but not in full (the
     // original 2002 one: no multiplayer), shown in the installer once the chosen copy checks out; null when none
     const wchar_t* (*release_note)(const std::string& xbe_code_sha1) = nullptr;
+    // mechassault-recomp patch (j, 2026-12-24): a file of the title's (its Xbox path) that is not there for it right
+    // now: opening it or asking for its attributes finds nothing (kernel/files.cpp), e.g. the intro movie that F1 >
+    // Game > Skip intro leaves out. Null: every file is there
+    bool (*file_hidden)(const std::string& path) = nullptr;
 };
 extern const GameInfo kGame;
 
