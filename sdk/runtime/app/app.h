@@ -112,6 +112,8 @@ int ReportCommand();
 // mechassault-recomp patch (from Breakdown): running under Wine (Proton on Linux and the Steam Deck)
 bool OnWine();
 void ApplyDisplay();  // any thread
+// mechassault-recomp patch (j, 2026-12-24): Alt+Enter, a window to fullscreen and back (settings.cpp); window thread
+void ToggleFullscreen();
 struct Mode {
     uint32_t width, height;
 };

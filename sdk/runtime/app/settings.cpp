@@ -162,6 +162,24 @@ void Save() {
     if (!f || ec) std::filesystem::remove(tmp, ec);
 }
 
+// mechassault-recomp patch (j, 2026-12-24): Alt+Enter. A window goes to the fullscreen mode it last left this run
+// (Borderless when it started windowed: it changes nothing on the display, as the setup's own fullscreen), and a
+// fullscreen mode (Fullscreen or Borderless) goes to the window. Kept in the settings like a pick in F1 > Display.
+void ToggleFullscreen() {
+    static DisplayMode last_full = DisplayMode::Borderless;
+    Settings& s = Get();
+    if (s.display_mode == DisplayMode::Windowed) {
+        s.display_mode = last_full;
+    } else {
+        last_full = s.display_mode;
+        s.display_mode = DisplayMode::Windowed;
+    }
+    LOGR("display: Alt+Enter, now %s", s.display_mode == DisplayMode::Windowed ? "windowed"
+                                       : s.display_mode == DisplayMode::Borderless ? "borderless" : "fullscreen");
+    Save();
+    ApplyDisplay();
+}
+
 void LogSettings() {
     std::ostringstream text;
     text << Table();
