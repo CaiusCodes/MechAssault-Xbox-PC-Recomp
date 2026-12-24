@@ -148,7 +148,7 @@ Press **F1** at any time for the settings. On a controller, hold **View** (Back)
 
 ## Updates
 
-Use **F1 > Check for updates**. Your game, saves and settings are kept. On Linux, this needs `curl` and `tar`, which SteamOS and most desktops include.
+Use **F1 > Check for updates**. Your game, saves and settings are kept. On Windows, setup opens once afterwards: click **Install** to get the game ready again, which takes about a minute. On Linux, this needs `curl` and `tar`, which SteamOS and most desktops include.
 
 **With the 2002 disc on Linux:** if you have v0.8.3 or older, download the [Linux version](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz) once and extract it over your folder. The old updater leaves out a file that disc needs.
 
