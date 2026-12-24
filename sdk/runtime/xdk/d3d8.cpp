@@ -455,6 +455,10 @@ using namespace d3d;
 
 // device
 
+// mechassault-recomp patch (issue #16): the title's lights, see PackLights
+static std::map<uint32_t, std::array<uint32_t, 26>> g_light_data;  // every light set, by its index
+static std::vector<uint32_t> g_light_order;                          // the enabled ones, the last enabled first
+
 HLE_STDCALL(Direct3D_CreateDevice, 6) {
     XDK_REQUIRE("d3d", XDK_DATA(D3D_Device), XDK_DATA(D3D_pDevice), XDK_DATA(D3D_DirtyFlags),
                 XDK_DATA(D3D_DeferredTextureState), XDK_DATA(D3D_RenderState), XDK_DATA(D3D_Streams),
@@ -471,6 +475,8 @@ HLE_STDCALL(Direct3D_CreateDevice, 6) {
     W32(kDevicePtr, kDevice);
     ScratchPush();
     g_state = gpu::State{};
+    g_light_data.clear();  // the device's own lists are gone with the memset above
+    g_light_order.clear();
     gpu::MarkAllSimple();
     gpu::g_simple_tracked = true;
     SetFrameBuffers("CreateDevice", a[4]);
@@ -1030,18 +1036,18 @@ HLE_STDCALL(D3DDevice_SetMaterial, 1) {
 // 8 light slots. MechAssault numbers its lights down from 63 (a level's moon or sun is 63), so a copy that kept only
 // indices 0-7 lost them all and lit every object by the ambient colour alone, about half as bright as the console
 namespace {
-std::map<uint32_t, std::array<uint32_t, 26>> g_light_data;  // every light set, by its index
-std::vector<uint32_t> g_light_order;                          // the enabled ones, in the order they were enabled
-
 // the enabled lights into the renderer's 8 slots; a panel scene (BeginPanelScene) has its own lights in g_state until
 // it ends, so the title's go into what it puts back
 void PackLights() {
     auto& lights = g_panel_scene ? g_panel_lights : g_state.lights;
     uint32_t& enable = g_panel_scene ? g_panel_light_enable : g_state.light_enable;
+    // the 8 enabled last, then by index: the order does not change their sum, and one that moved with every LightEnable
+    // would ask for another vertex shader each time (FixedKey::types is by slot)
+    std::vector<uint32_t> on(g_light_order.begin(), g_light_order.begin() + std::min(g_light_order.size(), lights.size()));
+    std::sort(on.rbegin(), on.rend());
     enable = 0;
     size_t slot = 0;
-    for (uint32_t i : g_light_order) {
-        if (slot >= lights.size()) break;
+    for (uint32_t i : on) {
         auto it = g_light_data.find(i);
         if (it == g_light_data.end()) continue;
         lights[slot] = it->second;
@@ -1062,9 +1068,10 @@ HLE_WRAP(D3DDevice_SetLight, 2) {
 HLE_WRAP(D3DDevice_LightEnable, 2) {
     uint32_t i = a[0], on = a[1];
     std::lock_guard<std::recursive_mutex> lock(g_lock);
-    auto it = std::find(g_light_order.begin(), g_light_order.end(), i);
-    if (on && it == g_light_order.end()) g_light_order.push_back(i);
-    if (!on && it != g_light_order.end()) g_light_order.erase(it);
+    // the XDK takes the light out of its list and, to enable it, puts it at the front, even one already on: with more
+    // than 8 enabled the console draws with the 8 enabled last
+    std::erase(g_light_order, i);
+    if (on) g_light_order.insert(g_light_order.begin(), i);
     PackLights();
 }
 
