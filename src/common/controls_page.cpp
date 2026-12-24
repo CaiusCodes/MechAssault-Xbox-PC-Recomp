@@ -8,7 +8,6 @@
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
-#include <tuple>
 
 #include "common/app_build.h"  // MECHASSAULT_APP
 #include "core/input.h"
@@ -31,9 +30,8 @@ void ShapeStick(uint32_t percent, float& x, float& y);
 extern uint32_t g_button_prompts, g_controller_icons;  // keyboard_pad.cpp
 extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
 extern uint32_t g_camera_distance, g_camera_height, g_camera_distance_2, g_camera_height_2, g_camera_shake;
-extern bool g_first_person, g_shoulder_view;  // src/game/first_person.cpp
-extern uint32_t g_view, g_view_2, g_first_person_sway;
-extern uint32_t g_shoulder_left, g_shoulder_left_2;  // src/game/camera_view.cpp
+extern uint32_t g_shoulder_left, g_shoulder_left_2, g_shoulder_distance, g_shoulder_distance_2;
+extern uint32_t g_view, g_view_2, g_first_person_sway;  // src/game/first_person.cpp
 
 namespace {
 
@@ -132,10 +130,14 @@ void ControlsLoaded(const void* table) {
     const toml::table& t = *static_cast<const toml::table*>(table);
     // one sensitivity until the second had its own: up and down keep turning as they did
     if (!t.contains("mouse_sensitivity_y")) g_mouse_sensitivity_y = g_mouse_sensitivity;
+    // one camera distance until the view over the shoulder had its own
+    if (!t.contains("shoulder_distance")) g_shoulder_distance = g_camera_distance;
+    if (!t.contains("shoulder_distance_2")) g_shoulder_distance_2 = g_camera_distance_2;
     g_left_deadzone = std::min(g_left_deadzone, 40u);
     g_right_deadzone = std::min(g_right_deadzone, 40u);
     for (uint32_t* v : {&g_stick_sensitivity_x, &g_stick_sensitivity_y}) *v = std::clamp(*v, 25u, 300u);
-    for (uint32_t* v : {&g_camera_distance, &g_camera_distance_2}) *v = std::clamp(*v, 50u, 200u);
+    for (uint32_t* v : {&g_camera_distance, &g_camera_distance_2, &g_shoulder_distance, &g_shoulder_distance_2})
+        *v = std::clamp(*v, 50u, 200u);
     for (uint32_t* v : {&g_camera_height, &g_camera_height_2}) *v = std::clamp(*v, 50u, 150u);
     g_camera_shake = std::min(g_camera_shake, 100u);
     for (uint32_t* v : {&g_view, &g_view_2}) *v = std::min(*v, 2u);
@@ -236,10 +238,6 @@ void CameraPage() {
     app::Row("Field of view");
     changed |= app::Slider("##fov", g_fov_percent, 80, 130, "%d%%");
     app::Hint("Of the game's own view, for every camera including cutscenes; 100% is the original.");
-    app::Row("Camera distance");
-    changed |= app::Slider("##distance", g_camera_distance, 50, 200, "%d%%");
-    app::Hint("How far behind your 'Mech the camera follows; 100% is the original. Aiming, walls and the field of view "
-              "work as before. Cutscenes and menus keep theirs.");
     app::Row("Camera height");
     changed |= app::Slider("##height", g_camera_height, 50, 150, "%d%%");
     app::Hint("How high above your 'Mech the camera looks from; 100% is the original.");
@@ -254,72 +252,48 @@ void CameraPage() {
     }
     app::Hint("How much explosions, heavy footsteps, landings and falling buildings shake the view; 100% is the "
               "original. Your 'Mech's own walk and the vibration are not changed.");
-    // turning a view on shows it, turning it off leaves it
     app::Heading("Views");
-    auto offer = [&](const char* id, bool& offered, uint32_t view) {
-        if (!app::Toggle(id, offered)) return;
-        changed = true;
-        if (offered) g_view = view;
-        else
-            for (uint32_t* v : {&g_view, &g_view_2})
-                if (*v == view) *v = 0;
-    };
-    app::Row("Over the shoulder");
-    offer("##shoulder", g_shoulder_view, 2);
-    app::Hint("Adds a view from close behind your 'Mech, beside its head. In play, V or D-pad up on a controller goes "
-              "through the views that are on; C, or D-pad left and right, picks the shoulder. Shots go where the "
-              "crosshair is.");
-    app::Row("First person");
-    offer("##firstperson", g_first_person, 1);
-    app::Hint("Adds the view from your 'Mech's cockpit window. In play, V or D-pad up on a controller goes through the "
-              "views that are on. Shots go where the crosshair is.");
-    // one player's view, of those on, and shoulder
-    auto views = [&](const char* id, uint32_t& view, const char* side_id, uint32_t& left, bool second) {
-        const char* names[3] = {"Original"};
-        uint32_t of[3] = {0};
-        int count = 1, pick = 0;
-        for (const auto& [on, v, name] : {std::tuple{g_shoulder_view, 2u, "Over the shoulder"}, {g_first_person, 1u, "First person"}}) {
-            if (!on) continue;
-            if (view == v) pick = count;
-            of[count] = v;
-            names[count++] = name;
-        }
-        ImGui::BeginDisabled(count == 1);
+    // one player's view, and how far behind the camera of that view is
+    auto view_rows = [&](const char* id, uint32_t& view, uint32_t& left, const char* distance_id, uint32_t& distance,
+                         uint32_t& shoulder_distance, bool second) {
+        static const char* const kViews[] = {"Original", "Right shoulder", "Left shoulder", "First person"};
+        int pick = view == 2 ? (left ? 2 : 1) : view == 1 ? 3 : 0;
         app::Row("View");
-        if (app::Pick(id, pick, names, count)) view = of[pick], changed = true;
-        app::Hint(second ? "Split screen: the second player's view. D-pad up on their controller changes it."
-                         : "Your view now. V and D-pad up change this same choice, and it is kept for the next game.");
-        ImGui::EndDisabled();
-        ImGui::BeginDisabled(!g_shoulder_view);
-        static const char* const kSides[] = {"Right", "Left"};
-        int side = int(std::min(left, 1u));
-        app::Row("Shoulder");
-        if (app::Pick(side_id, side, kSides, 2)) left = uint32_t(side), changed = true;
-        app::Hint("The side the over-the-shoulder view looks from.");
+        if (app::Pick(id, pick, kViews, 4)) {
+            view = pick == 0 ? 0 : pick == 3 ? 1 : 2;
+            if (view == 2) left = pick == 2;
+            changed = true;
+        }
+        app::Hint(second ? "Split screen: the second player's view. D-pad up on their controller changes it, left and "
+                           "right pick the shoulder."
+                         : "The shoulder views look from close behind your 'Mech, first person from its cockpit. In play, "
+                           "V or D-pad up changes the view; C or D-pad left and right picks the shoulder.");
+        ImGui::BeginDisabled(view == 1);
+        app::Row("Camera distance");
+        changed |= app::Slider(distance_id, view == 2 ? shoulder_distance : distance, 50, 200, "%d%%");
+        app::Hint("How far behind the 'Mech the camera follows, for the view picked above: the original and the shoulder "
+                  "views each keep their own. 100% is that view's normal distance.");
         ImGui::EndDisabled();
     };
-    views("view1", g_view, "side1", g_shoulder_left, false);
-    ImGui::BeginDisabled(!g_first_person);
+    view_rows("view1", g_view, g_shoulder_left, "##distance", g_camera_distance, g_shoulder_distance, false);
+    ImGui::BeginDisabled(g_view != 1 && g_view_2 != 1);
     app::Row("Walking sway");
     changed |= app::Slider("##sway", g_first_person_sway, 0, 100, "%d%%");
     app::Hint("How much the first-person view moves with your 'Mech's steps; 100% is the head's own movement, 0% holds it "
               "still.");
     ImGui::EndDisabled();
     app::Heading("Second player, split screen");
-    app::Row("Camera distance");
-    changed |= app::Slider("##distance2", g_camera_distance_2, 50, 200, "%d%%");
-    app::Hint("The second player's camera distance.");
+    view_rows("view2", g_view_2, g_shoulder_left_2, "##distance2", g_camera_distance_2, g_shoulder_distance_2, true);
     app::Row("Camera height");
     changed |= app::Slider("##height2", g_camera_height_2, 50, 150, "%d%%");
     app::Hint("The second player's camera height.");
-    views("view2", g_view_2, "side2", g_shoulder_left_2, true);
     app::Heading("");
     app::Row("Camera defaults");
     if (app::Button("##camreset", "Restore")) {
         g_fov_percent = g_camera_distance = g_camera_height = g_camera_distance_2 = g_camera_height_2 = 100;
         g_camera_shake = 100;
-        g_first_person = g_shoulder_view = false;
         g_view = g_view_2 = g_shoulder_left = g_shoulder_left_2 = 0;
+        g_shoulder_distance = g_shoulder_distance_2 = 100;
         g_first_person_sway = 50;
         changed = true;
     }
