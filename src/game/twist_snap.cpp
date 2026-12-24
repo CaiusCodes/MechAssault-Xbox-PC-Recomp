@@ -36,6 +36,7 @@ bool Env(const char* name, bool otherwise) {
 }
 
 float F(uint32_t at) { return std::bit_cast<float>(kernel::R32(at)); }
+void W(uint32_t at, float v) { kernel::W32(at, std::bit_cast<uint32_t>(v)); }
 
 float Wrap180(float a) {
     a = std::fmod(a, 360.0f);
@@ -63,12 +64,22 @@ void MechAssaultLegTurnDone(X86Context& ctx, uint8_t*) {
 }
 
 // The end of a leg turn (0xFF551, the 'Mech in esi, the turn's target in edx): the game puts the twist on the target
-// and hands what the twist had left to the legs (the body, 'Mech +0xA0) as a turn rate (+0x84 and +0xC8; at 240 fps
-// the rest times about 212) that the body turns through over the next frame. The legs come out turned more or less
-// than the twist was (the frame times differ, it seems), so the view turns by the difference, one frame, with no input (j 2026-12-07, F8 with the mouse still, W+A and W+D on a slope: 0.1 to 0.8
-// degrees at the end of each turn, 1.4 once, and 4 degrees over 12 s of them). With mouse aim the view is the
-// mouse's: for player 1's 'Mech the next poll (src/common/mouse_aim.cpp) gives the twist back what the end turned the
-// view. A controller keeps the game's. XBE_TURN_END_FIX=0 (tests) keeps the game's for both.
+// and hands what the twist had left to the legs (the body, 'Mech +0xA0) as a turn rate (+0x84 and +0xC8, the rest over
+// the frame's step plus the turn's own rate, +0x22C, 0 in every turn logged) that the body turns through over the next
+// frame. So for the frame in between the view (legs + twist) is off by the rest: the camera, placed from it, swings
+// round the 'Mech and back, 41 m behind it up to 2 m sideways (j 2026-12-24, keyboard and mouse: "jitter" pressing W+A
+// and W+D quickly, or W, A, S, D in turn; Mission 1, 100 fps, a scripted W/A/S/D run: 193 one-frame jumps of the camera
+// in 25 s, up to 1.9 m, at the end of each turn). The keys make many short turns at the full 720 degrees a second, so
+// the last step leaves up to a frame's worth (7.2 degrees at 100 fps); a stick swept round turns slower and leaves less.
+// The legs also come out turned more or less than the rest (the frame times differ), so the view kept a little of it
+// (j 2026-12-07, F8 with the mouse still, W+A and W+D on a slope: 0.1 to 0.8 degrees at the end of each turn, 1.4 once,
+// and 4 degrees over 12 s of them), and the game ran the end again on the following frames for what was left.
+// Now the legs take the rest at once (+0x74, degrees) and the handed rate goes back to the turn's own, so the view does
+// not move at all and the turn ends in one frame: the same run had no camera jump and the view stayed on -2.00 at every
+// poll. For every 'Mech, so a controller's view and split screen players' cameras keep still too; the legs end where
+// the game's way put them a frame later. XBE_SEAMLESS_TURN_END=0 (tests) keeps the game's way, and then, with mouse
+// aim, player 1's next poll (src/common/mouse_aim.cpp) gives the twist back what the end turned the view;
+// XBE_TURN_END_FIX=0 keeps the game's for both.
 namespace mechassault {
 uint32_t DirectLookMech();  // src/common/mouse_aim.cpp
 }
@@ -95,13 +106,19 @@ void MechAssaultTwistSnap(X86Context& ctx, uint8_t*) {
     if (!body) return;
     const float twist = F(mech + 0x2B0), target = std::bit_cast<float>(ctx.edx);
     const float rest = Wrap180(twist - target), legs = F(body + 0x74);
-    if (fix && mech == mechassault::DirectLookMech()) {
+    static const bool seam = Env("XBE_SEAMLESS_TURN_END", true);
+    const float handed = F(body + 0x84), base = F(mech + 0x22C);
+    if (seam && std::fabs(rest) <= 90.0f) {
+        W(body + 0x74, Wrap180(legs + rest));
+        W(body + 0x84, base);
+        W(body + 0xC8, base);
+    } else if (fix && mech == mechassault::DirectLookMech()) {
         g_end_view.store(legs + twist, std::memory_order_relaxed);
         g_end_mech.store(mech, std::memory_order_release);
     }
     if (!all && !(app::Get().diagnostics_log && std::fabs(rest) > 20.0f)) return;
     static int lines = 0;
     if (!all && ++lines > 100) return;
-    LOGR("twist: the leg turn ends with the twist %.2f set to %.2f (%.2f), legs %.2f (turning %.1f), 'Mech %08X", twist,
-         target, rest, legs, F(body + 0x84), mech);
+    LOGR("twist: the leg turn ends with the twist %.2f set to %.2f (%.2f), legs %.2f (turning %.1f, base %.1f), 'Mech %08X",
+         twist, target, rest, legs, handed, base, mech);
 }
