@@ -17,7 +17,12 @@
 
 #include "app/session.h"  // mechassault-recomp patch
 #else
+#include <cerrno>
+#include <string>
+#include <vector>
 #include <unistd.h>
+
+#include "platform/linux/linux_host.h"  // mechassault-recomp patch (issue #17): app::Args
 #endif
 #include "xbe/xbe.h"
 
@@ -218,7 +223,18 @@ void Relaunch(const char* exe) {
     ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
     std::string path = std::string(self, n > 0 ? size_t(n) : 0);
     path = path.substr(0, path.find_last_of('/') + 1) + exe;
-    execl(path.c_str(), path.c_str(), nullptr);
+    // mechassault-recomp patch (issue #17): the sockets are closed first, as on Windows: kept open through exec they
+    // hold the ports the new instance binds, and it freezes. The arguments (--instance) go along as on Windows;
+    // --relaunched is not added here, the LAN menu reads it (issue #18).
+    xnet::CloseSockets();
+    std::vector<std::string> args{path};
+    for (const std::string& a : app::Args()) args.push_back(a);
+    std::vector<char*> argv;
+    for (std::string& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    execv(path.c_str(), argv.data());
+    LOGE("relaunch: cannot start %s (%s)", path.c_str(), std::strerror(errno));
+    logx::Flush();
     std::_Exit(0);
 #endif
 }

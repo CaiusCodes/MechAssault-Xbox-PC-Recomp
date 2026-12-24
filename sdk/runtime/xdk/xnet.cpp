@@ -817,7 +817,15 @@ int SendOnce(SOCKET s, const uint8_t* data, int len, const sockaddr_in* to, uint
         return len;
     }
     const Bytes b = Through(data, len, d.sin_addr.s_addr);
-    return SendBoth(s, b.p, b.n, d);
+    const int n = SendBoth(s, b.p, b.n, d);
+    // mechassault-recomp patch (issue #17): a broadcast to 255.255.255.255 that cannot go out (Linux without a default
+    // route) counts as sent: the copies to the adapters' own broadcast addresses above did, and the title restarts
+    // itself after two searches it could not send
+    if (n < 0 && d.sin_addr.s_addr == INADDR_BROADCAST) {
+        LOG_FIRST(3, "xnet: broadcast to 255.255.255.255 not sent (%d), counted as sent", HostError());
+        return len;
+    }
+    return n;
 }
 
 int Send(uint32_t sock, SOCKET s, const uint8_t* data, int len, const sockaddr_in* to) {

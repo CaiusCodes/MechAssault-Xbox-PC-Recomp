@@ -83,5 +83,16 @@ inline void ws_opt(int& level, int& opt) {
         case 8: opt = SO_KEEPALIVE; break; case 0x1008: opt = SO_TYPE; break;
     }
 }
-inline int setsockopt(SOCKET s, int lv, int o, const char* v, int l) { ws_opt(lv, o); return ::setsockopt(s, lv, o, static_cast<const void*>(v), socklen_t(l)); }
+inline int setsockopt(SOCKET s, int lv, int o, const char* v, int l) {
+    ws_opt(lv, o);
+    // mechassault-recomp patch (issue #17): Winsock takes a value shorter than an int (the title turns SO_BROADCAST on
+    // with one byte); Linux refuses it, and then every broadcast on that socket. The value is widened to an int.
+    int wide = 0;
+    if (l > 0 && l < int(sizeof(wide))) {
+        __builtin_memcpy(&wide, v, size_t(l));
+        v = reinterpret_cast<const char*>(&wide);
+        l = int(sizeof(wide));
+    }
+    return ::setsockopt(s, lv, o, static_cast<const void*>(v), socklen_t(l));
+}
 inline int getsockopt(SOCKET s, int lv, int o, char* v, int* l) { ws_opt(lv, o); socklen_t n = socklen_t(*l); int r = ::getsockopt(s, lv, o, v, &n); *l = int(n); return r; }
