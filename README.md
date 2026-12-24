@@ -4,13 +4,13 @@
 
 <img src="docs/screenshots/main-menu.jpg" alt="MechAssault title screen in 16:9" width="100%">
 
-A native Windows and Linux PC port of **MechAssault** for the original Xbox, built using static recompilation.
+A native Windows and Linux port of **MechAssault** for the original Xbox, built with static recompilation.
 
-Widescreen, up to 4x the original resolution, **up to 240 FPS**, full keyboard and mouse controls.
+Widescreen, up to 4x the original resolution, **up to 240 FPS**, and full keyboard and mouse controls.
 
 ### [Download&nbsp;for&nbsp;Windows](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault.zip) &nbsp;·&nbsp; [Download&nbsp;for&nbsp;Linux](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz)
 
-<em>Requires your own copy of MechAssault for the original Xbox.<br>No original game files or assets are included.</em>
+<em>You need your own copy of MechAssault for the original Xbox.<br>No game files are included.</em>
 
 Free and open-source.
 
@@ -20,60 +20,60 @@ Free and open-source.
 
 ## New in v0.8.5
 
-- **New:** Alt+Enter switches between the window and fullscreen
-- **New:** F1 > Game > Skip intro starts the game at the title screen (off by default)
-- **Changed:** all four camera views are in one place, F1 > Camera > View, and V or D-pad up goes through them all; the shoulder views have a camera distance of their own
-- **Fixed:** a crash that could happen while the game started, mostly on its very first start
-- **Fixed:** the camera no longer jitters when you turn quickly with W, A, S and D
-- **Fixed:** in windowed mode, the title bar moves the window again during a mission instead of sending it to the bottom of the screen
-- **Fixed:** the game's restart at the end of a mission no longer looks like the game closing to the program that started it. RecompLauncher ended the play session there and could take the focus, in the movie after a mission. On Windows, Task Manager now shows two MechAssault programs: the game, and a small one that stays open until you quit
+- **Skip intro:** start at the title screen (F1 > Game, off by default)
+- **Alt+Enter:** switch between the window and fullscreen
+- **Simpler camera menu:** all four views are now in F1 > Camera > View, and the shoulder views have their own distance
+- **Fixed:** a crash that could happen at startup, mostly on the first launch
+- **Fixed:** camera jitter when turning quickly with W, A, S and D
+- **Fixed:** on Windows, dragging the window by its title bar during a mission
+- **Fixed:** on Windows, RecompLauncher ending your play session after a mission and taking the focus
 
-### v0.8.4
-
-- **New:** Grinder+, first-person and over-the-shoulder views, camera settings, a remastered HUD option, stick and button icon settings, a restart mission key, remembered 'Mech and hosting choices, and the original 2002 disc on Linux and the Steam Deck
-- **Fixed:** hollow or inside-out 3D 'Mechs in Select 'Mech ([#14](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/14))
-- **Fixed:** on a wide screen, the ammo number, weapon level bars, jump jet symbol and defence arc now stay with the weapon gauge at the screen's edge
-
-Details of every version are on the [Releases page](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases).
+Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases).
 
 ## Features
 
-### Graphics & Performance
+### Graphics
 
-- **Real widescreen:** 16:9, 21:9 or your screen's own shape and the HUD at the screen's edges
-- **Render scaling:** 2x, 3x or 4x the original resolution
-- **High frame rates:** 60 FPS by default or 120, 144, 165, 240 or uncapped at the game's normal speed
-- **Image quality:** FXAA or SMAA, FSR 1 upscaling, sharpening, anisotropic filtering (16x by default) and enhanced texture detail
-- **Softer look, same art:** soft edges on 'Mech shadows and smooth filtering of the stretched ground textures, each with an Original setting
-- **AI textures (optional, experimental):** F1 > Textures > AI 2x or AI 4x upscales the game's textures on your own PC from your own game files, and keeps them for next time
-- **Draw distance:** up to 3x the original with adjustable field of view and brightness
-- **Camera (F1 > Camera):** distance from 50% to 200% (the original and the shoulder view each keep their own), height and camera shake, each player in split-screen with their own; 100% is the original view
-- **First-person and over-the-shoulder views (F1 > Camera > View):** look from the 'Mech's head or over its shoulder, with aim that still lands where the crosshair is; V or D-pad up switches, C or D-pad left/right picks the shoulder; the original view is the default
-- **Remastered HUD (optional):** F1 > Display > HUD style redraws the weapon gauge, radar and crosshairs sharp at any resolution, in the original's places; the original HUD stays the default
-- **Display options:** fullscreen, borderless or windowed, V-Sync, FPS limit and FPS counter
+- **Widescreen:** 16:9, 21:9 or your screen's own shape, with the HUD at the screen's edges
+- **Resolution:** up to 4x the original
+- **Frame rate:** 60 FPS by default, or 120, 144, 165, 240 or uncapped, always at normal game speed
+- **Image quality:** FXAA or SMAA, FSR 1 upscaling, sharpening, 16x anisotropic filtering and enhanced texture detail
+- **Shadows and ground:** softer 'Mech shadows and smoother ground textures, each with an Original setting
+- **Draw distance:** up to 3x the original
+- **Display:** fullscreen, borderless or windowed, with V-Sync, brightness and an FPS counter
+- **Remastered HUD (optional):** the weapon gauge, radar and crosshairs redrawn sharp at any resolution
+- **AI textures (optional, experimental):** upscales the game's textures 2x or 4x on your own PC
 
-### Controls & Quality of Life
+### Camera
 
-- **Keyboard and mouse:** mouse look and aim, fully rebindable keys and mouse buttons, and mouse support in menus
-- **Button icons that match what you hold:** the original Xbox art, or Xbox, PlayStation, Nintendo Switch, Steam Deck or keyboard and mouse icons, picked automatically from what you used last or set in F1 > Controls
-- **3D 'Mechs in Select 'Mech:** the six 'Mechs that had no video walk on the spot in real time instead of a black panel
-- **Controller support:** any XInput or SDL controller, with the original console layout; separate dead zones and horizontal and vertical sensitivity for the sticks, with a live view of them; right stick up looks up (F1 > Controls > Invert Y to change it)
-- **Remembers your choices:** multiplayer starts with your last 'Mech and skin, and New Game with the settings you last hosted with
-- **Quick restart:** a key of your choice opens the pause menu's Restart Mission question
-- **Settings at any time:** press F1, and changes apply straight away
-- **Built-in updater** and **Exit Game** on the title menu
-- **Portable installation:** saves and settings stay in the game folder
+- **Four views:** original, right shoulder, left shoulder and first person. Shots always land on the crosshair
+- **Adjustable:** distance, height, field of view and camera shake
+- **Split-screen:** each player has their own camera
 
-### Multiplayer & Extras
+### Controls
+
+- **Keyboard and mouse:** mouse aim, mouse support in menus, and keys and buttons you can rebind
+- **Controllers:** any XInput or SDL controller, with the original console layout and adjustable dead zones, sensitivity and Invert Y
+- **Button icons:** Xbox, PlayStation, Nintendo Switch, Steam Deck, keyboard and mouse, or the original art. They match what you used last, or you can pick a set
+
+### Campaign & Extras
+
+- **3D 'Mech previews:** the six 'Mechs that had no video in Select 'Mech now walk in real time
+- **Cheats (campaign only):** unlock all missions, any 'Mech in missions, infinite health and ammo, and more
+- **Quick restart:** set a key to restart the mission
+- **Remembered choices:** multiplayer starts with your last 'Mech, skin and host settings
+- **Three languages:** English, French and German text and speech
+- **Downloadable content:** import the maps, 'Mechs and game types you downloaded on your own Xbox
+- **Portable:** saves and settings stay in the game folder
+
+### Multiplayer
 
 - **Split-screen:** two players on one PC, the second with a controller
-- **LAN / Virtual LAN** (the Xbox's System Link): over a home network, or online with a virtual LAN (Radmin VPN, ZeroTier, Hamachi: no settings needed; Tailscale with a join address) or direct address ([how to play online](docs/multiplayer.md)); 'Mechs update 20 times a second instead of 5
-- **A friendlier games list:** your profile is asked for once, each game shows its ping, X searches again at once, and the lobby shows how many players are in. Two players on one PC can join a LAN game together (second controller), and when the host quits a match everyone gets back into a lobby with the same settings. In the lobby, click your 'Mech or Skin to change it
-- **Grinder for up to 4 players:** the co-op mode against waves of enemy 'Mechs, now over LAN / Virtual LAN too
-- **Grinder+:** Grinder in numbered waves, alone or together, with a start wave, number of enemies, difficulty, respawns, repairs and bosses of your choice; it keeps your best wave (Rev 1 only)
-- **Cheats (F1 > Cheats):** unlock the whole campaign, any 'Mech in missions, infinite health and ammo, upgraded weapons, instant weapon charge and no weapon cooldown. Campaign only, never in multiplayer
-- **Three languages:** text and speech in English, Français and Deutsch
-- **Downloadable content:** import the multiplayer maps, 'Mechs and game types you downloaded on your own Xbox, from setup or F1 > Game (none is included)
+- **LAN / Virtual LAN** (the Xbox's System Link): play on a home network, or online with a virtual LAN such as Radmin VPN or ZeroTier. See [how to play online](docs/multiplayer.md)
+- **Smoother network play:** 'Mechs update 20 times a second instead of 5
+- **Better lobbies:** see each game's ping, join a LAN game with two players on one PC, and return to the lobby when the host quits a match
+- **Grinder:** co-op against waves of enemy 'Mechs for up to 4 players, now over LAN too
+- **Grinder+:** numbered waves with bosses, repairs and difficulty settings, alone or together. It keeps your best wave
 
 ## Screenshots
 
@@ -88,28 +88,35 @@ Details of every version are on the [Releases page](https://github.com/CaiusCode
   </tr>
 </table>
 
-## Download & Installation
+## Installation
 
-1. Download the [Windows](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault.zip) or [Linux](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz) release and extract the **MechAssault** folder anywhere you can write to (not Program Files).
+1. Download the [Windows](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault.zip) or [Linux](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz) version and extract the **MechAssault** folder anywhere except Program Files.
 2. Run `MechAssault.exe` on Windows or `MechAssault` on Linux.
-3. Select your copy of the game: a disc image (`.iso`) or a folder of extracted game files. A copy inside or next to the MechAssault folder is found automatically.
-4. Choose your options and click **Install** (all options are also in the in-game settings).
+3. Select your copy of the game: a disc image (`.iso`) or a folder of extracted game files. A copy in or next to the MechAssault folder is found automatically.
+4. Choose your options and click **Install**. You can change them later in the game.
 
-The first launch prepares the game for your PC. It takes a minute or two (a few minutes on a Steam Deck) and only happens once. Your original copy is never changed and isn't needed afterwards.
+The first launch prepares the game for your PC, which takes a minute or two (a few minutes on a Steam Deck). Your copy is never changed and isn't needed afterwards.
 
-**To reopen setup:** on Windows, start `MechAssault.exe --setup`. On Linux, setup only imports the game; to import a different copy, delete `resources/game` and launch again.
+**To import a different copy:** on Windows, run `MechAssault.exe --setup`. On Linux, delete `resources/game` and start the game again.
 
-Playing on a Steam Deck? See [Steam Deck setup](docs/steam-deck.md).
+On a Steam Deck, see [Steam Deck setup](docs/steam-deck.md).
 
-### System Requirements
+### Requirements
 
-- **Windows:** Windows 10 or 11 (64-bit) with a DirectX 12 compatible graphics card
-- **Linux:** 64-bit (x86-64) with Vulkan 1.3 drivers and glibc 2.39 or newer
-- Your own copy of **MechAssault (USA) Rev 1**, the 2003 reissue most copies are. Region-free and HDD-ready copies work. The original 2002 disc, MechAssault (USA, Europe), also plays the campaign and split screen, on Windows and Linux; LAN / Virtual LAN, Grinder+, downloadable content and any 'Mech in missions need Rev 1
+- **Windows:** 64-bit Windows 10 or 11 and a DirectX 12 graphics card
+- **Linux:** 64-bit (x86-64), Vulkan 1.3 drivers and glibc 2.39 or newer
+- **Your own copy of MechAssault:**
+
+| Copy | What you can play |
+|---|---|
+| **Rev 1** (USA, 2003), which most copies are | Everything |
+| **Original release** (USA, Europe, 2002) | Campaign and split-screen, without LAN / Virtual LAN, Grinder+, downloadable content or any 'Mech in missions |
+
+Region-free and HDD-ready copies work.
 
 ## Controls
 
-Press **F1** at any time to open the PC settings, or on a controller hold **View** (Back) and press **Menu** (Start). Keys, mouse buttons, sensitivity, dead zones and button icons are under **F1 → Controls**; controllers use the original console layout.
+Press **F1** at any time for the settings. On a controller, hold **View** (Back) and press **Menu** (Start). Changes apply straight away, and keys, mouse buttons and sticks are under **F1 > Controls**.
 
 <img src="docs/screenshots/settings.jpg" alt="The F1 settings menu" width="100%">
 
@@ -141,32 +148,33 @@ Press **F1** at any time to open the PC settings, or on a controller hold **View
 
 ## Updates
 
-Use **F1 → Check for updates**. The update installs in a click and keeps your game, saves and settings. On Linux it needs `curl` and `tar`, which SteamOS and most desktops include.
+Use **F1 > Check for updates**. Your game, saves and settings are kept. On Linux, this needs `curl` and `tar`, which SteamOS and most desktops include.
 
-**Using the 2002 disc on Linux?** The updater in v0.8.3 and older doesn't know about the 2002 disc's program and leaves it out. Download the [Linux release](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz) once and extract it over your folder. Rev 1 copies can update in the game as usual.
+**With the 2002 disc on Linux:** if you have v0.8.3 or older, download the [Linux version](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases/latest/download/MechAssault-linux.tar.gz) once and extract it over your folder. The old updater leaves out a file that disc needs.
 
 ## Known Limitations
 
 - Not every campaign mission has been played through on this version yet.
-- The Linux version has mostly been tested on the Steam Deck. A 2002 copy plays the campaign and Local split screen there too.
-- LAN / Virtual LAN only finds games hosted with the same version of this port.
-- LAN / Virtual LAN is the supported way to play together over a network. Online in the Multiplayer menu is greyed out and not part of this build.
-- Windows SmartScreen or your antivirus may warn about the unsigned executable; the release's `README.txt` explains how to allow it.
+- Linux has mostly been tested on the Steam Deck.
+- LAN / Virtual LAN needs the same version of this port on every PC.
+- **Online** in the Multiplayer menu is greyed out. Use LAN / Virtual LAN instead.
+- Windows SmartScreen or your antivirus may warn about the game because it isn't signed. The `README.txt` in the download explains how to allow it.
+- On Windows, Task Manager shows two MechAssault programs. This is normal: the small one waits for the game to close.
 
 ## Reporting Issues
 
-Press **F8** the moment a bug happens. It saves a screenshot and a note of where you were and what you were doing. Then close the game and:
+Press **F8** the moment a bug happens. It saves a screenshot and a note of where you were. Then close the game and make a ZIP:
 
-- **Windows:** after a crash, the game offers to save a problem report ZIP on your Desktop. To make one at any time, start `MechAssault.exe --save-report`.
+- **Windows:** run `MechAssault.exe --save-report`. After a crash, the game offers to do this for you.
 - **Linux:** zip the `resources/logs` folder.
 
-[Open a GitHub Issue](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues), describe what happened and attach the ZIP. Nothing is ever sent automatically.
+[Open a GitHub issue](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues), describe what happened and attach the ZIP. Nothing is ever sent automatically.
 
-Setup won't accept your copy, or something else isn't working? See [Troubleshooting](docs/troubleshooting.md).
+For problems with setup or anything else, see [Troubleshooting](docs/troubleshooting.md).
 
 ## Building from Source
 
-**Windows:** you'll need Visual Studio 2022 or later with the C++ workload, LLVM clang, CMake, Ninja and your own Rev 1 copy of the game. Put the game files in `game_files\MechAssault (USA) (En,Fr,De) (Rev 1)\`, then run:
+**Windows:** install Visual Studio 2022 or later with the C++ workload, LLVM clang, CMake and Ninja. Put the files of your own Rev 1 copy in `game_files\MechAssault (USA) (En,Fr,De) (Rev 1)\`, then run:
 
 ```
 scripts\b.bat cmake --preset release -B out/build/rev1 "-DXBE_ASSETS_DIR=%CD%/game_files/MechAssault (USA) (En,Fr,De) (Rev 1)" -DXBE_GENERATED_DIR=%CD%/generated-rev1
@@ -174,9 +182,9 @@ scripts\b.bat cmake --build out/build/rev1 -j 6
 release.bat rev1
 ```
 
-**Linux:** the native version builds with CMake and clang through `sdk/cmake/XbeRecompLinux.cmake`, which lists what it needs, and `tools/make_linux_release.sh` packages it. See the [Linux notes](docs/LINUX_PORT.md).
+**Linux:** build with CMake and clang through `sdk/cmake/XbeRecompLinux.cmake`, which lists what it needs, then package with `tools/make_linux_release.sh`. See the [Linux notes](docs/LINUX_PORT.md).
 
-Releases contain no game code: each player's PC builds it from their own copy on the first launch.
+Releases contain no game code. Each player's PC builds it from their own copy on the first launch.
 
 ## Development & Credits
 
