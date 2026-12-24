@@ -877,6 +877,18 @@ void NewGameFrame(uint32_t self) {
     online::KeepForRestart(kKeptType, std::to_string(BarrelChoice(self, 0x12C)));
     online::KeepForRestart(kKeptMission, std::to_string(BarrelChoice(self, 0x128)));
 }
+// the title menu is up (main_menu_exit.cpp): the player has left any LAN lobby, so the next restart (a campaign
+// mission's end) does not follow a LAN match. Without this the games list hosted or rejoined by itself after every
+// mission once a LAN lobby had been entered (issue #18). A LAN match's restart goes straight back to the games list,
+// never past the title menu, so the way back to the lobby keeps what it needs
+void ForgetLanLobby() {
+    if (online::KeptFromRestart(kLanRole).empty() && online::KeptFromRestart(kLanGame).empty()) return;
+    LOGI("online menu: the title menu: the LAN lobby (role '%s') is forgotten",
+         online::KeptFromRestart(kLanRole).c_str());
+    online::KeepForRestart(kLanRole, "");
+    online::KeepForRestart(kLanGame, "");
+    g_lan_rejoin = g_lan_join_now = false;
+}
 bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
     const uint32_t self = ctx.ecx;
     LogScreen(self);
