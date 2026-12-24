@@ -98,7 +98,7 @@ constexpr ControlInfo kInfo[kControls] = {
     {"look_left", "Rotate torso left"},
     {"look_right", "Rotate torso right"},
     {"restart_mission", "Restart mission (asks first)"},
-    {"switch_view", "Switch view (F1 > Camera, Views)"},
+    {"switch_view", "Switch view (F1 > Camera > View)"},
     {"switch_shoulder", "Other shoulder (over-the-shoulder view)"},
 };
 
@@ -134,7 +134,7 @@ constexpr uint8_t kDefaults[kControls][kSlots] = {
     {'J', 0},
     {'L', 0},
     {0, 0},  // restart mission: the player's to bind
-    {'V', 0},  // switch view: does nothing until F1 > Camera offers another view
+    {'V', 0},  // switch view: original, over the shoulder, first person
     {'C', 0},  // other shoulder: only in that view
 };
 

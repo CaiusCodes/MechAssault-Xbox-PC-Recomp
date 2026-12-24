@@ -49,8 +49,8 @@ Widescreen (16:9, 21:9 and wider): the game shows more at the sides, nothing str
 move out to the screen's edges, menus and movies stay 4:3 in the middle. F1 > Display > Aspect ratio can switch back
 to the Xbox's 4:3 picture.
 F1 > Display > HUD style switches between the original HUD and a remastered one, at any time.
-F1 > Camera > Views adds a first-person view from the 'Mech's head and an over-the-shoulder view (both off by
-default). V or D-pad up switches the view in play, C or D-pad left/right picks the shoulder.
+F1 > Camera > View picks the original view (the default), over the right or left shoulder, or first person from the
+'Mech's head. V or D-pad up switches the view in play, C or D-pad left/right picks the shoulder.
 
 Multiplayer
 -----------

@@ -40,6 +40,7 @@ namespace mechassault {
 // settings.toml, percent of the game's own; player 2's are the second split screen player's
 uint32_t g_camera_distance = 100, g_camera_height = 100;
 uint32_t g_camera_distance_2 = 100, g_camera_height_2 = 100;
+uint32_t g_shoulder_distance = 100, g_shoulder_distance_2 = 100;  // over the shoulder, of that view's own
 uint32_t g_camera_shake = 100;
 uint32_t g_shoulder_left = 0, g_shoulder_left_2 = 0;  // over the shoulder (first_person.cpp): 1 the left one
 void FirstPersonCamera(X86Context& ctx, uint32_t cam);  // first_person.cpp
@@ -101,8 +102,10 @@ void MechAssaultCameraBegin(X86Context& ctx, uint8_t*) {
     g_saved.camera = 0;
     const uint32_t cam = ctx.ecx;
     const bool second = kernel::R32(cam + 8) != kernel::R32(Current().pilot);
-    const float d = float(std::clamp(second ? g_camera_distance_2 : g_camera_distance, 50u, 200u)) / 100.0f;
-    const float h = float(std::clamp(second ? g_camera_height_2 : g_camera_height, 50u, 150u)) / 100.0f;
+    auto percent = [](uint32_t v, uint32_t most) { return float(std::clamp(v, 50u, most)) / 100.0f; };
+    const float d = percent(second ? g_camera_distance_2 : g_camera_distance, 200);
+    const float over_d = percent(second ? g_shoulder_distance_2 : g_shoulder_distance, 200);
+    const float h = percent(second ? g_camera_height_2 : g_camera_height, 150);
 
     Shoulder& s = g_shoulder[second];
     const uint32_t mech = ShoulderMech(cam, second);
@@ -126,12 +129,12 @@ void MechAssaultCameraBegin(X86Context& ctx, uint8_t*) {
     g_saved.look_up = kernel::R32(kLookUpDistance);
     g_saved.elevation = s.in > 0;
     const float own = ReadF(cam + kDistance);
-    auto blend = [&](uint32_t field, float to, float scale = 1.0f) {
-        const float from = ReadF(cam + field);
-        WriteF(cam + field, (from + (to - from) * Smooth(s.in)) * scale);
+    auto blend = [&](uint32_t field, float to, float scale = 1.0f) {  // scale: of the original's own
+        const float from = ReadF(cam + field) * scale;
+        WriteF(cam + field, from + (to - from) * Smooth(s.in));
     };
-    blend(kDistance, kBackLeast + s.tall * kBackTall, d);
-    blend(kFocusUp, s.tall * kUp, h);
+    blend(kDistance, (kBackLeast + s.tall * kBackTall) * over_d, d);
+    blend(kFocusUp, s.tall * kUp * h, h);
     if (s.in > 0) {
         blend(kFocusSide, (s.wide + kBeside) * std::sin(s.side * 1.5707963f));
         blend(kFocusAhead, 0);

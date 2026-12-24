@@ -1,7 +1,7 @@
-// The views besides the original (F1 > Camera, off by default), for each split screen player by itself: which one a
-// player looks from, and the first-person one, the camera at the 'Mech's head. V or a controller's D-pad up (nothing in
-// the game's own play) goes through the views that are on. The one over the shoulder is in src/game/camera_view.cpp; C
-// or D-pad left and right, unused in play as well, picks its shoulder.
+// The views (F1 > Camera > View; the original by default), for each split screen player by itself: which one a player
+// looks from, and the first-person one, the camera at the 'Mech's head. V or a controller's D-pad up (nothing in the
+// game's own play) goes through them. The one over the shoulder is in src/game/camera_view.cpp; C or D-pad left and
+// right, unused in play as well, picks its shoulder.
 //
 // First person stays the game's own MACameraThird (src/game/camera_view.cpp): its update (0xEE7E0) runs as always, with its
 // distance, walls and ground, and at its end the camera is put at the 'Mech's cockpit window, looking where the 'Mech
@@ -43,7 +43,6 @@
 #include "kernel/memory.h"
 
 namespace mechassault {
-bool g_first_person = false, g_shoulder_view = false;  // settings.toml first_person, shoulder_view: the view is offered
 uint32_t g_view = 0, g_view_2 = 0;  // view, view_2, each player's: 0 the original, 1 the cockpit, 2 over the shoulder
 uint32_t g_first_person_sway = 50;  // first_person_sway, percent
 extern uint32_t g_shoulder_left, g_shoulder_left_2;  // camera_view.cpp
@@ -158,7 +157,7 @@ uint32_t MechOf(uint32_t cam) {
 uint32_t ViewNow(bool second) {
     using namespace mechassault;
     const uint32_t view = second ? g_view_2 : g_view;
-    return (view == 1 && g_first_person) || (view == 2 && g_shoulder_view) ? view : 0;
+    return view <= 2 ? view : 0;
 }
 
 }  // namespace
@@ -246,8 +245,8 @@ void ViewMenuUp(uint32_t menu) {
 // the shoulder, the cockpit, nearer each time
 void SwitchView(int port) {
     const bool second = Since(g_moved[1]) < 1000 && port != g_first_pad;
-    if (!(g_first_person || g_shoulder_view) || !InPlay() || Since(g_moved[second]) > 200 || Since(g_menu_up) < 200) return;
-    const uint32_t from = ViewNow(second), next = from == 0 && g_shoulder_view ? 2 : from != 1 && g_first_person ? 1 : 0;
+    if (!InPlay() || Since(g_moved[second]) > 200 || Since(g_menu_up) < 200) return;
+    const uint32_t from = ViewNow(second), next = from == 0 ? 2 : from == 2 ? 1 : 0;
     (second ? g_view_2 : g_view) = next;
     LOGR("view: player %d looks from %s", second ? 2 : 1, next == 2 ? "the shoulder" : next == 1 ? "the head" : "behind");
 #ifdef MECHASSAULT_APP

@@ -11,10 +11,9 @@ game's behaviour except the last section's, which only fills in menus.
 | `camera_height`, `camera_height_2` | 100 (50 to 150) | Camera | `src/game/camera_view.cpp` |
 | `camera_shake` | 100 (0, 25, 50, 75, 100) | Camera | `src/game/camera_view.cpp` |
 | `fov_percent` | 100 | Camera (was Game) | `src/game/widescreen.cpp` |
-| `first_person` | false | Camera | `src/game/first_person.cpp` |
-| `shoulder_view` | false | Camera | `src/game/first_person.cpp` |
-| `view`, `view_2` | 0 original, 1 first person, 2 over the shoulder; the last two only when they are on | Camera | `src/game/first_person.cpp` |
-| `shoulder_left`, `shoulder_left_2` | 0 right, 1 left | Camera | `src/game/camera_view.cpp` |
+| `view`, `view_2` | 0 original, 1 first person, 2 over the shoulder | Camera | `src/game/first_person.cpp` |
+| `shoulder_left`, `shoulder_left_2` | 0 right, 1 left | Camera (in View) | `src/game/camera_view.cpp` |
+| `shoulder_distance`, `shoulder_distance_2` | 100 (50 to 200) | Camera (Camera distance in a shoulder view) | `src/game/camera_view.cpp` |
 | `first_person_sway` | 50 (0 to 100) | Camera | `src/game/first_person.cpp` |
 | `left_stick_deadzone`, `right_stick_deadzone` | 30 (0 to 40) | Controls | `src/game/stick_response.cpp` |
 | `stick_sensitivity_x`, `stick_sensitivity_y` | 100 (25 to 300) | Controls | `src/game/stick_response.cpp` |
@@ -28,8 +27,10 @@ game's behaviour except the last section's, which only fills in menus.
 | `[bindings] switch_view` | V | Controls | `src/common/keyboard_pad.cpp` |
 | `[bindings] switch_shoulder` | C | Controls | `src/common/keyboard_pad.cpp` |
 
-A settings file from an earlier version keeps working: `mouse_sensitivity_y` starts at the old `mouse_sensitivity`, and
-values out of range are brought into it (`ControlsLoaded`, `src/common/controls_page.cpp`).
+A settings file from an earlier version keeps working: `mouse_sensitivity_y` starts at the old `mouse_sensitivity` and
+`shoulder_distance` at the old `camera_distance`, which each did for both, and values out of range are brought into it
+(`ControlsLoaded`, `src/common/controls_page.cpp`). v0.8.4's `first_person` and `shoulder_view`, which turned the views
+on, are no longer read: `view` says it all.
 
 ## Camera
 
@@ -47,9 +48,9 @@ previews are other classes and never change. Each split-screen player has a came
 
 ## Views
 
-Two more views can be turned on in F1 > Camera, over the shoulder and first person. Both are off by default, and off
-means the original in everything. V, or D-pad up on a controller (which the game's play does not use), goes through the
-original view and those that are on at any time. Each split-screen player has their own, and the choice is kept.
+F1 > Camera > View picks where a player looks from: the original view (the default), over the right or left shoulder,
+or first person. V, or D-pad up on a controller (which the game's play does not use), goes through original, shoulder
+and first person at any time. Each split-screen player has their own, and the choice is kept.
 Cutscenes keep their cameras, and message boxes and the pause menu ignore the switch. A view is one player's picture
 only: nothing is sent to the other players of a LAN game, who can use any of them.
 
@@ -67,7 +68,7 @@ left and right (not used in play either), picks the shoulder.
 - The place comes from the size the game keeps for each 'Mech: half its width and 1.3 m to the side, 88% of its height
   up, 14 m and 55% of its height behind. So the crosshair is clear of an Elemental and of a Catapult's launchers alike.
 - Going from one view or shoulder to the other takes 0.3 s.
-- The camera distance and height settings work on this view too.
+- Camera distance is this view's own (`shoulder_distance`); the camera height setting works on it too.
 
 ### First person
 

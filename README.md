@@ -37,8 +37,8 @@ Details of every version are on the [Releases page](https://github.com/CaiusCode
 - **Softer look, same art:** soft edges on 'Mech shadows and smooth filtering of the stretched ground textures, each with an Original setting
 - **AI textures (optional, experimental):** F1 > Textures > AI 2x or AI 4x upscales the game's textures on your own PC from your own game files, and keeps them for next time
 - **Draw distance:** up to 3x the original with adjustable field of view and brightness
-- **Camera (F1 > Camera):** third-person distance from 50% to 200%, height and camera shake, each player in split-screen with their own; 100% is the original view
-- **First-person and over-the-shoulder views (F1 > Camera > Views):** look from the 'Mech's head or over its shoulder, with aim that still lands where the crosshair is; V or D-pad up switches, C or D-pad left/right picks the shoulder; off by default
+- **Camera (F1 > Camera):** distance from 50% to 200% (the original and the shoulder view each keep their own), height and camera shake, each player in split-screen with their own; 100% is the original view
+- **First-person and over-the-shoulder views (F1 > Camera > View):** look from the 'Mech's head or over its shoulder, with aim that still lands where the crosshair is; V or D-pad up switches, C or D-pad left/right picks the shoulder; the original view is the default
 - **Remastered HUD (optional):** F1 > Display > HUD style redraws the weapon gauge, radar and crosshairs sharp at any resolution, in the original's places; the original HUD stays the default
 - **Display options:** fullscreen, borderless or windowed, V-Sync, FPS limit and FPS counter
 
@@ -120,7 +120,7 @@ Press **F1** at any time to open the PC settings, or on a controller hold **View
 | Tab | Scoreboard |
 | T | Team chat |
 | M | Start menu |
-| V / C | Change view / other shoulder, when F1 > Camera has another view on |
+| V / C | Change view / other shoulder |
 | Arrow Keys | D-pad |
 | Enter / Backspace | Confirm / back in menus |
 | Esc | Pause |
