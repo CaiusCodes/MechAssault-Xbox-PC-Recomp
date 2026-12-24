@@ -21,6 +21,7 @@ Free and open-source.
 ## New in v0.8.5
 
 - **New:** Alt+Enter switches between the window and fullscreen
+- **New:** F1 > Game > Skip intro starts the game at the title screen (off by default)
 - **Changed:** all four camera views are in one place, F1 > Camera > View, and V or D-pad up goes through them all; the shoulder views have a camera distance of their own
 - **Fixed:** the camera no longer jitters when you turn quickly with W, A, S and D
 - **Fixed:** in windowed mode, the title bar moves the window again during a mission instead of sending it to the bottom of the screen
