@@ -49,8 +49,8 @@ previews are other classes and never change. Each split-screen player has a came
 ## Views
 
 F1 > Camera > View picks where a player looks from: the original view (the default), over the right or left shoulder,
-or first person. V, or D-pad up on a controller (which the game's play does not use), goes through original, shoulder
-and first person at any time. Each split-screen player has their own, and the choice is kept.
+or first person. V, or D-pad up on a controller (which the game's play does not use), goes through them in that
+order at any time. Each split-screen player has their own, and the choice is kept.
 Cutscenes keep their cameras, and message boxes and the pause menu ignore the switch. A view is one player's picture
 only: nothing is sent to the other players of a LAN game, who can use any of them.
 

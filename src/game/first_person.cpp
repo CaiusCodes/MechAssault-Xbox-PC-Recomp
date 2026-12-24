@@ -241,14 +241,17 @@ void ViewMenuUp(uint32_t menu) {
     if (menu && R32(menu) != kPlayMenu) g_menu_up = Clock::now();
 }
 
-// the view of the player on that port changed for the next one offered (the key, the D-pad), in play: the original, over
-// the shoulder, the cockpit, nearer each time
+// the view of the player on that port changed for the next one (the key, the D-pad), in play, in the order of F1's View
+// row: the original, over the right shoulder, over the left, the cockpit
 void SwitchView(int port) {
     const bool second = Since(g_moved[1]) < 1000 && port != g_first_pad;
     if (!InPlay() || Since(g_moved[second]) > 200 || Since(g_menu_up) < 200) return;
-    const uint32_t from = ViewNow(second), next = from == 0 ? 2 : from == 2 ? 1 : 0;
+    uint32_t& left = second ? g_shoulder_left_2 : g_shoulder_left;
+    const uint32_t from = ViewNow(second), next = from == 0 || (from == 2 && !left) ? 2 : from == 2 ? 1 : 0;
+    if (next == 2) left = from == 2;
     (second ? g_view_2 : g_view) = next;
-    LOGR("view: player %d looks from %s", second ? 2 : 1, next == 2 ? "the shoulder" : next == 1 ? "the head" : "behind");
+    LOGR("view: player %d looks from %s", second ? 2 : 1,
+         next == 1 ? "the head" : next == 0 ? "behind" : left ? "the left shoulder" : "the right shoulder");
 #ifdef MECHASSAULT_APP
     app::Save();
 #endif

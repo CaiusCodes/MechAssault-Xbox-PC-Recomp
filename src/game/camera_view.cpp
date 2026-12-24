@@ -115,6 +115,7 @@ void MechAssaultCameraBegin(X86Context& ctx, uint8_t*) {
     const float passed = std::chrono::duration<float>(now - s.at).count();
     if (s.camera != cam || passed > 0.5f) s = {cam, over, left};
     s.at = now;
+    if (s.in == 0) s.side = left;  // comes in at the side picked, not across from the last one
     s.in = Toward(s.in, over, passed / kBlend);
     s.side = Toward(s.side, left, 2 * passed / kBlend);
     if (mech) {
