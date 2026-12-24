@@ -141,6 +141,8 @@ void HostKey(int vk, bool repeat) {
         Save();
     }
     if (vk == 0x77) MarkBug();  // F8: a play tester marks a bug
+    // mechassault-recomp patch (j, 2026-12-24): Alt+Enter, the window to fullscreen and back
+    if (vk == 0x0D && (SDL_GetModState() & SDL_KMOD_ALT)) ToggleFullscreen();
 }
 
 // a Win32 message to the game's window hook (GameInfo::message), made of an SDL event

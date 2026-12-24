@@ -239,6 +239,15 @@ int TakeWheelSeen() {
 bool Down(int vk) {
     if (vk == kWheelUp) return WheelNow() > 0;
     if (vk == kWheelDown) return WheelNow() < 0;
+    // mechassault-recomp patch (j, 2026-12-24): Enter pressed with Alt switches fullscreen (main.cpp), so it presses
+    // nothing in the game until it is let go, even if Alt comes up first
+    if (vk == VK_RETURN) {
+        static bool eaten = false;
+        bool down = (GetAsyncKeyState(VK_RETURN) & 0x8000) != 0;
+        if (!down) eaten = false;
+        else if (GetAsyncKeyState(VK_MENU) & 0x8000) eaten = true;
+        return down && !eaten;
+    }
     return vk && (GetAsyncKeyState(vk) & 0x8000) != 0;
 }
 // in a menu the left and right mouse buttons are select and back, whatever they are bound to in play

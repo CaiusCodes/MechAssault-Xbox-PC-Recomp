@@ -318,6 +318,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
                 Save();
             }
             return 0;
+        // mechassault-recomp patch (j, 2026-12-24): Alt+Enter switches between the window and fullscreen (DXGI's own is
+        // off, d3d12.cpp); not on repeats. Its WM_SYSCHAR is taken too, or Windows beeps for a menu that isn't there.
+        case WM_SYSKEYDOWN:
+            if (wp == VK_RETURN && (lp & 0x20000000)) {
+                if (!(lp & 0x40000000)) ToggleFullscreen();
+                return 0;
+            }
+            break;
+        case WM_SYSCHAR:
+            if (wp == VK_RETURN) return 0;
+            break;
         case WM_ACTIVATE:
             if (LOWORD(wp) == WA_INACTIVE) {
                 // a changed display mode steps aside for the desktop, minimized, and comes back on return; not while

@@ -248,6 +248,19 @@ int16_t Deflection(Axis& a, const Response& r, float dt) {
 
 #ifdef _WIN32
 bool g_captured = false;
+// mechassault-recomp patch (from Breakdown 7a13ff3): the window is being moved or sized (title bar or border held):
+// the cursor is Windows' until it lets go
+bool g_moving = false;
+bool g_nc_down = false;  // a button went down on the title bar or a border and may not have come up yet
+
+// the cursor is over the window's client area (not its title bar or borders)
+bool CursorInClient(HWND hwnd) {
+    POINT p;
+    RECT r;
+    if (!GetCursorPos(&p) || !GetClientRect(hwnd, &r)) return false;
+    MapWindowPoints(hwnd, nullptr, reinterpret_cast<POINT*>(&r), 2);
+    return PtInRect(&r, p) != 0;
+}
 
 void Capture(HWND hwnd) {
     if (g_captured) return;
@@ -440,7 +453,14 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
     switch (msg) {
         case WM_INPUT: {
             // mechassault-recomp patch: the cursor is free in the game's menus too, to click their prompts
-            bool want = g_mouse_aim && !app::MenuOpen() && InPlay() && GetForegroundWindow() == hwnd && !IsIconic(hwnd);
+            // mechassault-recomp patch (from Breakdown 7a13ff3): not while the window is dragged or sized, and the cursor
+            // is only taken from inside the client area: taken mid drag, it was clipped into the window and Windows'
+            // move loop pulled the window down the screen after it (j). The button up after a title bar click that did
+            // not drag never comes as a message, so it is read from the button state.
+            if (g_nc_down && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000) && !(GetAsyncKeyState(VK_RBUTTON) & 0x8000))
+                g_nc_down = false;
+            bool want = g_mouse_aim && !app::MenuOpen() && InPlay() && GetForegroundWindow() == hwnd && !IsIconic(hwnd) &&
+                        !g_moving && !g_nc_down && (g_captured || CursorInClient(hwnd));
             if (!want) {
                 Release();
                 break;
@@ -460,6 +480,19 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
         case WM_ACTIVATE:
             if (LOWORD(wp) == WA_INACTIVE) Release();
             break;
+        case WM_NCLBUTTONDOWN:
+        case WM_NCRBUTTONDOWN:
+            g_nc_down = true;
+            Release();
+            break;
+        case WM_ENTERSIZEMOVE:
+            g_moving = true;
+            Release();
+            break;
+        case WM_EXITSIZEMOVE:
+            g_moving = false;
+            g_nc_down = false;
+            break;
         case WM_KEYDOWN:
             if (wp == VK_F1) Release();  // the settings menu opens: the cursor is the menu's
             if (wp == VK_DELETE && !app::MenuOpen()) OnChar(0x7F);  // typing a pass code: Delete (keyboard_pad.cpp)
@@ -476,7 +509,7 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
             break;
         case WM_SIZE:
         case WM_MOVE:
-            if (g_captured) {
+            if (g_captured && !g_moving) {  // never mid drag: the clip would pull the window after the cursor
                 Release();
                 Capture(hwnd);
             }
