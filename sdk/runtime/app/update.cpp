@@ -23,6 +23,7 @@
 #include <vector>
 
 #include "app/app.h"
+#include "app/session.h"
 #include "app/update.h"
 #include "core/log.h"
 
@@ -308,6 +309,7 @@ bool DoInstall(std::string& error) {
 bool Restart() {
     Save();
     std::wstring line = L"\"" + ExePath().wstring() + L"\" --setup --updated=" + std::to_wstring(GetCurrentProcessId());
+    if (Hosted()) line += L" --session-child";  // mechassault-recomp patch: the waiter follows it too (app/session.h)
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, DETACHED_PROCESS, nullptr,
@@ -399,6 +401,7 @@ void Install() {
 
 void Cleanup() {
     std::error_code ec;
+    int tries = 20;
     if (const wchar_t* p = std::wcsstr(GetCommandLineW(), L"--updated=")) {
         DWORD pid = DWORD(std::wcstoul(p + 10, nullptr, 10));
         if (HANDLE h = OpenProcess(SYNCHRONIZE, FALSE, pid)) {
@@ -406,6 +409,9 @@ void Cleanup() {
             CloseHandle(h);
         }
         LOGR("update: started after an update");
+        // mechassault-recomp patch: the old program is still the session's waiter (app/session.h) and can't be removed
+        // before it ends: the next start does it
+        if (Hosted()) tries = 1;
     }
     fs::path old = ExePath().parent_path() / (std::wstring(kGame.name) + L".old.exe");
     for (const std::wstring& rel : kGame.other_exes) {  // mechassault-recomp patch: the other releases' programs'
@@ -416,11 +422,12 @@ void Cleanup() {
         }
     }
     if (fs::exists(old, ec)) {
-        for (int i = 0; i < 20 && fs::exists(old, ec); i++) {
+        for (int i = 0; i < tries && fs::exists(old, ec); i++) {
             fs::remove(old, ec);
-            if (fs::exists(old, ec)) Sleep(250);
+            if (fs::exists(old, ec) && i + 1 < tries) Sleep(250);
         }
-        LOGR("update: %s %s", old.filename().string().c_str(), fs::exists(old, ec) ? "could not be removed" : "removed");
+        LOGR("update: %s %s", old.filename().string().c_str(),
+             !fs::exists(old, ec) ? "removed" : tries == 1 ? "is in use, the next start removes it" : "could not be removed");
     }
     if (Paths().portable && fs::exists(UpdateDir(), ec)) {
         fs::remove_all(UpdateDir(), ec);

@@ -58,7 +58,7 @@ function(add_xbe_image target xbe config partitions game_dir)
     # the runtime without its Windows host
     set(runtime ${XBE_RUNTIME_SOURCES})
     list(FILTER runtime EXCLUDE REGEX
-         "/runtime/app/(main|setup|splash|handover|update|game_code|vblank|report|system_info)\\.cpp$|/audio/xaudio2\\.cpp$")
+         "/runtime/app/(main|setup|splash|handover|session|update|game_code|vblank|report|system_info)\\.cpp$|/audio/xaudio2\\.cpp$")
     file(GLOB platform CONFIGURE_DEPENDS ${XBE_SDK_DIR}/runtime/platform/linux/*.cpp)
     list(FILTER platform EXCLUDE REGEX "/hlsl_vkd3d\\.cpp$")
     # WineHQ vkd3d's headers only where its compiler is called: they share names with vkd3d-proton's

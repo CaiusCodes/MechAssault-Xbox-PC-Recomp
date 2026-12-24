@@ -146,11 +146,6 @@ std::filesystem::path ReleaseExe(const std::vector<uint8_t>& xbe);
 // program replaces this process (exec, same process id), so it returns only when that failed (-1)
 int HandOver(const std::filesystem::path& exe, const wchar_t* extra = L"");
 bool HandedOver();  // started by HandOver
-// mechassault-recomp patch: a launcher (RecompLauncher) takes the end of the program it started for the end of play,
-// and leaving a mission restarts the game as a new process (kernel::Relaunch), so this program stays as a small
-// waiter: it runs the game as its own child, with --session-child, and returns only once that child and every
-// program started from it have ended, with the game's exit code. False, with nothing started, when it can't
-bool HostSession(int* code);
 // breakdown-recomp patch: where things go. A release with a resources folder beside the exe keeps everything under
 // it (portable layout); otherwise the development layout: settings, logs, hdd and the game DLL beside the exe and the
 // game in an assets folder found upwards.

@@ -44,6 +44,11 @@ window in `XBE_PREVIOUS_WINDOW`, which the new one inherits). `scripts/relaunch_
 such relaunches and logs every change of the game windows, the focus and the taskbar's events; with
 `scripts/pad_quit_mission1.txt` then `scripts/pad_quit_again.txt` it quits Mission 1 again and again.
 
+On Windows the program you start is a small waiter (`sdk/runtime/app/session.cpp`): it runs the game as its child with
+`--session-child` and returns when the last of the game's programs has ended, with the last exit code other than 0. So
+a direct start shows two processes. `MechAssault.exe --session-child` runs the game without the waiter; a debugger and
+Wine do too. The game's output (stdout and stderr) goes on through each relaunch.
+
 ## Updates
 
 The F1 menu's "Check for updates" asks GitHub for the latest release of `CaiusCodes/MechAssault-Xbox-PC-Recomp`

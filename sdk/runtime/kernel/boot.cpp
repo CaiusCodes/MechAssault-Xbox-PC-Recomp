@@ -14,6 +14,8 @@
 #define WIN32_LEAN_AND_MEAN
 #endif
 #include <windows.h>
+
+#include "app/session.h"  // mechassault-recomp patch
 #else
 #include <unistd.h>
 #endif
@@ -190,7 +192,9 @@ void Relaunch(const char* exe) {
     app::PassWindow();  // mechassault-recomp patch: the new instance opens its window in this one's place
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
-    if (CreateProcessW(path.c_str(), line.data(), nullptr, nullptr, FALSE, CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
+    int code = 0;
+    // mechassault-recomp patch: with this one's output, which a launcher may be reading
+    if (app::StartWithOutput(path, line, CREATE_SUSPENDED, si, pi)) {
         // this window stays up until the new instance shows its first frames (HandoverEvent), so no gap shows
         HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, HandoverEvent(pi.dwProcessId).c_str());
         AllowSetForegroundWindow(pi.dwProcessId);
@@ -198,14 +202,17 @@ void Relaunch(const char* exe) {
         ResumeThread(pi.hThread);
         HANDLE wait[] = {ready, pi.hProcess};
         // mechassault-recomp patch: its window is up under this one, which has the focus to give it if anything does
-        if (ready && WaitForMultipleObjects(2, wait, FALSE, 15000) == WAIT_OBJECT_0) app::GiveForeground(pi.dwProcessId);
+        DWORD woke = ready ? WaitForMultipleObjects(2, wait, FALSE, 15000) : WAIT_FAILED;
+        if (woke == WAIT_OBJECT_0) app::GiveForeground(pi.dwProcessId);
+        // mechassault-recomp patch: ended before its first frames: its exit code is this one's (app/session.h)
+        if (DWORD c = 0; woke == WAIT_OBJECT_0 + 1 && GetExitCodeProcess(pi.hProcess, &c)) code = int(c);
         if (ready) ::CloseHandle(ready);
         ::CloseHandle(pi.hThread);
         ::CloseHandle(pi.hProcess);
     } else {
         LOGE("relaunch: cannot start %s.exe (%lu)", exe, GetLastError());
     }
-    std::_Exit(0);
+    std::_Exit(code);
 #else
     char self[4096] = {};
     ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
