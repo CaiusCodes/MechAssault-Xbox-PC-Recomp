@@ -3687,9 +3687,13 @@ void D3D12Backend::KeyDepthStencil(const State& s, const Assembled& a, PsoKey& k
     // mechassault-recomp patch: twice the slope per console pixel, like the title's own polygon offset
     // (HostSlopeScale): D3D12's slope is per target pixel, so at 4K an upscaled target's smaller pixels left a fifth of
     // it and the patches came back on terrain (a player's report on v0.8.1: blocky light and shadow on a rainy canyon)
+    // mechassault-recomp patch: a fixed-function pass runs our own matrices, like the fixed-function surface under it, so
+    // it needs less: at twice the slope a dark see-through layer just under a shed's roof was drawn on top of the roof
+    // (the start of Mission 6B, issue #16)
     if (k.zen && !k.zwrite && (k.zfunc == 0x203 || k.zfunc == 0x202) && !k.zslope) {
+        bool program = (s.vs_handle & 1) && s.vs && !s.vs->program.empty();
         k.zbias = 64;
-        k.zslope = 2.0f * (bound_ds_ && bound_ds_->gw ? float(bound_ds_->w) / bound_ds_->gw : 1.0f);
+        k.zslope = (program ? 2.0f : 0.5f) * (bound_ds_ && bound_ds_->gw ? float(bound_ds_->w) / bound_ds_->gw : 1.0f);
     }
 }
 
