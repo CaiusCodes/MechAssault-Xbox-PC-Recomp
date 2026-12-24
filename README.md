@@ -18,7 +18,15 @@ Free and open-source.
 
 </div>
 
-## New in v0.8.4
+## New in v0.8.5
+
+- **New:** Alt+Enter switches between the window and fullscreen
+- **Changed:** all four camera views are in one place, F1 > Camera > View, and V or D-pad up goes through them all; the shoulder views have a camera distance of their own
+- **Fixed:** the camera no longer jitters when you turn quickly with W, A, S and D
+- **Fixed:** in windowed mode, the title bar moves the window again during a mission instead of sending it to the bottom of the screen
+- **Fixed:** the game's restart at the end of a mission no longer looks like the game closing to the program that started it. RecompLauncher ended the play session there and could take the focus, in the movie after a mission. On Windows, Task Manager now shows two MechAssault programs: the game, and a small one that stays open until you quit
+
+### v0.8.4
 
 - **New:** Grinder+, first-person and over-the-shoulder views, camera settings, a remastered HUD option, stick and button icon settings, a restart mission key, remembered 'Mech and hosting choices, and the original 2002 disc on Linux and the Steam Deck
 - **Fixed:** hollow or inside-out 3D 'Mechs in Select 'Mech ([#14](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/14))
@@ -125,6 +133,7 @@ Press **F1** at any time to open the PC settings, or on a controller hold **View
 | Enter / Backspace | Confirm / back in menus |
 | Esc | Pause |
 | F1 / F2 / F8 | Settings / FPS counter / mark a bug |
+| Alt + Enter | Window / fullscreen |
 
 </details>
 

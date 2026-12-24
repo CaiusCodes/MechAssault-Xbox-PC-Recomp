@@ -1,4 +1,4 @@
-MechAssault - native PC version 0.8.4 (unofficial, work in progress)
+MechAssault - native PC version 0.8.5 (unofficial, work in progress)
 ==================================================================
 
 This is a native Windows version of MechAssault (original Xbox, 2002), made by static recompilation.
@@ -48,6 +48,7 @@ Every setting applies at once, without a restart.
 Widescreen (16:9, 21:9 and wider): the game shows more at the sides, nothing stretched or missing; the radar and weapon gauges
 move out to the screen's edges, menus and movies stay 4:3 in the middle. F1 > Display > Aspect ratio can switch back
 to the Xbox's 4:3 picture.
+Alt+Enter switches between the window and fullscreen (F1 > Display > Window mode has every choice).
 F1 > Display > HUD style switches between the original HUD and a remastered one, at any time.
 F1 > Camera > View picks the original view (the default), over the right or left shoulder, or first person from the
 'Mech's head. V or D-pad up switches the view in play, C or D-pad left/right picks the shoulder.
