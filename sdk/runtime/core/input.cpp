@@ -326,8 +326,11 @@ Pad Poll(int port) {
         }
     }
     if (app::kGame.pad) app::kGame.pad(port, p);
-    if (port == 0) ApplyTaps(p);
     HoldBackFromBeforeRestart(port, p);
+    // the game's own taps after the hold-back, which is for a player's press from before the restart: a LAN host's New
+    // Game picked again after a match often needs only its A, which came in the hold-back's first 2.5 s and was lost,
+    // leaving the host on New Game instead of back in its lobby (found testing issue #18)
+    if (port == 0) ApplyTaps(p);
     // breakdown-recomp patch: the PC settings menu has the controls; the pad stays connected, idle. Once it closes,
     // the buttons that were held for it (B, Start, Enter) stay away from the game until they are let go.
     bool open = app::MenuOpen();

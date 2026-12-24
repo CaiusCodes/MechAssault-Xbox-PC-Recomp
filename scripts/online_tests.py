@@ -1381,7 +1381,9 @@ def lanrematch(args, run):
         host.press("y")
         host.wait_screen(NEW_GAME, 15)
         time.sleep(0.5)
-        for key in ("right", "down", "right", "right"):
+        # --defaults: New Game as it comes up (the choices hosted last), so after the match its only press is A, made in
+        # the restart's first moments
+        for key in () if args.defaults else ("right", "down", "right", "right"):
             host.press(key)
             time.sleep(0.4)
         host.press("a")
@@ -1414,7 +1416,13 @@ def lanrematch(args, run):
                 join.press("a", after=1.0)  # the game's own "the host left" box, if still up
             t = time.time()
             kept = (m.group(1), m.group(2))
-            host.wait_screen(STAGING, 30)
+            try:
+                host.wait_screen(STAGING, 30)
+            except Timeout:
+                run.shot(host, f"lanre{i}_host_stuck")
+                time.sleep(30)
+                run.shot(host, f"lanre{i}_host_stuck_60s")
+                raise
             run.shot(join, f"lanre{i}_join_waiting")
             join.wait(r"the LAN host's game is listed again: joining it", 60)
             join.wait_screen(STAGING, 30)
@@ -1448,6 +1456,7 @@ def main():
     ap.add_argument("--keep", action="store_true")
     ap.add_argument("--crash", action="store_true", help="migrate: the host's game is killed rather than leaving")
     ap.add_argument("--keep-going", action="store_true")
+    ap.add_argument("--defaults", action="store_true", help="lanrematch: host New Game as it comes up")
     args = ap.parse_args()
     run = Run(args.out)
     try:
