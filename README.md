@@ -23,6 +23,7 @@ Free and open-source.
 - **New:** Alt+Enter switches between the window and fullscreen
 - **New:** F1 > Game > Skip intro starts the game at the title screen (off by default)
 - **Changed:** all four camera views are in one place, F1 > Camera > View, and V or D-pad up goes through them all; the shoulder views have a camera distance of their own
+- **Fixed:** a crash that could happen while the game started, mostly on its very first start
 - **Fixed:** the camera no longer jitters when you turn quickly with W, A, S and D
 - **Fixed:** in windowed mode, the title bar moves the window again during a mission instead of sending it to the bottom of the screen
 - **Fixed:** the game's restart at the end of a mission no longer looks like the game closing to the program that started it. RecompLauncher ended the play session there and could take the focus, in the movie after a mission. On Windows, Task Manager now shows two MechAssault programs: the game, and a small one that stays open until you quit

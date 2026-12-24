@@ -591,3 +591,18 @@ on_true = 0xA9E45
 at = 0x1B28D9  # the crosshair: draw, past its colour
 call = "MechAssaultHudCrosshair"
 on_true = 0x1B2915
+
+# The game's own allocator and its two frees use the process heap without its lock, which malloc and free on other
+# threads take: a crash as the game starts. They take it too now (src/game/heap_lock.cpp): the calls to
+# RtlAllocateHeap and HeapFree, the flags at [esp+4]
+[[hook]]
+at = 0x1F820
+call = "MechAssaultHeapLock"
+
+[[hook]]
+at = 0x1FB28
+call = "MechAssaultHeapLock"
+
+[[hook]]
+at = 0x1FEBC
+call = "MechAssaultHeapLock"
