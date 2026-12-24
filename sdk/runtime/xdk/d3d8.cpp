@@ -419,7 +419,7 @@ void BeginPanelScene(const PanelLight* lights, int count, uint32_t ambient) {
     g_panel_light_enable = g_state.light_enable;
     g_panel_ambient = g_state.rs[gpu::kRsAmbient];
     g_panel_scene = true;
-    // the title lights its scenes in its vertex programs, or not at all here: the fixed function's lights are free
+    // the panel lights the model alone: the title's own lights (PackLights) come back at the end
     if (lights && count > 0) {
         g_state.light_enable = 0;
         for (int i = 0; i < count && i < 8; i++) {
@@ -1025,20 +1025,47 @@ HLE_STDCALL(D3DDevice_SetMaterial, 1) {
     return 0;
 }
 
-// the XDK keeps its own light lists, the renderer gets a copy
-HLE_WRAP(D3DDevice_SetLight, 2) {
-    uint32_t i = a[0], l = a[1];
-    if (i < 8 && l) {
-        std::lock_guard<std::recursive_mutex> lock(g_lock);
-        std::memcpy(g_state.lights[i].data(), HostPtr(l), 26 * 4);
+// the XDK keeps its own light lists, the renderer gets a copy. mechassault-recomp patch (issue #16): a light's index is
+// any number, not a hardware slot: the XDK keeps every light set and gives the enabled ones (8 at most) the console's
+// 8 light slots. MechAssault numbers its lights down from 63 (a level's moon or sun is 63), so a copy that kept only
+// indices 0-7 lost them all and lit every object by the ambient colour alone, about half as bright as the console
+namespace {
+std::map<uint32_t, std::array<uint32_t, 26>> g_light_data;  // every light set, by its index
+std::vector<uint32_t> g_light_order;                          // the enabled ones, in the order they were enabled
+
+// the enabled lights into the renderer's 8 slots; a panel scene (BeginPanelScene) has its own lights in g_state until
+// it ends, so the title's go into what it puts back
+void PackLights() {
+    auto& lights = g_panel_scene ? g_panel_lights : g_state.lights;
+    uint32_t& enable = g_panel_scene ? g_panel_light_enable : g_state.light_enable;
+    enable = 0;
+    size_t slot = 0;
+    for (uint32_t i : g_light_order) {
+        if (slot >= lights.size()) break;
+        auto it = g_light_data.find(i);
+        if (it == g_light_data.end()) continue;
+        lights[slot] = it->second;
+        enable |= 1u << slot++;
     }
 }
+}  // namespace
+
+HLE_WRAP(D3DDevice_SetLight, 2) {
+    uint32_t i = a[0], l = a[1];
+    if (!l) return;
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    std::memcpy(g_light_data[i].data(), HostPtr(l), 26 * 4);
+    PackLights();
+}
+// a light enabled before it is set: the recompiled body sets D3D's default light first, which comes back through
+// SetLight above
 HLE_WRAP(D3DDevice_LightEnable, 2) {
     uint32_t i = a[0], on = a[1];
-    if (i < 8) {
-        std::lock_guard<std::recursive_mutex> lock(g_lock);
-        g_state.light_enable = on ? g_state.light_enable | 1u << i : g_state.light_enable & ~(1u << i);
-    }
+    std::lock_guard<std::recursive_mutex> lock(g_lock);
+    auto it = std::find(g_light_order.begin(), g_light_order.end(), i);
+    if (on && it == g_light_order.end()) g_light_order.push_back(i);
+    if (!on && it != g_light_order.end()) g_light_order.erase(it);
+    PackLights();
 }
 
 // resources in use
