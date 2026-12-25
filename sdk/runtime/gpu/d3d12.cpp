@@ -693,6 +693,10 @@ struct PsoKey {
     uint32_t sprite;  // DrawShaders::sprite
 };
 
+// mechassault-recomp patch: the bias of a pass laid over a surface (KeyDepthStencil), the slope per console pixel
+constexpr int32_t kOverlayBias = 64;
+constexpr float kOverlaySlope = 2.0f;  // the title's vertex programs, 0 for the fixed function pipeline
+
 // Blit's settings past the source and its rectangle
 struct BlitOptions {
     bool gamma = false;       // through the gamma lookup
@@ -1254,6 +1258,7 @@ private:
 namespace pipes {
 void Bind(ID3D12Device* dev, ID3D12RootSignature* root);  // breakdown-recomp patch: pipeline recipes
 bool ProgramSeen(uint64_t hash);
+void SetScale(float scale);  // mechassault-recomp patch
 }
 
 bool D3D12Backend::Init(uint32_t width, uint32_t height) {
@@ -1939,6 +1944,7 @@ Target* D3D12Backend::EnsureTarget(const Surface& s, bool depth) {
     t.epoch = DirtyEpoch(slot.data);
     t.sig = MemSig(slot.data, t.bytes);
     auto& ref = targets_[slot.key] = std::move(t);
+    if (depth && slot.gw >= 640) pipes::SetScale(float(ref.w) / ref.gw);  // mechassault-recomp patch: pipeline recipes
     return &ref;
 }
 
@@ -2724,11 +2730,24 @@ uint32_t g_renamed = 0, g_renamed_all = 0;  // mechassault-recomp patch (overnig
 double g_build_ms = 0, g_wait_ms = 0;
 PerfClock::time_point g_batch_start;
 
+// mechassault-recomp patch: an overlay pass has a slope that follows the render scale (KeyDepthStencil), so the
+// release's recipes, recorded at the console's size, matched no draw at any other scale (2 on a Steam Deck): their
+// pipelines were built ahead for nothing and again at the draws. A recipe keeps the slope per console pixel, whatever
+// scale it was recorded at, and is built with this run's scale
+float g_scale = 1;  // target pixels per console pixel, SetScale
+PsoKey ScaledKey(const PsoKey& key, bool program, float scale) {
+    PsoKey k = key;
+    if (k.zbias == kOverlayBias) k.zslope = program ? kOverlaySlope * scale : 0.0f;
+    return k;
+}
+PsoKey HostKey(const Record& r) { return ScaledKey(r.k, r.vg.prog != 0, g_scale); }
+
 uint64_t StageHash(const std::string& s) { return Hash(s.data(), s.size()); }
 std::filesystem::path UserFile() { return ShaderCacheDir().empty() ? std::filesystem::path() : ShaderCacheDir() / "pipelines.bin"; }
 
 // a record this run has not seen in its stage: kept, and true
-bool AddLocked(const Record& r) {
+bool AddLocked(Record r) {
+    r.k = ScaledKey(r.k, r.vg.prog != 0, 1);  // mechassault-recomp patch
     uint64_t h = Hash(&r.k, sizeof(r.k));
     if (!g_known.insert(StageHash(r.stage) ^ h).second) return false;
     g_by_stage[r.stage].push_back(uint32_t(g_recipes.size()));
@@ -2839,7 +2858,8 @@ void RenameStageLocked(const std::string& stage, std::vector<std::string>* pixel
     if (it == g_by_stage.end()) return;
     for (uint32_t index : it->second) {
         Record& r = g_recipes[index];
-        if (g_handed.count(Hash(&r.k, sizeof(PsoKey)))) continue;
+        PsoKey host = HostKey(r);
+        if (g_handed.count(Hash(&host, sizeof(host)))) continue;
         std::string ps = PixelHlsl(r.pk);
         Rename(r, r.k.ps, SourceHash(ps, "main", "ps_5_0"));
         if (pixel_sources) pixel_sources->push_back(std::move(ps));
@@ -2887,16 +2907,17 @@ void Worker() {
             if (g_stop) return;
             uint32_t index = g_queue.front();
             g_queue.pop_front();
-            h = Hash(&g_recipes[index].k, sizeof(PsoKey));
+            r = g_recipes[index];
+            r.k = HostKey(r);
+            h = Hash(&r.k, sizeof(r.k));
             auto it = g_queued.find(h);
-            if (it == g_queued.end() || it->second != index) {  // taken back by a draw
+            if (it == g_queued.end() || it->second != index) {  // taken back by a draw, or the scale changed
                 LogBatchLocked();
                 continue;
             }
             g_queued.erase(it);
             g_running.insert(h);
             g_busy++;
-            r = g_recipes[index];
         }
         auto t0 = PerfClock::now();
         ComPtr<ID3D12PipelineState> pso = Build(r);
@@ -2938,7 +2959,8 @@ void HandStageLocked(const std::string& stage) {
     for (uint32_t index : it->second) {
         const Record& r = g_recipes[index];
         if (r.k.topo == uint32_t(Topology::Points)) continue;  // their geometry shader is made at the draw
-        uint64_t h = Hash(&r.k, sizeof(PsoKey));
+        PsoKey host = HostKey(r);
+        uint64_t h = Hash(&host, sizeof(host));
         if (!g_handed.insert(h).second) continue;
         if (!g_threads) {
             unsigned hc = std::thread::hardware_concurrency();
@@ -3035,6 +3057,22 @@ void SetStage(const std::string& name) {
     HandStageLocked(g_stage);
 }
 
+// mechassault-recomp patch: the size the title's picture is drawn at (a new depth buffer); the area's recipes that
+// depend on it go to the workers again
+void SetScale(float scale) {
+    std::lock_guard lock(g_m);
+    if (scale == g_scale) return;
+    for (uint32_t index : g_queue) {  // queued for the old scale: handed again below, or when their area is
+        PsoKey host = HostKey(g_recipes[index]);
+        if (host.zslope == 0) continue;
+        uint64_t h = Hash(&host, sizeof(host));
+        g_queued.erase(h);
+        g_handed.erase(h);
+    }
+    g_scale = scale;
+    HandStageLocked(g_stage);
+}
+
 // the draw's pipeline when a worker built it: taken out of the ready ones (waiting while it is being built); null when
 // the caller builds it (a queued one is taken back)
 ComPtr<ID3D12PipelineState> Take(uint64_t h) {
@@ -3060,10 +3098,11 @@ ComPtr<ID3D12PipelineState> Take(uint64_t h) {
 void Note(const PsoKey& k, uint64_t h, const PixelKey& pk, const VertexGen& vg) {
     if (k.topo == uint32_t(Topology::Points)) return;
     std::lock_guard lock(g_m);
-    if (!g_loaded || g_known.count(g_stage_hash ^ h)) return;
+    PsoKey console = ScaledKey(k, vg.prog != 0, 1);  // mechassault-recomp patch: known at any scale
+    if (!g_loaded || g_known.count(g_stage_hash ^ Hash(&console, sizeof(console)))) return;
     Record r{};
     std::snprintf(r.stage, sizeof(r.stage), "%s", g_stage.c_str());
-    r.k = k;
+    r.k = console;
     r.pk = pk;
     r.vg = vg;
     AddLocked(r);
@@ -3692,8 +3731,8 @@ void D3D12Backend::KeyDepthStencil(const State& s, const Assembled& a, PsoKey& k
     // under a 'Mech bay shed's roof (the start of Mission 6B, issue #16), the broken panes behind a building's windows
     if (k.zen && !k.zwrite && (k.zfunc == 0x203 || k.zfunc == 0x202) && !k.zslope) {
         const bool program = (s.vs_handle & 1) && s.vs && !s.vs->program.empty();
-        k.zbias = 64;
-        if (program) k.zslope = 2.0f * (bound_ds_ && bound_ds_->gw ? float(bound_ds_->w) / bound_ds_->gw : 1.0f);
+        k.zbias = kOverlayBias;
+        if (program) k.zslope = kOverlaySlope * (bound_ds_ && bound_ds_->gw ? float(bound_ds_->w) / bound_ds_->gw : 1.0f);
     }
 }
 
