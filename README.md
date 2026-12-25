@@ -27,6 +27,7 @@ Free and open-source.
 - **Fixed:** the LAN games list hosting by itself after a campaign mission ([#18](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/18)), and a LAN host now returns to its lobby after a match
 - **Fixed:** the game copying its cache again at random when it starts ([#13](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/13))
 - **Fixed:** steadier restarts when you leave a mission, including slow starts and starting from a launcher
+- **Smoother:** shorter pauses the first time you see a new place, most noticeable on the Steam Deck
 
 Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases).
 
