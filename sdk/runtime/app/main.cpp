@@ -52,6 +52,9 @@ HWND g_hwnd = nullptr;
 constexpr UINT kApplyDisplay = WM_APP + 1, kOpenWindow = WM_APP + 2;
 bool g_mode_changed = false;
 bool g_apply_posted = false;  // a display apply is waiting in the queue or running
+// mechassault-recomp patch (issue #15, FollowWindowDisplay)
+bool g_size_move = false;  // a drag or resize is under way: the display is read when it ends
+bool g_applying = false;   // ApplyNow is placing the window itself
 
 // mechassault-recomp patch: XBE_BACKGROUND=1 (test runs on a PC someone is using): no splash, and the window opens
 // windowed in the bottom-right corner of the screen without taking the focus
@@ -190,6 +193,10 @@ void DumpThreads() {
 // window thread only; mechassault-recomp patch: mode false leaves the display mode as it is (a window that opens
 // minimized sets it when the player brings it back, as one minimized while playing does)
 void ApplyNow(bool mode = true) {
+    g_applying = true;
+    struct Done {
+        ~Done() { g_applying = false; }
+    } done;
     const Settings& s = Get();
     // mechassault-recomp patch: the chosen display (Settings::monitor); a mode set on another one goes back first
     static std::wstring mode_device;
@@ -265,6 +272,47 @@ void ApplyNow(bool mode = true) {
     }
 }
 
+// mechassault-recomp patch (issue #15): the game opens on the display it was last on. A window the player moved to
+// another display (dragged, snapped, Win+Shift+arrow) makes that display the F1 > Display > Monitor choice, saved, so
+// the next start, and Alt+Enter, use it instead of the main display. A resolution that display doesn't have goes back
+// to its desktop size, as a pick in the menu does. A fullscreen window moved over is set up again to fill its display.
+
+std::string DeviceName(HMONITOR mon) {
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    std::string device;
+    if (!mon || !GetMonitorInfoW(mon, &mi)) return device;
+    for (const wchar_t* c = mi.szDevice; *c; c++) device += char(*c < 0x80 ? *c : '?');
+    return device;
+}
+
+void FollowWindowDisplay(HWND hwnd) {
+    if (g_applying || g_size_move || kernel::g_relaunching || PreviousWindow()) return;
+    if (!IsWindowVisible(hwnd) || IsIconic(hwnd)) return;
+    HMONITOR now = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONULL);
+    if (!now) return;
+    Settings& s = Get();
+    MONITORINFOEXW mi{};
+    mi.cbSize = sizeof(mi);
+    if (!GetMonitorInfoW(now, &mi)) return;
+    std::string device = DeviceName(now);
+    // Automatic (no choice) opens on the main display: staying there changes nothing
+    if (device == s.monitor || (s.monitor.empty() && (mi.dwFlags & MONITORINFOF_PRIMARY))) return;
+    LOGR("display: the window moved to %s, the game opens there from now on", device.c_str());
+    s.monitor = device;
+    if (s.width && s.height) {
+        bool has = false;
+        DEVMODEW dm{};
+        dm.dmSize = sizeof(dm);
+        for (DWORD i = 0; !has && EnumDisplaySettingsW(mi.szDevice, i, &dm); i++)
+            has = dm.dmPelsWidth == s.width && dm.dmPelsHeight == s.height;
+        if (!has) s.width = s.height = 0;
+    }
+    s.refresh_hz = 0;
+    Save();
+    if (s.display_mode != DisplayMode::Windowed) ApplyDisplay();
+}
+
 // mechassault-recomp patch: a relaunch's window, still hidden, set up in the old instance's window's place
 // (handover.cpp): on its monitor, and windowed where the player had it, at its size. The game window it replaces
 // was the same, so the player sees one window through the relaunch instead of a new one opening at the default place.
@@ -328,6 +376,17 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
             break;
         case WM_SYSCHAR:
             if (wp == VK_RETURN) return 0;
+            break;
+        // mechassault-recomp patch (issue #15): the display the window is on is remembered (FollowWindowDisplay)
+        case WM_ENTERSIZEMOVE:
+            g_size_move = true;
+            break;
+        case WM_EXITSIZEMOVE:
+            g_size_move = false;
+            FollowWindowDisplay(hwnd);
+            break;
+        case WM_WINDOWPOSCHANGED:
+            if (!(reinterpret_cast<const WINDOWPOS*>(lp)->flags & SWP_NOMOVE)) FollowWindowDisplay(hwnd);
             break;
         case WM_ACTIVATE:
             if (LOWORD(wp) == WA_INACTIVE) {
