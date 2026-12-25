@@ -1,4 +1,4 @@
-MechAssault - native PC version 0.8.5 (unofficial, work in progress)
+MechAssault - native PC version 0.8.6 (unofficial, work in progress)
 ==================================================================
 
 This is a native Windows version of MechAssault (original Xbox, 2002), made by static recompilation.
@@ -50,6 +50,7 @@ move out to the screen's edges, menus and movies stay 4:3 in the middle. F1 > Di
 to the Xbox's 4:3 picture.
 F1 > Game > Skip intro starts the game at the title screen, without the intro movie (off by default).
 Alt+Enter switches between the window and fullscreen (F1 > Display > Window mode has every choice).
+The game opens on the display it was last on: move the window to another monitor and it starts there next time.
 F1 > Display > HUD style switches between the original HUD and a remastered one, at any time.
 F1 > Camera > View picks the original view (the default), over the right or left shoulder, or first person from the
 'Mech's head. V or D-pad up switches the view in play, C or D-pad left/right picks the shoulder.

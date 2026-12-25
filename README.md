@@ -18,15 +18,15 @@ Free and open-source.
 
 </div>
 
-## New in v0.8.5
+## New in v0.8.6
 
-- **Skip intro:** start at the title screen (F1 > Game, off by default)
-- **Alt+Enter:** switch between the window and fullscreen
-- **Simpler camera menu:** all four views are now in F1 > Camera > View, and the shoulder views have their own distance
-- **Fixed:** a crash that could happen at startup, mostly on the first launch
-- **Fixed:** camera jitter when turning quickly with W, A, S and D
-- **Fixed:** on Windows, dragging the window by its title bar during a mission
-- **Fixed:** on Windows, RecompLauncher ending your play session after a mission and taking the focus
+- **Lighting fixed:** 'Mechs, trees, rocks and water are lit by the sun or moon again, as on the Xbox ([#16](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/16))
+- **Fixed:** dark 'Mech bay roofs in seven missions, broken glass drawn over windows in River City, and a striped machine in Mission 15B
+- **Fixed:** on Windows, the game opens on the monitor it was last on ([#15](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/15))
+- **Fixed:** LAN games on Linux and the Steam Deck restarting or freezing ([#17](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/17))
+- **Fixed:** the LAN games list hosting by itself after a campaign mission ([#18](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/18)), and a LAN host now returns to its lobby after a match
+- **Fixed:** the game copying its cache again at random when it starts ([#13](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/13))
+- **Fixed:** steadier restarts when you leave a mission, including slow starts and starting from a launcher
 
 Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases).
 
