@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <fstream>
@@ -182,6 +183,9 @@ std::wstring HandoverEvent(unsigned long process) {
 
 void Relaunch(const char* exe) {
     logx::Flush();
+    // mechassault-recomp patch (restart review): what the game wrote to files it still holds open reaches the disk
+    // first; _Exit and exec drop what the C library still buffers
+    std::fflush(nullptr);
 #ifdef _WIN32
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -207,7 +211,10 @@ void Relaunch(const char* exe) {
         ResumeThread(pi.hThread);
         HANDLE wait[] = {ready, pi.hProcess};
         // mechassault-recomp patch: its window is up under this one, which has the focus to give it if anything does
-        DWORD woke = ready ? WaitForMultipleObjects(2, wait, FALSE, 15000) : WAIT_FAILED;
+        // mechassault-recomp patch (restart review): up to 45 s (was 15). A slow start (a first run after an update,
+        // an antivirus scan of the 96 MB cache copy, a hard disk) took longer, and this window left with nothing in its
+        // place for the rest of it; the new instance opens its own window by 30 s whatever it has drawn (handover.cpp)
+        DWORD woke = ready ? WaitForMultipleObjects(2, wait, FALSE, 45000) : WAIT_FAILED;
         if (woke == WAIT_OBJECT_0) app::GiveForeground(pi.dwProcessId);
         // mechassault-recomp patch: ended before its first frames: its exit code is this one's (app/session.h)
         if (DWORD c = 0; woke == WAIT_OBJECT_0 + 1 && GetExitCodeProcess(pi.hProcess, &c)) code = int(c);
@@ -244,6 +251,7 @@ void Relaunch(const char* exe) {
 void Shutdown(int code) {
     LOGR("Exit (%d)", code);
     logx::Flush();
+    std::fflush(nullptr);  // mechassault-recomp patch (restart review): files still open reach the disk (see Relaunch)
     std::_Exit(code);
 }
 
