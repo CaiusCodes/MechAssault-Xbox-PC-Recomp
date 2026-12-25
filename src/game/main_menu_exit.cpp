@@ -30,6 +30,8 @@
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
+void ForgetLanLobby();  // online_menu.cpp: the title menu forgets the LAN lobby (issue #18)
+
 namespace {
 
 constexpr uint32_t kDevId = 5;
@@ -60,6 +62,7 @@ uint32_t Label() {
 
 // the title menu has just been loaded: edi the menu, its widget tree at +0x50 (children from +0x30, next at +0x40)
 void MechAssaultMainMenuLoaded(X86Context& ctx, uint8_t*) {
+    ForgetLanLobby();
     const uint32_t root = kernel::R32(ctx.edi + 0x50);
     if (!root || !mem::IsCommitted(root + 0x30)) return;
     uint32_t w = kernel::R32(root + 0x30);
