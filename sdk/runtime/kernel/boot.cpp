@@ -224,11 +224,13 @@ void Relaunch(const char* exe) {
     std::string path = std::string(self, n > 0 ? size_t(n) : 0);
     path = path.substr(0, path.find_last_of('/') + 1) + exe;
     // mechassault-recomp patch (issue #17): the sockets are closed first, as on Windows: kept open through exec they
-    // hold the ports the new instance binds, and it freezes. The arguments (--instance) go along as on Windows;
-    // --relaunched is not added here, the LAN menu reads it (issue #18).
+    // hold the ports the new instance binds, and it freezes. The arguments (--instance) go along as on Windows,
+    // and --relaunched as there: the new run carries on the log, and the LAN menu takes it back to the lobby after a
+    // match (app::Relaunched)
     xnet::CloseSockets();
     std::vector<std::string> args{path};
     for (const std::string& a : app::Args()) args.push_back(a);
+    if (!app::Relaunched()) args.push_back("--relaunched");
     std::vector<char*> argv;
     for (std::string& a : args) argv.push_back(a.data());
     argv.push_back(nullptr);

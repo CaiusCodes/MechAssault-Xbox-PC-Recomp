@@ -261,6 +261,7 @@ std::filesystem::path ReleaseExe(const std::vector<uint8_t>& xbe) {
 }
 
 bool HandedOver() { return HasArg("--handed-over"); }
+bool Relaunched() { return HasArg("--relaunched"); }
 
 int HandOver(const std::filesystem::path& exe, const wchar_t* extra) {
     std::vector<std::string> args{exe.string()};

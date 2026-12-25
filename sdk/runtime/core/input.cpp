@@ -261,11 +261,7 @@ void ApplyTaps(Pad& p) {
 // (kernel::Relaunch, --relaunched): that button, still down as the new run starts, is kept from it until let go, or
 // the screen it lands on takes it for a press of its own (the LAN games list: "Select a game before attempting to join")
 void HoldBackFromBeforeRestart(int port, Pad& p) {
-#ifdef _WIN32
-    static const bool relaunched = std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
-#else
-    static const bool relaunched = false;
-#endif
+    static const bool relaunched = app::Relaunched();  // mechassault-recomp patch: Linux too
     if (!relaunched || port < 0 || port > 3) return;
     static const auto start = std::chrono::steady_clock::now();
     static uint16_t buttons[4] = {};

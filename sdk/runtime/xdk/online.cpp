@@ -914,11 +914,7 @@ bool Resumed(std::string& code, bool& host) {
     host = false;
     static std::atomic<bool> taken{false};
     if (taken.exchange(true)) return false;
-#ifdef _WIN32
-    if (!std::wcsstr(GetCommandLineW(), L"--relaunched") || Kept(kEnvChosen) != "1") return false;
-#else
-    return false;
-#endif
+    if (!app::Relaunched() || Kept(kEnvChosen) != "1") return false;  // mechassault-recomp patch: Linux too
     code = Kept(kEnvCode);
     host = Kept(kEnvRole) == "HOST";
 #if XBE_ONLINE
@@ -936,13 +932,7 @@ int Asking() { return g_asking.load(); }
 ServiceState ServerState() { return ServiceState(g_service.load()); }
 
 void KeepForRestart(const char* name, const std::string& value) { Keep(name, value); }
-bool Relaunched() {
-#ifdef _WIN32
-    return std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr;
-#else
-    return false;
-#endif
-}
+bool Relaunched() { return app::Relaunched(); }  // mechassault-recomp patch: Linux too
 std::string KeptFromRestart(const char* name) {
     // any short printable text (a LAN game's row), unlike Kept's codes
 #ifdef _WIN32

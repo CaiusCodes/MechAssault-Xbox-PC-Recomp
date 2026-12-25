@@ -77,12 +77,10 @@ uint32_t Chain(const std::string& text) {
 std::vector<Step> Load() {
     std::vector<Step> steps;
     const char* path = std::getenv("XBE_PAD_SCRIPT");
-#ifdef _WIN32
     // a copy that relaunched itself plays XBE_PAD_SCRIPT_RELAUNCHED instead, when that is set: the developers' tests of
-    // what follows a relaunch, such as a match's end (2026-12-11)
-    if (std::wcsstr(GetCommandLineW(), L"--relaunched"))
+    // what follows a relaunch, such as a match's end (2026-12-11); Linux too
+    if (app::Relaunched())
         if (const char* again = std::getenv("XBE_PAD_SCRIPT_RELAUNCHED")) path = again;
-#endif
     if (!path || !*path) return steps;
     std::ifstream f(path);
     std::string line;
