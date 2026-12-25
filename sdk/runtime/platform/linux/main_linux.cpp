@@ -261,6 +261,7 @@ std::filesystem::path ReleaseExe(const std::vector<uint8_t>& xbe) {
 }
 
 bool HandedOver() { return HasArg("--handed-over"); }
+bool Relaunched() { return HasArg("--relaunched"); }
 
 int HandOver(const std::filesystem::path& exe, const wchar_t* extra) {
     std::vector<std::string> args{exe.string()};
@@ -447,6 +448,7 @@ int main(int argc, char** argv) {
     }
     app::Load();
     if (app::kGame.init) app::kGame.init();
+    if (relaunched) LOGR("Relaunched: %s", IMAGE_XBE);  // mechassault-recomp patch: as on Windows, where a log reader looks
 
     // mechassault-recomp patch: --prepare[ --package=<copy>], RecompLauncher's setup step (app/prepare.cpp)
     if (prepare) {

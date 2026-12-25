@@ -401,6 +401,7 @@ std::filesystem::path ReleaseExe(const std::vector<uint8_t>& xbe) {
 }
 
 bool HandedOver() { return std::wcsstr(GetCommandLineW(), L"--handed-over") != nullptr; }
+bool Relaunched() { return std::wcsstr(GetCommandLineW(), L"--relaunched") != nullptr; }
 
 int HandOver(const std::filesystem::path& exe, const wchar_t* extra) {
     std::wstring line = GetCommandLineW();

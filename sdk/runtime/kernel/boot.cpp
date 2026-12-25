@@ -1,4 +1,5 @@
 #include <algorithm>
+#include <cstdio>
 #include <cstring>
 #include <cstdlib>
 #include <fstream>
@@ -17,7 +18,12 @@
 
 #include "app/session.h"  // mechassault-recomp patch
 #else
+#include <cerrno>
+#include <string>
+#include <vector>
 #include <unistd.h>
+
+#include "platform/linux/linux_host.h"  // mechassault-recomp patch (issue #17): app::Args
 #endif
 #include "xbe/xbe.h"
 
@@ -177,6 +183,9 @@ std::wstring HandoverEvent(unsigned long process) {
 
 void Relaunch(const char* exe) {
     logx::Flush();
+    // mechassault-recomp patch (restart review): what the game wrote to files it still holds open reaches the disk
+    // first; _Exit and exec drop what the C library still buffers
+    std::fflush(nullptr);
 #ifdef _WIN32
     wchar_t self[MAX_PATH];
     GetModuleFileNameW(nullptr, self, MAX_PATH);
@@ -202,7 +211,10 @@ void Relaunch(const char* exe) {
         ResumeThread(pi.hThread);
         HANDLE wait[] = {ready, pi.hProcess};
         // mechassault-recomp patch: its window is up under this one, which has the focus to give it if anything does
-        DWORD woke = ready ? WaitForMultipleObjects(2, wait, FALSE, 15000) : WAIT_FAILED;
+        // mechassault-recomp patch (restart review): up to 45 s (was 15). A slow start (a first run after an update,
+        // an antivirus scan of the 96 MB cache copy, a hard disk) took longer, and this window left with nothing in its
+        // place for the rest of it; the new instance opens its own window by 30 s whatever it has drawn (handover.cpp)
+        DWORD woke = ready ? WaitForMultipleObjects(2, wait, FALSE, 45000) : WAIT_FAILED;
         if (woke == WAIT_OBJECT_0) app::GiveForeground(pi.dwProcessId);
         // mechassault-recomp patch: ended before its first frames: its exit code is this one's (app/session.h)
         if (DWORD c = 0; woke == WAIT_OBJECT_0 + 1 && GetExitCodeProcess(pi.hProcess, &c)) code = int(c);
@@ -218,7 +230,20 @@ void Relaunch(const char* exe) {
     ssize_t n = readlink("/proc/self/exe", self, sizeof(self) - 1);
     std::string path = std::string(self, n > 0 ? size_t(n) : 0);
     path = path.substr(0, path.find_last_of('/') + 1) + exe;
-    execl(path.c_str(), path.c_str(), nullptr);
+    // mechassault-recomp patch (issue #17): the sockets are closed first, as on Windows: kept open through exec they
+    // hold the ports the new instance binds, and it freezes. The arguments (--instance) go along as on Windows,
+    // and --relaunched as there: the new run carries on the log, and the LAN menu takes it back to the lobby after a
+    // match (app::Relaunched)
+    xnet::CloseSockets();
+    std::vector<std::string> args{path};
+    for (const std::string& a : app::Args()) args.push_back(a);
+    if (!app::Relaunched()) args.push_back("--relaunched");
+    std::vector<char*> argv;
+    for (std::string& a : args) argv.push_back(a.data());
+    argv.push_back(nullptr);
+    execv(path.c_str(), argv.data());
+    LOGE("relaunch: cannot start %s (%s)", path.c_str(), std::strerror(errno));
+    logx::Flush();
     std::_Exit(0);
 #endif
 }
@@ -226,6 +251,7 @@ void Relaunch(const char* exe) {
 void Shutdown(int code) {
     LOGR("Exit (%d)", code);
     logx::Flush();
+    std::fflush(nullptr);  // mechassault-recomp patch (restart review): files still open reach the disk (see Relaunch)
     std::_Exit(code);
 }
 

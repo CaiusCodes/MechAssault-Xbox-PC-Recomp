@@ -177,7 +177,10 @@ class Copy:
         self.root, self.inst, self.name, self.exe = root, inst, name, exe
         self.env = dict(env or {})
         self.live = os.path.join(root, f"live-{inst}.txt")
-        self.logfile = os.path.join(root, "logs", f"mechassault-{inst}.log" if inst > 1 else "mechassault.log")
+        # a developer's folder keeps its logs in logs\, a player's package in resources\logs\
+        logs = os.path.join(root, "resources", "logs")
+        logs = logs if os.path.isdir(os.path.join(root, "resources", "runtime")) else os.path.join(root, "logs")
+        self.logfile = os.path.join(logs, f"mechassault-{inst}.log" if inst > 1 else "mechassault.log")
         self.proc = None
         self.pos = 0
         self.lines = []      # every log line read so far

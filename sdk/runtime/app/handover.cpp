@@ -15,8 +15,10 @@
 #include <dwmapi.h>
 
 #include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cwchar>
+#include <thread>
 
 #include "app/app.h"
 #include "core/log.h"
@@ -52,6 +54,16 @@ bool StartHandover() {
         if (g_handing && IsGameWindow(h)) g_previous = h;
     }
     if (g_handing) LOGI("handover: the previous instance waits for the first frames%s", g_previous ? ", in its window's place" : "");
+    // mechassault-recomp patch (restart review): a start that draws nothing for 30 s (stuck, or very slow) opens its
+    // window anyway and lets the old instance go, which waits 45 s at most (kernel::Relaunch). Before, the window
+    // stayed hidden until the first frames, and the game seemed gone while it still ran
+    if (g_handing)
+        std::thread([] {
+            for (int i = 0; i < 300 && g_handing; i++) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+            if (!g_handing) return;
+            LOGR("handover: nothing drawn after 30 s, the window opens anyway");
+            FinishHandover();
+        }).detach();
     return g_handing;
 }
 

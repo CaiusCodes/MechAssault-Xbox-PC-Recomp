@@ -787,6 +787,27 @@ std::string g_lan_seen;  // the games list's row under the cursor, last looked a
 bool g_lan_rejoin = false, g_lan_join_now = false;
 std::chrono::steady_clock::time_point g_lan_rejoin_until{};
 bool LanRejoining() { return g_lan_rejoin && std::chrono::steady_clock::now() < g_lan_rejoin_until; }
+// mechassault-recomp patch (restart review, j 2026-12-25): what the restart brought of the LAN lobby, taken once. The
+// environment carries it to every later restart, so it is taken off there as soon as this run has read it: a second
+// restart (a mission's end, a network error) finds nothing unless the player was back in a lobby's Staging since,
+// which keeps it again (LanStagingFrame)
+struct LanBack {
+    std::string role, game;
+};
+const LanBack& LanFromRestart() {
+    static LanBack back;
+    static bool taken = false;
+    if (!taken) {
+        taken = true;
+        if (online::Relaunched()) {
+            back.role = online::KeptFromRestart(kLanRole);
+            back.game = online::KeptFromRestart(kLanGame);
+        }
+        online::KeepForRestart(kLanRole, "");
+        online::KeepForRestart(kLanGame, "");
+    }
+    return back;
+}
 // a list item's first two columns' text (each column 20 bytes: an icon, then the text's begin and end)
 std::string RowKey(uint32_t list, uint32_t i) {
     if (!list || i >= ListCount(list)) return {};
@@ -839,7 +860,7 @@ void NewGameFrame(uint32_t self) {
         static bool checked = false;
         if (!checked && !Active()) {
             checked = true;
-            if (online::Relaunched() && online::KeptFromRestart(kLanRole) == "HOST") {
+            if (LanFromRestart().role == "HOST") {
                 g_restore_new_game = true;
                 LOGI("online menu: after the LAN match: the host back to its lobby");
             }
@@ -876,6 +897,18 @@ void NewGameFrame(uint32_t self) {
     if (input::Tapping()) return;
     online::KeepForRestart(kKeptType, std::to_string(BarrelChoice(self, 0x12C)));
     online::KeepForRestart(kKeptMission, std::to_string(BarrelChoice(self, 0x128)));
+}
+// the title menu is up (main_menu_exit.cpp): the player has left any LAN lobby, so the next restart (a campaign
+// mission's end) does not follow a LAN match. Without this the games list hosted or rejoined by itself after every
+// mission once a LAN lobby had been entered (issue #18). A LAN match's restart goes straight back to the games list,
+// never past the title menu, so the way back to the lobby keeps what it needs
+void ForgetLanLobby() {
+    if (online::KeptFromRestart(kLanRole).empty() && online::KeptFromRestart(kLanGame).empty()) return;
+    LOGI("online menu: the title menu: the LAN lobby (role '%s') is forgotten",
+         online::KeptFromRestart(kLanRole).c_str());
+    online::KeepForRestart(kLanRole, "");
+    online::KeepForRestart(kLanGame, "");
+    g_lan_rejoin = g_lan_join_now = false;
 }
 bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
     const uint32_t self = ctx.ecx;
@@ -995,17 +1028,17 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
         static bool checked = false;
         if (!checked) {
             checked = true;
+            const LanBack& back = LanFromRestart();
             LOGI("online menu: the LAN games list (restarted %d, role '%s', row '%s')", int(online::Relaunched()),
-                 online::KeptFromRestart(kLanRole).c_str(), online::KeptFromRestart(kLanGame).c_str());
-            if (online::Relaunched() && online::KeptFromRestart(kLanRole) == "HOST") {
+                 back.role.c_str(), back.game.c_str());
+            if (back.role == "HOST") {
                 // the host: on to New Game, which picks the same game again (NewGameFrame)
                 if (const uint32_t next = R32(kNewGameHash)) {
                     ctx.eax = next;
                     return true;
                 }
             }
-            if (online::Relaunched() && online::KeptFromRestart(kLanRole) == "JOIN" &&
-                !online::KeptFromRestart(kLanGame).empty()) {
+            if (back.role == "JOIN" && !back.game.empty()) {
                 g_lan_rejoin = true;
                 g_lan_rejoin_until = std::chrono::steady_clock::now() + std::chrono::seconds(120);
                 LOGI("online menu: after the LAN match: joining the host's game again once it is listed");
@@ -1017,7 +1050,7 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
             const int32_t at = int32_t(R32(list + 0x144));
             if (at >= 0) g_lan_seen = RowKey(list, uint32_t(at));
             if (LanRejoining() && !g_lan_join_now && !g_boxes) {
-                const std::string want = online::KeptFromRestart(kLanGame);
+                const std::string& want = LanFromRestart().game;
                 int found = -1, count = 0;
                 for (uint32_t i = 0; i < ListCount(list) && i < 32; i++)
                     if (RowKey(list, i) == want) found = int(i), count++;
