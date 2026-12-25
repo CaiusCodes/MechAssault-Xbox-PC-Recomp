@@ -125,10 +125,17 @@ struct Link : Object {
     Link() : Object(ObjType::SymLink) {}
 };
 
+// mechassault-recomp patch (issue #13, found by Nikguy321): a file's date must be the same every time it is asked.
+// The game keeps each archive's date in z:\Control.cache beside its copy and copies the archive again when the date it
+// is told is later (Common.mgf: 96 MB, at a mission's end too). Converting through file_clock::now() and
+// system_clock::now() read one after the other added whatever passed between the two readings. The two clocks' epochs
+// are whole seconds apart (1601, 1970, 2174 or none, by library), so that is measured once and rounded.
 uint64_t ToFileTime(fs::file_time_type t) {
     using namespace std::chrono;
-    auto sys = time_point_cast<nanoseconds>(t - fs::file_time_type::clock::now() + system_clock::now());
-    return uint64_t(sys.time_since_epoch().count() / 100 + 116444736000000000ll);
+    using Ticks = duration<int64_t, std::ratio<1, 10000000>>;  // 100 ns, as FILETIME counts
+    static const seconds apart = round<seconds>(duration<double>(system_clock::now().time_since_epoch()) -
+                                                duration<double>(fs::file_time_type::clock::now().time_since_epoch()));
+    return uint64_t((floor<Ticks>(t.time_since_epoch()) + Ticks(apart)).count() + 116444736000000000ll);
 }
 
 void FillNetworkInfo(uint32_t out, uint64_t t, uint64_t size, bool dir) {
