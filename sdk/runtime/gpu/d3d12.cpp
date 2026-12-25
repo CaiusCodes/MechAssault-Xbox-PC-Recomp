@@ -3688,12 +3688,12 @@ void D3D12Backend::KeyDepthStencil(const State& s, const Assembled& a, PsoKey& k
     // (HostSlopeScale): D3D12's slope is per target pixel, so at 4K an upscaled target's smaller pixels left a fifth of
     // it and the patches came back on terrain (a player's report on v0.8.1: blocky light and shadow on a rainy canyon)
     // mechassault-recomp patch: a fixed-function pass runs our own matrices, like the fixed-function surface under it, so
-    // it needs less: at twice the slope a dark see-through layer just under a shed's roof was drawn on top of the roof
-    // (the start of Mission 6B, issue #16)
+    // it gets the 64 units alone. The slope drew layers that lie just behind a surface on top of it: the dark layer
+    // under a 'Mech bay shed's roof (the start of Mission 6B, issue #16), the broken panes behind a building's windows
     if (k.zen && !k.zwrite && (k.zfunc == 0x203 || k.zfunc == 0x202) && !k.zslope) {
-        bool program = (s.vs_handle & 1) && s.vs && !s.vs->program.empty();
+        const bool program = (s.vs_handle & 1) && s.vs && !s.vs->program.empty();
         k.zbias = 64;
-        k.zslope = (program ? 2.0f : 0.5f) * (bound_ds_ && bound_ds_->gw ? float(bound_ds_->w) / bound_ds_->gw : 1.0f);
+        if (program) k.zslope = 2.0f * (bound_ds_ && bound_ds_->gw ? float(bound_ds_->w) / bound_ds_->gw : 1.0f);
     }
 }
 
