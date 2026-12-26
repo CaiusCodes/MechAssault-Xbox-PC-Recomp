@@ -636,11 +636,16 @@ at = 0x1A19BC
 call = "MechAssaultBotsStep"
 on_true = 0x1A19D0
 
-# New Game's update, past its prologue (ecx the screen): the bot row and its page; and its help line (0x944F4, the
-# text at [esp])
+# New Game (src/game/bots_menu.cpp): its update past its prologue (0x9425C, ecx the screen) runs the AI 'MECHS row's
+# options; once it has read the buttons (0x94502, esi the screen) the row follows the game type; and its help line
+# (0x944F4, the text at [esp])
 [[hook]]
 at = 0x9425C
 call = "MechAssaultBotsNewGame"
+
+[[hook]]
+at = 0x94502
+call = "MechAssaultBotsNewGameRead"
 
 [[hook]]
 at = 0x944F4
