@@ -295,7 +295,12 @@ bool Usable(uint32_t self) {
 // the start of the screen's update
 void Start(X86Context& ctx, uint32_t self) {
     if (!Usable(self)) return;
-    if (s.self != self) {
+    // the same address can be a later New Game (the last one went without A/B/Start): our kept barrels must still be
+    // this screen's, else the state is dropped without giving anything back
+    bool stale = s.self == self && s.row.barrel && R32(self + s.row_at) != s.row.barrel;
+    for (int i = 0; i < 6 && s.self == self && s.options; i++)
+        stale = stale || (s.rows[i].barrel && R32(self + kRows[i].at) != s.rows[i].barrel);
+    if (s.self != self || stale) {
         s = {};
         s.self = self;
         s.o = mechassault::bots::Chosen();
@@ -359,7 +364,8 @@ std::string Help(uint32_t focus) {
     }
     if (s.row.barrel && focus == s.row.barrel)
         return Say("Computer-controlled 'Mechs that fill the empty places. Press A to choose how many and how well they fight.",
-                   "Computergesteuerte Mechs füllen die freien Plätze. Drücke A, um ihre Anzahl und ihr Können zu wählen.",
+                   "Computergesteuerte Mechs füllen die freien Plätze. Drücken Sie A, um ihre Anzahl und ihr Können zu wählen.",
+
                    "Des Mechs contrôlés par l'ordinateur prennent les places libres. Appuyez sur A pour choisir leur nombre et leur niveau.");
     return {};
 }
