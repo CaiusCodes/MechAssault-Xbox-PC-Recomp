@@ -18,6 +18,7 @@
 #include "core/log.h"
 #include "cpu/x86_context.h"
 #include "cpu/x86_ops.h"
+#include "game/bots.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -72,7 +73,8 @@ bool MechAssaultGrinderOwnState(X86Context& ctx, uint8_t*) {
         return true;
     }
     if (kernel::R32(ctx.ebp + 4) & 0x30000) return false;
-    return mechassault::GrinderNetGame();
+    // and in a match with AI bots, a bot's 'Mech the host drives (src/game/bots.cpp)
+    return mechassault::GrinderNetGame() || mechassault::bots::Drives(ctx.ebp);
 }
 
 // the spawn message's handler clones the host's new enemy from the same template but skips one step of the host's

@@ -246,8 +246,15 @@ struct Match {
     bool ways = false;     // the map of ways was seen to
     bool open = false;     // built without the no-go bitmap: bots step anywhere
     uint32_t db = 0;       // the level's ways object while we made it (a stand-in in an arena)
-    std::unordered_map<uint32_t, Base> base;  // by 'Mech id
+    std::unordered_map<uint32_t, Base> base;  // by 'Mech id: also the 'Mechs this PC drives
     double begun = 0;
+    struct Still {
+        float at[3];
+        double since;
+    };
+    std::unordered_map<uint16_t, Still> still;  // by network word: where each bot was last seen getting somewhere
+    std::vector<std::array<float, 3>> starts;   // the level's start places
+    uint32_t frames = 0;
 };
 Match g;
 uint32_t g_map = 0, g_standin = 0;  // what we built for the last level, freed once a new one starts
@@ -429,17 +436,18 @@ uint32_t Build(X86Context& ctx, uint32_t x0, uint32_t z0, uint32_t w, uint32_t d
 
 void Ways(X86Context& ctx) {
     g.ways = true;
+    std::vector<std::array<float, 3>> starts;
+    const uint32_t b = R32(kStarts), e = R32(kStarts + 4);
+    if (Ok(b, 4) && e > b && e - b <= 4 * 64)
+        for (uint32_t p = b; p < e; p += 4)
+            if (const uint32_t s = Find(R32(p)); Ok(s, 0xA8)) starts.push_back({Float(s + 0x98), Float(s + 0x9C), Float(s + 0xA0)});
+    g.starts = starts;
     const uint32_t level = R32(kPaths);
     if (Ok(level, 0xB8) && Ok(R32(level + 0xA4), 0x3C) && R32(R32(level + 0xA4) + 8) != R32(R32(level + 0xA4) + 4)) {
         g.db = level;  // the level has its own (a Grinder arena, a downloaded map with one)
         LOGI("bots: the level has its own map of ways");
         return;
     }
-    std::vector<std::array<float, 3>> starts;
-    const uint32_t b = R32(kStarts), e = R32(kStarts + 4);
-    if (Ok(b, 4) && e > b && e - b <= 4 * 64)
-        for (uint32_t p = b; p < e; p += 4)
-            if (const uint32_t s = Find(R32(p)); Ok(s, 0xA8)) starts.push_back({Float(s + 0x98), Float(s + 0x9C), Float(s + 0xA0)});
     if (starts.size() < 2) {
         LOGW("bots: %zu level starts, no map of ways", starts.size());
         return;
@@ -509,6 +517,58 @@ void Drive(X86Context& ctx, uint32_t session, uint32_t mech) {
     LOG_FIRST(64, "bots: 'Mech %u driven (aim %.1f, burst %.2f, pause %.2f)", id, Float(mech + 0x18C), Float(mech + 0x1AC), Float(mech + 0x1B0));
 }
 
+// A bot that has got nowhere for a long time with nobody near (it wants someone it has no way to, behind a wall, or it
+// paces a corner it finds no way out of) is put at the start place farthest from every 'Mech, as if it came back there
+constexpr double kStuckFor = 40;
+constexpr float kStuckWithin = 60, kNobodyWithin = 250;
+constexpr uint32_t kPutAt = 0xF2E50;  // thiscall ('Mech; position)
+void Unstick(X86Context& ctx, const std::vector<uint32_t>& players) {
+    if (g.starts.empty()) return;
+    const double now = Now();
+    std::vector<std::array<float, 3>> mechs;
+    for (uint32_t p : players) {
+        const uint32_t m = Call(ctx, kMechOf, p, {});
+        float q[3];
+        if (Ok(m, 0x8C8) && !Down(m) && !Spectator(m) && Place(m, q)) mechs.push_back({q[0], q[1], q[2]});
+    }
+    for (uint32_t p : players) {
+        const uint16_t word = Word(p);
+        if (std::find(g.words.begin(), g.words.end(), word) == g.words.end()) continue;
+        const uint32_t m = Call(ctx, kMechOf, p, {});
+        float at[3];
+        if (!Ok(m, 0x8C8) || Down(m) || Spectator(m) || (R32(m + 4) & 0x30000) || !Place(m, at)) {
+            g.still.erase(word);
+            continue;
+        }
+        auto it = g.still.find(word);
+        if (it == g.still.end() || Apart(at, it->second.at) > kStuckWithin || now < it->second.since) {
+            g.still[word] = {{at[0], at[1], at[2]}, now};
+            continue;
+        }
+        if (now - it->second.since < kStuckFor) continue;
+        it->second.since = now;
+        bool near = false;
+        for (const auto& q : mechs) near = near || (Apart(at, q.data()) > 1 && Apart(at, q.data()) < kNobodyWithin);
+        if (near) continue;
+        const std::array<float, 3>* best = nullptr;
+        float far = 0;
+        for (const auto& s : g.starts) {
+            float nearest = 1e9f;
+            for (const auto& q : mechs) nearest = std::min(nearest, Apart(s.data(), q.data()));
+            if (nearest > far) far = nearest, best = &s;
+        }
+        if (!best || far < 80) continue;
+        const uint32_t esp = ctx.esp;
+        ctx.esp -= 0x20;
+        const uint32_t to = ctx.esp;
+        for (uint32_t i = 0; i < 3; i++) kernel::G<float>(to + 4 * i) = (*best)[i] + (i == 1 ? 1.0f : 0.0f);
+        Call(ctx, kPutAt, m, {to});
+        ctx.esp = esp;
+        std::copy(best->begin(), best->end(), it->second.at);
+        LOGI("bots: 'Mech %u got nowhere at (%.0f, %.0f) for %.0f s: put at (%.0f, %.0f)", R32(m + 0x28), at[0], at[2], kStuckFor, (*best)[0], (*best)[2]);
+    }
+}
+
 void Frame(X86Context& ctx) {
     if (!g.active) return;
     const uint32_t session = Session();
@@ -530,12 +590,16 @@ void Frame(X86Context& ctx) {
             if (!Ok(mech, 0x8C8) || R32(mech) != kMechVt || !(R32(mech + 4) & 0x30000) || Down(mech) || Spectator(mech)) continue;
             Drive(ctx, session, mech);
         }
+    if (g.ways && ++g.frames % 64 == 0) Unstick(ctx, players);
     ctx.eax = regs[0], ctx.ecx = regs[1], ctx.edx = regs[2];
 }
 
 }  // namespace
 
 bool Active() { return g.active; }
+bool Drives(uint32_t obj) {
+    return g.active && g.host && Ok(obj, 0x2C) && R32(obj) == kMechVt && g.base.count(R32(obj + 0x28)) != 0;
+}
 
 }  // namespace mechassault::bots
 

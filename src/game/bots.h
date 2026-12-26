@@ -28,5 +28,6 @@ void Choose(const Options& o);
 
 // the match being played (src/game/bots.cpp)
 bool Active();  // this level has bots in it
+bool Drives(uint32_t obj);  // obj is a bot's 'Mech this PC drives
 
 }  // namespace mechassault::bots

@@ -41,6 +41,7 @@
 #include "common/release.h"
 #include "core/log.h"
 #include "cpu/x86_context.h"
+#include "game/bots.h"
 #include "game/grinder_plus.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
@@ -966,14 +967,14 @@ bool MechAssaultPlusRespawn(X86Context&, uint8_t*) {
 // how far from an enemy, and from the player it is after, the nearest place on the map of ways may be (ebx, 30 in the
 // game): with a player up on a ridge, off the ways, every enemy that did not see them ran into the wall between
 void MechAssaultPlusWays(X86Context& ctx, uint8_t*) {
-    if (g.on) ctx.ebx = Bits(kWays);
+    if (g.on || mechassault::bots::Active()) ctx.ebx = Bits(kWays);  // AI bots (src/game/bots.cpp) walk the ways as well
 }
 
 // an enemy following its way (AI +0x100 1; +0x150 the place it is after) has reached a place within 10 units of it (the
 // third argument). One that has been after the same place for a while takes coming near for it, and goes on to the next
 void MechAssaultPlusReached(X86Context& ctx, uint8_t*) {
     const uint32_t ai = ctx.esi;
-    if (!g.on || kernel::R32(ai + 0x100) != 1) return;
+    if (!(g.on || mechassault::bots::Active()) || kernel::R32(ai + 0x100) != 1) return;  // and AI bots
     const uint32_t place = kernel::R32(ai + 0x150);
     const double now = Now();
     Walk& w = g.walks[ai];
