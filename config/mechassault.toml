@@ -606,3 +606,29 @@ call = "MechAssaultHeapLock"
 [[hook]]
 at = 0x1FEBC
 call = "MechAssaultHeapLock"
+
+# ---- Match options (feature/match-options): longer score and time limits in New Game, every 'Mech in multiplayer
+# from the start (src/game/match_options.cpp)
+# New Game's time limits: the game's table loop (0x93884..0x938E2 in 0x93830, edi the screen) replaced by a longer list
+[[hook]]
+at = 0x93884
+call = "MechAssaultMatchTimes"
+on_true = 0x938E2
+
+# New Game's score limits as a game type is picked (0x93CF0, esi the screen; on to the game's "None" at 0x93D56)
+[[hook]]
+at = 0x93CF0
+call = "MechAssaultMatchScores"
+on_true = 0x93D56
+
+# and as the screen opens (0x940EE, esi; on to the game's "None" at 0x9414A)
+[[hook]]
+at = 0x940EE
+call = "MechAssaultMatchScores"
+on_true = 0x9414A
+
+# a player's 'Mechs in Staging (0xD5430): the campaign's flag (sixth argument) that lets in the Ragnarok and the Ymir
+[[hook]]
+at = 0xD5430
+call = "MechAssaultMatchMechs"
+# ---- end of match options
