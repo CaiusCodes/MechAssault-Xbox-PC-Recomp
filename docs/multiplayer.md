@@ -84,6 +84,12 @@ On the Xbox, Grinder (fighting waves of enemy 'Mechs together) could only be pla
 
 Everybody needs a version that has Grinder+. An older copy can join, but it shows no waves.
 
+## Longer matches and every 'Mech
+
+New Game's **Kill Limit** (or **Score**) goes past the original 50, to 60, 75, 100, 150, 200 and 250, and still ends with **Unlimited**. **Time Limit** goes past 15 minutes, to 20, 30, 45 and 60, and then **None**, for a match with no clock. The original choices and defaults are all still there. Players who join see the host's limits in Staging and play to them. Grinder has no limits, as on the Xbox: it ends when every player is down.
+
+Every 'Mech is in the multiplayer lists from the start, the Ragnarok and the Ymir too, which the Xbox kept for players who had finished the campaign. Downloaded 'Mechs still need their pack on every PC in the match. Both apply under Local and LAN / Virtual LAN, and on the 2002 disc too.
+
 ## Smoother 'Mechs
 
 The Xbox sent each 'Mech's movement to the other players 5 times a second. This port sends it 20 times a second, so the other 'Mechs and their shots show up about 150 ms sooner. It's always on, and it still plays with older copies of the port that send 5 times a second.
