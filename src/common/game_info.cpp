@@ -64,6 +64,13 @@ void RecordPad(const input::Pad& pad);  // src/common/bug_state.cpp
 std::vector<std::string> BugState();
 void NetRate();  // src/common/net_rate.cpp
 bool g_skip_intro = false;  // settings.toml skip_intro: F1 > Game > Skip intro (FileHidden below)
+// F1 > Display > Original mode (src/game/original.cpp)
+extern bool g_original;
+bool OriginalHeld(const char* key);
+void OriginalLoaded(const void* table);
+void OriginalSave(void* table);
+void OriginalFrame(double fps);
+void OriginalMenu();
 }
 
 namespace {
@@ -151,9 +158,11 @@ void CheatsPage();
 // the F1 menu's game tabs: Controls, Camera (src/common/controls_page.cpp), Game (language, downloadable content), then
 // Cheats (the campaign unlock, any 'Mech, health, ammo, weapons, cooldown)
 void GameMenu() {
+    mechassault::OriginalMenu();  // Original mode: its switch atop Display, a line atop the pages it holds rows on
     if (app::MenuPage("Controls")) mechassault::ControlsPage();
     if (app::MenuPage("Camera")) mechassault::CameraPage();
     if (app::MenuPage("Graphics")) {
+        ImGui::BeginDisabled(mechassault::OriginalHeld("draw_distance"));  // Original mode holds these three
         app::Row("Draw distance");
         if (app::Slider("##draw", mechassault::g_draw_distance, 100, 300, "%d%%")) app::Save();
         app::Hint("How far the world is drawn, and the fog with it: 100% is the original. Farther costs a little "
@@ -179,8 +188,10 @@ void GameMenu() {
         }
         app::Hint("Soft gives the shadows of 'Mechs and vehicles a soft edge instead of a hard, jagged one. Same shape "
                   "and darkness.");
+        ImGui::EndDisabled();
     }
     if (app::MenuPage("Display")) {  // src/game/hud_remaster.cpp; j 2026-12-22
+        ImGui::BeginDisabled(mechassault::OriginalHeld("hud_style"));
         app::Row("HUD style");
         int style = mechassault::g_hud_style == 1 ? 1 : 0;
         const char* kStyles[] = {"Original", "Remastered"};
@@ -190,6 +201,7 @@ void GameMenu() {
         }
         app::Hint("Remastered draws the weapon gauge, the radar and the crosshairs anew, sharp at any resolution and in "
                   "the same places. You can switch at any time.");
+        ImGui::EndDisabled();
     }
     if (app::MenuPage("Game")) GamePage();
     if (app::MenuPage("Cheats")) CheatsPage();
@@ -209,7 +221,9 @@ void GamePage() {
     }
     app::Hint("Text and speech, from the next time the game starts.");
     app::Row("Skip intro");
+    ImGui::BeginDisabled(mechassault::OriginalHeld("skip_intro"));
     if (app::Toggle("##skipintro", mechassault::g_skip_intro)) app::Save();
+    ImGui::EndDisabled();
     app::Hint("The game starts at the title screen, without the intro movie and its sound. From the next time the "
               "game starts.");
     app::Row("Remember 'Mech and skin");
@@ -241,9 +255,10 @@ void CheatsPage() {
               "profile as you play on.");
     app::Row("Any 'Mech in missions");
     const bool rev1 = mechassault::Rev1();  // src/game/any_mech.cpp: Rev 1 only
-    if (!rev1) ImGui::BeginDisabled();
+    const bool held = !rev1 || mechassault::OriginalHeld("any_mech");  // and while Original mode holds it
+    if (held) ImGui::BeginDisabled();
     if (app::Toggle("##anymech", mechassault::g_any_mech)) app::Save();
-    if (!rev1) ImGui::EndDisabled();
+    if (held) ImGui::EndDisabled();
     app::Hint(rev1 ? "Select 'Mech before a mission offers every 'Mech, after the mission's own, from the next time it "
                      "opens. One from outside the mission wears its multiplayer colours and loads a little longer."
                    : "Needs MechAssault Rev 1 (the 2003 reissue): your copy is the original 2002 release.");
@@ -377,15 +392,23 @@ const app::GameInfo app::kGame = {
                 {"infinite_ammo", &mechassault::g_infinite_ammo, nullptr},
                 {"upgraded_weapons", &mechassault::g_upgraded_weapons, nullptr},
                 {"instant_charge", &mechassault::g_instant_charge, nullptr},
-                {"no_cooldown", &mechassault::g_no_cooldown, nullptr}},
-    .load = mechassault::ControlsLoaded,  // [bindings]: keys and mouse buttons (src/common/keyboard_pad.cpp), and
-                                          // settings of older files (src/common/controls_page.cpp)
-    .save = mechassault::SaveBindings,
+                {"no_cooldown", &mechassault::g_no_cooldown, nullptr},
+                {"original", &mechassault::g_original, nullptr}},  // F1 > Display > Original mode (src/game/original.cpp)
+    // [bindings]: keys and mouse buttons (src/common/keyboard_pad.cpp), settings of older files
+    // (src/common/controls_page.cpp); then Original mode's [saved_before_original] (src/game/original.cpp)
+    .load = [](const void* table) {
+        mechassault::ControlsLoaded(table);
+        mechassault::OriginalLoaded(table);
+    },
+    .save = [](void* table) {
+        mechassault::SaveBindings(table);
+        mechassault::OriginalSave(table);
+    },
     .init = nullptr,
     .loaded = Loaded,  // the missing downloaded content box's text
     .window = mechassault::MouseWindow,  // raw mouse input (src/common/mouse_aim.cpp)
     .message = mechassault::MouseMessage,
-    .ui = nullptr,
+    .ui = mechassault::OriginalFrame,  // Original mode keeps what it holds (src/game/original.cpp)
     .menu = GameMenu,
     .pad = Pad,  // keyboard and mouse buttons as pad 1, rebindable; XBE_PAD_SCRIPT for test runs
     .rumble = nullptr,
@@ -427,4 +450,5 @@ const app::GameInfo app::kGame = {
 #endif
     .release_note = mechassault::ReleaseNote,  // the installer warns that the 2002 release has no multiplayer
     .file_hidden = FileHidden,  // F1 > Game > Skip intro: the intro movie
+    .held = mechassault::OriginalHeld,  // Original mode greys out the runtime's rows it holds
 };
