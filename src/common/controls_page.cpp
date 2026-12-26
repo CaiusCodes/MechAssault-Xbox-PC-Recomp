@@ -32,6 +32,7 @@ extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
 extern uint32_t g_camera_distance, g_camera_height, g_camera_distance_2, g_camera_height_2, g_camera_shake;
 extern uint32_t g_shoulder_left, g_shoulder_left_2, g_shoulder_distance, g_shoulder_distance_2;
 extern uint32_t g_view, g_view_2, g_first_person_sway;  // src/game/first_person.cpp
+bool OriginalHeld(const char* key);  // F1 > Display > Original mode holds the key's setting (src/game/original.cpp)
 
 namespace {
 
@@ -160,7 +161,9 @@ void ControlsPage() {
     static const char* const kIcons[] = {"Automatic", "Original Xbox", "Xbox", "PlayStation", "Nintendo", "Steam Deck"};
     pick = int(std::min(g_controller_icons, 5u));
     app::Row("Controller icons");
+    ImGui::BeginDisabled(OriginalHeld("controller_icons"));
     if (app::Pick("icons", pick, kIcons, 6)) g_controller_icons = uint32_t(pick), app::Save();
+    ImGui::EndDisabled();
     app::Hint("Automatic matches your controller. Original Xbox keeps the game's own icons, with Black and White (your "
               "right and left bumpers).");
     app::Heading("Mouse");
@@ -186,12 +189,15 @@ void ControlsPage() {
     app::Hint("The mouse settings above back to their defaults. Your keys stay.");
 
     app::Heading("Controller");
+    const bool held = OriginalHeld("stick_response");  // Original mode: the game's own feel, all but Invert Y
+    ImGui::BeginDisabled(held);
     app::Row("Horizontal sensitivity");
     changed |= app::Slider("##padx", g_stick_sensitivity_x, 25, 300, "%d%%");
     app::Hint("How fast the right stick turns your 'Mech's torso. 100% is the original. Menus are not affected.");
     app::Row("Vertical sensitivity");
     changed |= app::Slider("##pady", g_stick_sensitivity_y, 25, 300, "%d%%");
     app::Hint("How fast the right stick looks up and down. 100% is the original.");
+    ImGui::EndDisabled();
     app::Row("Invert Y");
     const char* kInvert[] = {"As in your profile", "Off", "On"};
     int invert = int(std::min(g_stick_invert_y, 2u));
@@ -201,6 +207,7 @@ void ControlsPage() {
     }
     app::Hint("On: stick up looks down. As in your profile follows the game's own Invert Y Axis, in its Controller "
               "Options.");
+    ImGui::BeginDisabled(held);
     app::Row("Response");
     const char* kResponse[] = {"Original", "Linear"};
     int response = int(std::min(g_stick_response, 1u));
@@ -227,6 +234,7 @@ void ControlsPage() {
         changed = true;
     }
     app::Hint("The controller settings above back to the original feel.");
+    ImGui::EndDisabled();
     if (changed) app::Save();
     BindingsMenu();
 #endif
@@ -235,6 +243,7 @@ void ControlsPage() {
 void CameraPage() {
 #ifdef MECHASSAULT_APP
     bool changed = false;
+    ImGui::BeginDisabled(OriginalHeld("fov_percent"));  // Original mode holds the whole page: the game's own camera
     app::Row("Field of view");
     changed |= app::Slider("##fov", g_fov_percent, 80, 130, "%d%%");
     app::Hint("Of the game's own view, for every camera including cutscenes; 100% is the original.");
@@ -298,6 +307,7 @@ void CameraPage() {
         changed = true;
     }
     app::Hint("Everything on this page back to the original.");
+    ImGui::EndDisabled();
     if (changed) app::Save();
 #endif
 }

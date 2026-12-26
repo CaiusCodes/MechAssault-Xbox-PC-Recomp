@@ -43,6 +43,7 @@
 #include "kernel/memory.h"
 
 namespace mechassault {
+bool OriginalOn();  // src/game/original.cpp
 uint32_t g_view = 0, g_view_2 = 0;  // view, view_2, each player's: 0 the original, 1 the cockpit, 2 over the shoulder
 uint32_t g_first_person_sway = 50;  // first_person_sway, percent
 extern uint32_t g_shoulder_left, g_shoulder_left_2;  // camera_view.cpp
@@ -244,6 +245,7 @@ void ViewMenuUp(uint32_t menu) {
 // the view of the player on that port changed for the next one (the key, the D-pad), in play, in the order of F1's View
 // row: the original, over the right shoulder, over the left, the cockpit
 void SwitchView(int port) {
+    if (OriginalOn()) return;  // F1 > Display > Original mode: the game's own view only (src/game/original.cpp)
     const bool second = Since(g_moved[1]) < 1000 && port != g_first_pad;
     if (!InPlay() || Since(g_moved[second]) > 200 || Since(g_menu_up) < 200) return;
     uint32_t& left = second ? g_shoulder_left_2 : g_shoulder_left;

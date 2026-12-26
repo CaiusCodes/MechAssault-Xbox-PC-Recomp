@@ -47,6 +47,7 @@ namespace mechassault {
 
 extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
 extern uint32_t g_hud_style;  // src/game/hud_remaster.cpp
+void SetOriginal(bool on);    // src/game/original.cpp
 void MouseReport(int dx, int dy);  // src/common/mouse_aim.cpp
 void OnChar(uint32_t c);           // src/common/keyboard_pad.cpp: a typed character
 bool InPlay();                     // src/game/campaign.cpp
@@ -361,6 +362,7 @@ void ScriptPad(int port, input::Pad& pad) {
             else if (st.key == "soft_shadows") gpu::g_soft_shadows = v != 0;
             else if (st.key == "hud_edges") g.hud_edges = v != 0;
             else if (st.key == "hud_style") g_hud_style = v;  // src/game/hud_remaster.cpp
+            else if (st.key == "original") SetOriginal(v != 0);  // F1 > Display > Original mode, as the switch
             else  // any of the game's own settings, by its name in settings.toml
                 for (const app::Option& o : app::kGame.options)
                     if (st.key == o.key) {

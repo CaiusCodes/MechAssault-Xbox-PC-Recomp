@@ -335,6 +335,10 @@ struct GameInfo {
     // now: opening it or asking for its attributes finds nothing (kernel/files.cpp), e.g. the intro movie that F1 >
     // Game > Skip intro leaves out. Null: every file is there
     bool (*file_hidden)(const std::string& path) = nullptr;
+    // mechassault-recomp patch (Original switch, 2026-12-26): a setting of the runtime's F1 pages (its key in the
+    // settings file) that the game holds at a fixed value right now: its row is greyed out (overlay.cpp Held). The
+    // game's rows at the top of each page come through GameInfo::menu with MenuPage("Top <page>"). Null: none held
+    bool (*held)(const char* key) = nullptr;
 };
 extern const GameInfo kGame;
 
