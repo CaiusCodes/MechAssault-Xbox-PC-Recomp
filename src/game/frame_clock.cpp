@@ -29,9 +29,11 @@
 #include "kernel/kernel.h"
 
 namespace mechassault { void GrinderPlusFrame(X86Context& ctx); }  // src/game/grinder_plus.cpp
+namespace mechassault { void BotsFrame(X86Context& ctx); }        // src/game/bots.cpp
 
 void MechAssaultWholeMs(X86Context& ctx, uint8_t*) {
     mechassault::GrinderPlusFrame(ctx);
+    mechassault::BotsFrame(ctx);
     static const bool off = [] {
         const char* v = std::getenv("XBE_MS_CARRY");
         return v && std::strcmp(v, "0") == 0;

@@ -1,0 +1,579 @@
+// AI bots in multiplayer matches (Rev 1): computer-driven 'Mechs fill the places people leave free in Destruction, Team
+// Destruction and the two Last Man Standing types, on one console and over System Link. docs/BOTS.md has the rules,
+// the menus and what was tested.
+//
+// A bot is a player like any other. When a level starts, the game makes a player for each person in the session
+// (0x1C5980 through the player maker 0x1CDD20, from 0x1CE0F0); right after that every PC makes the same bots with the
+// same maker, from the same options, in the same order (MechAssaultBotsMake). So each bot has a name, a side, a
+// colour, a place in the score table, a level start and a 'Mech of its own, made, painted, scored and brought back
+// after a kill by the game itself, and named in the game's own messages by its network word (pad + 1 | slot << 8), which
+// the bots take from the slots no person has. The PC that runs the game (the host; on one console that console) then
+// hands each bot's 'Mech to the campaign's AI (Frame), again after every respawn, which gives a 'Mech back to its
+// player as a puppet. The other PCs see a bot as they see a person on another PC: through the host's player messages.
+// Nothing new goes over the network during a match.
+//
+// The options travel with the game: on one console they are the host's own choice; over System Link the host puts
+// them in the game's "user2" setting (MechAssaultBotsAnnounce), which the game announces and copies to every PC in the
+// game but never reads itself, and each PC reads them back from the game it is in.
+//
+// The arenas come without the map of ways the campaign's AI walks by (only the missions and the two Grinder arenas
+// have one). The game still holds the tool that made those maps (0x1AA190, called by nothing): the host builds one
+// when the match begins, over the box the level starts span. Some arenas carry a "no-go" bitmap that cuts their map
+// into pieces with no way between the bases (Icepack, River City); there the map is built without it, and a bot may
+// step wherever a person may (MechAssaultBotsStep).
+#include <toml++/toml.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdint>
+#include <cstdio>
+#include <cstring>
+#include <filesystem>
+#include <fstream>
+#include <initializer_list>
+#include <iterator>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include "app/app.h"
+#include "common/release.h"
+#include "core/log.h"
+#include "cpu/x86_context.h"
+#include "game/bots.h"
+#include "kernel/kernel.h"
+#include "kernel/memory.h"
+
+namespace mechassault::bots {
+
+// --- options
+
+// the number: 0xB7 in the top byte, then the count (3 bits), the skill (2) and the first team's bots plus one (4; 0
+// shares them out). Bits 9 to 23 are 0: a later version can use them, and this one refuses what it doesn't know
+uint32_t Options::Pack() const {
+    if (count <= 0) return 0;
+    return 0xB7000000u | uint32_t(std::min(count, 7)) | uint32_t(skill & 3) << 3 | uint32_t(std::clamp(red + 1, 0, 8)) << 5;
+}
+bool Options::Unpack(uint32_t v, Options& o) {
+    if ((v & 0xFFFFFE00u) != 0xB7000000u) return false;
+    Options r;
+    r.count = int(v & 7);
+    r.skill = int(v >> 3 & 3);
+    r.red = int(v >> 5 & 15) - 1;
+    if (r.count < 1 || r.red > 7) return false;
+    o = r;
+    return true;
+}
+
+// Destruction (10), Team Destruction (3), Last Man Standing (9) and Team Last Man Standing (1)
+bool TypeHasBots(uint32_t type) { return type == 10 || type == 3 || type == 9 || type == 1; }
+bool TeamType(uint32_t type) { return type == 3 || type == 1; }
+
+std::string Say(const char* en, const char* de, const char* fr) {
+    const uint32_t lang = app::Get().language;
+    return lang == 3 ? de : lang == 4 ? fr : en;
+}
+
+// --- the choice, kept in settings\bots.toml (the game's saves are not touched)
+
+namespace {
+
+std::filesystem::path File() {
+    const int n = app::Instance();
+    return app::Paths().settings / (n > 1 ? "bots-" + std::to_string(n) + ".toml" : std::string("bots.toml"));
+}
+Options& Kept() {
+    static Options o = [] {
+        Options r;
+        std::error_code ec;
+        if (!std::filesystem::exists(File(), ec)) return r;
+        try {
+            std::ifstream in(File(), std::ios::binary);
+            const toml::table t = toml::parse(in);
+            r.count = int(std::clamp<int64_t>(t["count"].value_or(int64_t(0)), 0, 7));
+            r.skill = int(std::clamp<int64_t>(t["skill"].value_or(int64_t(1)), 0, 3));
+            r.red = int(std::clamp<int64_t>(t["first_team"].value_or(int64_t(-1)), -1, 7));
+        } catch (const std::exception& e) {
+            LOGW("bots: %s not readable, starting afresh (%s)", File().filename().string().c_str(), e.what());
+        }
+        return r;
+    }();
+    return o;
+}
+
+}  // namespace
+
+Options Chosen() { return Kept(); }
+void Choose(const Options& o) {
+    Options& k = Kept();
+    if (k.count == o.count && k.skill == o.skill && k.red == o.red) return;
+    k = o;
+    std::filesystem::path part = File();
+    part += ".new";
+    {
+        std::ofstream out(part, std::ios::binary | std::ios::trunc);
+        out << "# AI bots in multiplayer: the host's last choice (count 0 to 7; skill 0 easy to 3 expert; first_team -1 shares them out)\n"
+            << "count = " << o.count << "\nskill = " << o.skill << "\nfirst_team = " << o.red << "\n";
+        if (!out) return;
+    }
+    std::error_code ec;
+    std::filesystem::rename(part, File(), ec);
+    if (ec) LOG_FIRST(3, "bots: the choice was not written (%s)", ec.message().c_str());
+}
+
+namespace {
+
+using kernel::R32;
+using kernel::W32;
+
+// Rev 1
+constexpr uint32_t kSession = 0x3B5770, kSessionVt = 0x337100;  // the network session: type +0x354, mode +0x35C (2 one console)
+constexpr uint32_t kWorldPtr = 0x3B06F8, kIsHost = 0xCE840;      // the world; thiscall (world) -> this PC runs the game
+constexpr uint32_t kSetupPtr = 0x3B3B00;                         // the level's setup: +0x134 the 'Mechs the level offers
+constexpr uint32_t kPlayersBegin = 0x3B3A8C, kPlayersEnd = 0x3B3A90, kMechOf = 0xDDED0;
+constexpr uint32_t kMakePlayer = 0x1CDD20;                       // cdecl (player info, session)
+constexpr uint32_t kGameInfo = 0x1C5530, kGameKey = 0x3B5758;    // (key) -> the game this PC is in; its settings
+constexpr uint32_t kIntSetting = 0x1E4380, kUser2 = 0x337144;    // thiscall (game; name) -> the number; "user2"
+constexpr uint32_t kSeed = 0x1C75F0;                             // thiscall (session) -> the game's shared random seed
+constexpr uint32_t kCountPlayers = 0x1C5FC0;                     // thiscall (session) -> people in Staging
+constexpr uint32_t kMechVt = 0x31FCA0;
+constexpr uint32_t kStarts = 0x3B50E0;                           // the level starts' ids: begin, end
+constexpr uint32_t kPaths = 0x3B3880;                            // the level's ways: +0xA4 for 'Mechs, +0xB4 the other
+constexpr uint32_t kGround = 0x3B4C88;                           // +0xA4 the no-go bitmap
+constexpr uint32_t kBuildWays = 0x1AA190, kWaysInit = 0x1A8C40;  // thiscall (map; entities, x0, z0, width, depth)
+constexpr uint32_t kAlloc = 0x1E020, kFree = 0x1E060;            // the game's heap, cdecl
+constexpr uint32_t kElemental = 0x7E33;
+constexpr float kSight = 3000;  // how far a bot looks for someone to fight (an arena is about 2000 across)
+
+bool Ok(uint32_t va, uint32_t size) { return va >= 0x10000 && mem::IsCommitted(va) && mem::IsCommitted(va + size - 1); }
+float Float(uint32_t va) { return kernel::G<float>(va); }
+uint32_t Call(X86Context& ctx, uint32_t fn, uint32_t self, std::initializer_list<uint32_t> args) {
+    const uint32_t ecx = ctx.ecx;
+    ctx.ecx = self;
+    const uint32_t r = kernel::CallGuest(ctx, fn, args);
+    ctx.ecx = ecx;
+    return r;
+}
+uint32_t Session() {
+    const uint32_t s = R32(kSession);
+    return Ok(s, 0x700) && R32(s) == kSessionVt ? s : 0;
+}
+uint32_t World() {
+    const uint32_t w = R32(kWorldPtr);
+    return Ok(w, 0xAC) ? w : 0;
+}
+uint32_t Db() {
+    const uint32_t w = World(), db = w ? R32(w + 0xA8) : 0;
+    return Ok(db, 0x60) ? db : 0;
+}
+uint32_t Find(uint32_t id) {
+    const uint32_t db = Db();
+    if (!db || !id) return 0;
+    const uint32_t b0 = R32(db + 0x30), b1 = R32(db + 0x34);
+    if (!b0 || b1 <= b0) return 0;
+    int guard = 0;
+    for (uint32_t e = R32(b0 + 4 * (id % ((b1 - b0) / 4))); Ok(e, 12) && guard < 4096; e = R32(e), guard++)
+        if (R32(e + 4) == id) return R32(e + 8);
+    return 0;
+}
+std::vector<uint32_t> Players() {
+    std::vector<uint32_t> out;
+    const uint32_t b = R32(kPlayersBegin), e = R32(kPlayersEnd);
+    if (!Ok(b, 4) || e <= b || e - b > 4 * 16) return out;
+    for (uint32_t p = b; p < e; p += 4)
+        if (const uint32_t player = R32(p); Ok(player, 0x198)) out.push_back(player);
+    return out;
+}
+// the players made so far, before the level lists them (it does once they are placed): every entity of the player
+// class in the level's table, but the template they are made from
+constexpr uint32_t kPlayerClass = 0x3B3A84, kIsA = 0x6EF90;  // thiscall (entity; class) -> it is one
+std::vector<uint32_t> PlayersMade(X86Context& ctx) {
+    std::vector<uint32_t> out;
+    const uint32_t db = Db(), b0 = db ? R32(db + 0x30) : 0, b1 = db ? R32(db + 0x34) : 0;
+    if (!b0 || b1 <= b0 || b1 - b0 > 4 * 65536) return out;
+    for (uint32_t b = b0; b < b1; b += 4) {
+        int guard = 0;
+        for (uint32_t e = R32(b); Ok(e, 12) && guard < 4096; e = R32(e), guard++) {
+            const uint32_t obj = R32(e + 8);
+            if (!Ok(obj, 0x198) || (R32(obj + 4) & 0x10) || !kernel::G<uint8_t>(obj + 0xC3) || !kernel::G<uint16_t>(obj + 0xB4)) continue;
+            if (Call(ctx, kIsA, obj, {R32(kPlayerClass)}) & 0xFF) out.push_back(obj);
+        }
+    }
+    return out;
+}
+uint16_t Word(uint32_t player) { return kernel::G<uint16_t>(player + 0xB4); }
+bool Place(uint32_t obj, float* xyz) {
+    const uint32_t frame = Ok(obj, 0xA8) ? R32(obj + 0xA0) : 0;
+    if (!Ok(frame, 0x78)) return false;
+    const uint32_t body = R32(obj + 0xA4), at = Ok(body, 12) ? body : frame + 0x48;
+    for (uint32_t i = 0; i < 3; i++) xyz[i] = Float(at + 4 * i);
+    return true;
+}
+float Apart(const float* a, const float* b) { return std::hypot(a[0] - b[0], a[2] - b[2]); }
+bool Down(uint32_t mech) { return !Ok(mech, 0x8C4) || R32(mech + 0x8C0) != 0 || kernel::G<uint8_t>(mech + 0x81) != 0; }
+bool Spectator(uint32_t mech) { return R32(mech + 0x4C0) == 0x16; }  // Last Man Standing's stand-in after a death
+
+// the same numbers on every PC, whatever its C++ library (Windows and Linux PCs play together)
+struct Dice {
+    uint32_t s;
+    uint32_t Next() {
+        s = s * 1664525u + 1013904223u;
+        return s >> 8;
+    }
+    int Below(int n) { return n > 0 ? int(Next() % uint32_t(n)) : 0; }
+};
+
+// callsigns of our own, one per bot, drawn anew for each match from the game's seed
+constexpr const char* kCallsigns[] = {"Anvil",  "Brimstone", "Cinder", "Dagger", "Ember",   "Flint",  "Gauntlet", "Havoc",
+                                      "Ironside", "Jackal",  "Kestrel", "Lancer", "Mauler", "Nomad",  "Onyx",     "Piston",
+                                      "Quarry", "Rampart",   "Sable",  "Talon",  "Umbra",   "Vandal", "Warden",   "Zephyr"};
+
+// how a bot fights at each skill: its aim (the AI's accuracy, at most 100), how long it holds the trigger and the pause
+// between bursts, all as shares of what the 'Mech's own AI settings say. The pause is what tells most (docs/BOTS.md)
+constexpr float kAim[4] = {0.55f, 0.8f, 1.0f, 1.35f}, kBurst[4] = {0.8f, 1.0f, 1.0f, 1.25f}, kPause[4] = {2.2f, 1.4f, 1.0f, 0.65f};
+
+struct Base {  // a 'Mech's own AI settings, before a skill was applied to them
+    float aim, burst, pause;
+};
+
+struct Match {
+    bool active = false;   // this level has bots
+    bool host = false;     // and this PC drives them
+    bool local = false;    // one console
+    Options o;
+    std::vector<uint16_t> words;  // the bots' network words
+    bool ways = false;     // the map of ways was seen to
+    bool open = false;     // built without the no-go bitmap: bots step anywhere
+    uint32_t db = 0;       // the level's ways object while we made it (a stand-in in an arena)
+    std::unordered_map<uint32_t, Base> base;  // by 'Mech id
+    double begun = 0;
+};
+Match g;
+uint32_t g_map = 0, g_standin = 0;  // what we built for the last level, freed once a new one starts
+
+double Now() { return kernel::G<double>(0x38D758); }
+
+// --- making the bots (every PC)
+
+uint32_t Wide(const std::string& s) {  // the player maker copies the name
+    static uint32_t base = 0;
+    if (!base && !(base = mem::AllocSystem(128))) return 0;
+    const size_t n = std::min<size_t>(s.size(), 31);
+    for (size_t i = 0; i < n; i++) kernel::W16(base + 2 * uint32_t(i), uint16_t(uint8_t(s[i])));
+    kernel::W16(base + 2 * uint32_t(n), 0);
+    return base;
+}
+
+void FreeWays(X86Context& ctx) {
+    if (g_map) Call(ctx, R32(R32(g_map)), g_map, {1});  // its destructor, which frees it
+    if (g_standin) kernel::CallGuest(ctx, kFree, {g_standin});
+    g_map = g_standin = 0;
+}
+
+void Make(X86Context& ctx) {
+    g = {};
+    FreeWays(ctx);  // the last level is gone by now
+    const uint32_t session = Session();
+    if (!Rev1() || !session || !Db()) return;
+    const uint32_t type = R32(session + 0x354);
+    if (!TypeHasBots(type)) return;
+    Options o;
+    const bool local = R32(session + 0x35C) == 2;
+    if (local) {
+        o = Chosen();
+    } else {
+        const uint32_t game = kernel::CallGuest(ctx, kGameInfo, {kGameKey});
+        if (!game || !Options::Unpack(Call(ctx, kIntSetting, game, {kUser2}), o)) return;
+    }
+    const std::vector<uint32_t> people = PlayersMade(ctx);
+    const int n = std::min(o.count, kMostPlayers - int(people.size()));
+    if (n <= 0 || people.empty()) return;
+    const bool teams = TeamType(type);
+
+    bool slot_used[8] = {}, colour_used[12] = {};
+    int side[4] = {};
+    for (uint32_t p : people) {
+        slot_used[kernel::G<uint8_t>(p + 0xB5) & 7] = true;
+        const uint32_t c = R32(p + 0xD8);
+        if (c < 12) colour_used[c] = true;
+        if (teams && c < 4) side[c]++;
+    }
+    // the 'Mechs the level offers (all 21 in an arena), but the Elemental, which is no 'Mech
+    std::vector<uint32_t> mechs;
+    const uint32_t setup = R32(kSetupPtr);
+    if (Ok(setup, 0x140)) {
+        const uint32_t b = R32(setup + 0x134), e = R32(setup + 0x138);
+        if (Ok(b, 4) && e > b && e - b <= 4 * 64)
+            for (uint32_t p = b; p < e; p += 4)
+                if (R32(p) != kElemental) mechs.push_back(R32(p));
+    }
+    if (mechs.empty()) mechs = {0x6A85, 0x6A7D, 0x6A79, 0x6A93, 0x6A8B, 0x6A8F};  // Uller, Uziel, Vulture, Catapult, Thor, Mad Cat
+    Dice dice{Call(ctx, kSeed, session, {}) ^ 0x5B07u};
+    std::vector<int> names(std::size(kCallsigns));
+    for (size_t i = 0; i < names.size(); i++) names[i] = int(i);
+    for (size_t i = names.size() - 1; i > 0; i--) std::swap(names[i], names[size_t(dice.Below(int(i) + 1))]);
+
+    // the sides: as the host chose, or each bot to the side with the fewest so far; never everyone on one side
+    std::vector<int> sides;
+    for (int i = 0; i < n; i++) {
+        int t = 0;
+        if (o.red >= 0) {
+            t = i < o.red ? 0 : 1;
+        } else {
+            for (int k = 1; k < 4; k++)
+                if ((k == 1 || side[k]) && side[k] < side[t]) t = k;
+        }
+        sides.push_back(t);
+        side[t]++;
+    }
+    if (teams) {
+        int used = 0;
+        for (int k = 0; k < 4; k++) used += side[k] > 0;
+        if (used < 2) {  // all on one side: the bots go to another, as many as it takes to even them out
+            const int full = sides.empty() ? 0 : sides[0], other = full == 0 ? 1 : 0;
+            for (int i = 0; i < n && side[other] < side[full]; i++)
+                if (sides[size_t(i)] == full) sides[size_t(i)] = other, side[full]--, side[other]++;
+        }
+    }
+
+    const uint32_t info = mem::AllocSystem(0x40);
+    if (!info) return;
+    const uint32_t regs[] = {ctx.eax, ctx.ecx, ctx.edx};
+    int slot = 7, colour = 0;
+    for (int i = 0; i < n; i++) {
+        while (slot > 0 && slot_used[slot]) slot--;
+        if (slot <= 0 || slot_used[slot]) break;
+        slot_used[slot] = true;
+        while (colour < 11 && colour_used[colour]) colour++;
+        colour_used[colour] = true;
+        std::memset(kernel::HostPtr(info), 0, 0x34);
+        const std::string name = kCallsigns[names[size_t(i)]];
+        W32(info + 0x00, Wide(name));
+        W32(info + 0x04, 0xFFFFFFFFu);  // on no PC: a person leaving takes no bot with them
+        W32(info + 0x08, uint32_t(slot));
+        W32(info + 0x0C, 0);            // pad 0: its word is 1 | slot << 8
+        W32(info + 0x10, mechs[size_t(dice.Below(int(mechs.size())))]);
+        W32(info + 0x14, teams ? uint32_t(sides[size_t(i)]) : uint32_t(colour));  // the side, or the colour
+        W32(info + 0x1C, uint32_t(people.size()) + uint32_t(i));                 // its place, which picks its nation
+        kernel::CallGuest(ctx, kMakePlayer, {info, session});
+        g.words.push_back(uint16_t(1 | slot << 8));
+        LOGI("bots: %s, slot %d, 'Mech %u, %s %u", name.c_str(), slot, R32(info + 0x10), teams ? "side" : "colour", R32(info + 0x14));
+    }
+    ctx.eax = regs[0], ctx.ecx = regs[1], ctx.edx = regs[2];
+    if (g.words.empty()) return;
+    g.active = true;
+    g.local = local;
+    g.o = o;
+    g.host = local || (Call(ctx, kIsHost, World(), {}) & 0xFF) != 0;
+    g.begun = Now();
+    LOGI("bots: %zu in game type %u with %zu %s, skill %d, %s", g.words.size(), type, people.size(), people.size() == 1 ? "person" : "people",
+         o.skill, g.host ? "driven here" : "driven by the host");
+}
+
+// --- the map of ways (the host)
+
+struct Way {
+    uint32_t node;
+    float x, z;
+};
+std::vector<Way> Nodes(uint32_t map) {
+    std::vector<Way> out;
+    const uint32_t a = R32(map + 4), b = R32(map + 8);
+    if (!Ok(a, 4) || b <= a || b - a > 4 * 40000 || !Ok(a, b - a)) return out;
+    for (uint32_t p = a; p < b; p += 4)
+        if (const uint32_t n = R32(p); Ok(n, 0x34)) out.push_back({n, Float(n + 0xC), Float(n + 0x14)});
+    return out;
+}
+// how many of the places reach the first one's piece of the map
+int Joined(uint32_t map, const std::vector<std::array<float, 3>>& at) {
+    const std::vector<Way> ways = Nodes(map);
+    if (ways.empty() || at.empty()) return 0;
+    std::unordered_map<uint32_t, size_t> index;
+    for (size_t i = 0; i < ways.size(); i++) index.emplace(ways[i].node, i);
+    std::vector<size_t> near;
+    for (const auto& p : at) {
+        size_t best = 0;
+        float d = 1e30f;
+        for (size_t i = 0; i < ways.size(); i++) {
+            const float e = std::hypot(ways[i].x - p[0], ways[i].z - p[2]);
+            if (e < d) d = e, best = i;
+        }
+        near.push_back(best);
+    }
+    std::vector<char> seen(ways.size(), 0);
+    std::vector<size_t> todo{near[0]};
+    seen[near[0]] = 1;
+    while (!todo.empty()) {
+        const uint32_t n = ways[todo.back()].node;
+        todo.pop_back();
+        const uint32_t l = R32(n + 0x18), stop = R32(n + 0x1C);
+        if (!l || stop <= l || stop - l > 4 * 256 || !Ok(l, stop - l)) continue;
+        for (uint32_t q = l; q < stop; q += 4)
+            if (const auto it = index.find(R32(q)); it != index.end() && !seen[it->second]) seen[it->second] = 1, todo.push_back(it->second);
+    }
+    int joined = 0;
+    for (size_t i : near) joined += seen[i];
+    return joined;
+}
+uint32_t Build(X86Context& ctx, uint32_t x0, uint32_t z0, uint32_t w, uint32_t d) {
+    const uint32_t map = kernel::CallGuest(ctx, kAlloc, {0x3C});
+    if (!map) return 0;
+    Call(ctx, kWaysInit, map, {});
+    if (!(Call(ctx, kBuildWays, map, {Db(), x0, z0, w, d}) & 0xFF) || Nodes(map).empty()) {
+        Call(ctx, R32(R32(map)), map, {1});
+        return 0;
+    }
+    return map;
+}
+
+void Ways(X86Context& ctx) {
+    g.ways = true;
+    const uint32_t level = R32(kPaths);
+    if (Ok(level, 0xB8) && Ok(R32(level + 0xA4), 0x3C) && R32(R32(level + 0xA4) + 8) != R32(R32(level + 0xA4) + 4)) {
+        g.db = level;  // the level has its own (a Grinder arena, a downloaded map with one)
+        LOGI("bots: the level has its own map of ways");
+        return;
+    }
+    std::vector<std::array<float, 3>> starts;
+    const uint32_t b = R32(kStarts), e = R32(kStarts + 4);
+    if (Ok(b, 4) && e > b && e - b <= 4 * 64)
+        for (uint32_t p = b; p < e; p += 4)
+            if (const uint32_t s = Find(R32(p)); Ok(s, 0xA8)) starts.push_back({Float(s + 0x98), Float(s + 0x9C), Float(s + 0xA0)});
+    if (starts.size() < 2) {
+        LOGW("bots: %zu level starts, no map of ways", starts.size());
+        return;
+    }
+    float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f};
+    for (const auto& s : starts)
+        for (int k = 0; k < 2; k++) lo[k] = std::min(lo[k], s[k * 2]), hi[k] = std::max(hi[k], s[k * 2]);
+    const uint32_t x0 = uint32_t(std::max(0, int(lo[0]) / 20 * 20 - 260)), z0 = uint32_t(std::max(0, int(lo[1]) / 20 * 20 - 260));
+    const uint32_t w = uint32_t(std::max(100, int(hi[0]) + 260 - int(x0))), d = uint32_t(std::max(100, int(hi[1]) + 260 - int(z0)));
+    const double t0 = Now();
+    const uint32_t ground = R32(kGround), bits = Ok(ground, 0xA8) ? R32(ground + 0xA4) : 0;
+    uint32_t map = Build(ctx, x0, z0, w, d);
+    int joined = map ? Joined(map, starts) : 0;
+    if (map && joined < int(starts.size()) && bits) {
+        // the no-go bitmap cut the ways between the starts: again without it, and the bots may step anywhere
+        W32(ground + 0xA4, 0);
+        const uint32_t open = Build(ctx, x0, z0, w, d);
+        W32(ground + 0xA4, bits);
+        const int open_joined = open ? Joined(open, starts) : 0;
+        if (open && open_joined > joined) {
+            Call(ctx, R32(R32(map)), map, {1});
+            map = open, joined = open_joined;
+            g.open = true;
+        } else if (open) {
+            Call(ctx, R32(R32(open)), open, {1});
+        }
+    }
+    if (!map) {
+        LOGW("bots: no map of ways was made");
+        return;
+    }
+    uint32_t db = level;
+    if (!Ok(db, 0xB8)) {  // an arena has no ways object: a stand-in with only the two maps in it
+        db = kernel::CallGuest(ctx, kAlloc, {0xC0});
+        if (!db) return;
+        std::memset(kernel::HostPtr(db), 0, 0xC0);
+        W32(kPaths, db);
+        g_standin = db;
+    }
+    W32(db + 0xA4, map);
+    W32(db + 0xB4, map);
+    g_map = map;
+    g.db = db;
+    LOGI("bots: map of ways %u,%u %ux%u: %zu places, %d of %zu starts joined%s, %.0f ms", x0, z0, w, d, Nodes(map).size(), joined, starts.size(),
+         g.open ? ", without the no-go bitmap" : "", (Now() - t0) * 1000);
+}
+
+// --- driving them (the host)
+
+void Drive(X86Context& ctx, uint32_t session, uint32_t mech) {
+    const uint32_t id = R32(mech + 0x28);
+    if (!g.base.count(id)) g.base[id] = {Float(mech + 0x18C), Float(mech + 0x1AC), Float(mech + 0x1B0)};
+    const Base& b = g.base[id];
+    const int s = std::clamp(g.o.skill, 0, 3);
+    kernel::G<float>(mech + 0x18C) = std::min(100.0f, b.aim * kAim[s]);
+    kernel::G<float>(mech + 0x1AC) = b.burst * kBurst[s];
+    kernel::G<float>(mech + 0x1B0) = b.pause * kPause[s];
+    kernel::G<float>(mech + 0x1A0) = kSight;
+    kernel::G<float>(mech + 0x1A4) = kSight;
+    W32(mech + 4, R32(mech + 4) & ~0x30000u);
+    Call(ctx, R32(R32(session + 4) + 8), session + 4, {mech, 0});  // this PC sends it from now on
+    const uint32_t ai = Call(ctx, R32(R32(mech) + 0xA8), mech, {});
+    if (Ok(ai, 0x120)) {
+        kernel::G<uint8_t>(ai + 0x84) = 1;
+        if (g.db) W32(ai + 0x11C, g.db);
+    }
+    LOG_FIRST(64, "bots: 'Mech %u driven (aim %.1f, burst %.2f, pause %.2f)", id, Float(mech + 0x18C), Float(mech + 0x1AC), Float(mech + 0x1B0));
+}
+
+void Frame(X86Context& ctx) {
+    if (!g.active) return;
+    const uint32_t session = Session();
+    const std::vector<uint32_t> players = session && Db() ? Players() : std::vector<uint32_t>();
+    if (players.empty()) {  // the level is over
+        g.active = false;
+        LOGI("bots: the match is over");
+        return;
+    }
+    if (!g.host) return;
+    const uint32_t regs[] = {ctx.eax, ctx.ecx, ctx.edx};
+    bool ready = true;
+    for (uint32_t p : players) ready = ready && Call(ctx, kMechOf, p, {});
+    if (!g.ways && ready) Ways(ctx);
+    if (g.ways)
+        for (uint32_t p : players) {
+            if (std::find(g.words.begin(), g.words.end(), Word(p)) == g.words.end()) continue;
+            const uint32_t mech = Call(ctx, kMechOf, p, {});
+            if (!Ok(mech, 0x8C8) || R32(mech) != kMechVt || !(R32(mech + 4) & 0x30000) || Down(mech) || Spectator(mech)) continue;
+            Drive(ctx, session, mech);
+        }
+    ctx.eax = regs[0], ctx.ecx = regs[1], ctx.edx = regs[2];
+}
+
+}  // namespace
+
+bool Active() { return g.active; }
+
+}  // namespace mechassault::bots
+
+namespace mechassault {
+// each frame, before the game's update (MechAssaultWholeMs, src/game/frame_clock.cpp)
+void BotsFrame(X86Context& ctx) {
+    if (Rev1()) bots::Frame(ctx);
+}
+}  // namespace mechassault
+
+using namespace mechassault::bots;
+
+// the session's players are made at the level's start (0x1CE0FD, after 0x1C5980): the bots after them
+void MechAssaultBotsMake(X86Context& ctx, uint8_t*) { Make(ctx); }
+
+// a System Link game's settings are announced (0x1CC8F9: "user2" pushed at [esp], 0 there unless the game came from
+// Xbox Live matchmaking; ebx the settings, the game type at +0)
+void MechAssaultBotsAnnounce(X86Context& ctx, uint8_t*) {
+    if (!mechassault::Rev1() || !ctx.ebx || kernel::R32(ctx.esp) != 0 || !TypeHasBots(kernel::R32(ctx.ebx))) return;
+    const uint32_t v = Chosen().Pack();
+    if (!v) return;
+    kernel::W32(ctx.esp, v);
+    LOGI("bots: hosting with %d bots (%08X)", Chosen().count, v);
+}
+
+// Staging's launch counts the sides people are on (eax), and refuses a team game with one: the bots take the other
+void MechAssaultBotsSides(X86Context& ctx, uint8_t*) {
+    const uint32_t session = Session();
+    if (!mechassault::Rev1() || !session || ctx.eax >= 2) return;
+    const uint32_t type = kernel::R32(session + 0x354);
+    if (!TeamType(type)) return;
+    const Options o = Chosen();
+    const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;
+    const int people = int(Call(ctx, kCountPlayers, session, {}));
+    ctx.ecx = ecx, ctx.edx = edx;
+    if (o.count > 0 && people < kMostPlayers) ctx.eax = 2;
+    else ctx.eax = eax;
+}
+
+// an AI 'Mech's step asks the no-go bitmap (0x1A19BC): in an arena whose map was made without it, a bot steps anywhere
+bool MechAssaultBotsStep(X86Context&, uint8_t*) { return g.active && g.open; }

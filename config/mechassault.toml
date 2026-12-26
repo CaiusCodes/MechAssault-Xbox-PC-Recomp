@@ -606,3 +606,42 @@ call = "MechAssaultHeapLock"
 [[hook]]
 at = 0x1FEBC
 call = "MechAssaultHeapLock"
+
+# AI bots in multiplayer matches (src/game/bots.cpp, bots_menu.cpp; docs/BOTS.md). Rev 1 only: the 2002 disc has no
+# bots. Every hook leaves the game alone unless the match was set up with bots.
+# The session's players were made at the level's start (0x1CE0F0): the bots' players are made after them, on every PC
+[[hook]]
+at = 0x1CE0FD
+call = "MechAssaultBotsMake"
+
+# a System Link game's settings are announced (0x1CC620): the bot options go in "user2" (pushed at [esp]), which the game
+# announces and copies but never reads
+[[hook]]
+at = 0x1CC8F9
+call = "MechAssaultBotsAnnounce"
+
+# Staging's launch: the number of sides with someone on them (eax, from 0x1C7B10) counts the bots' sides too
+[[hook]]
+at = 0xA4471
+call = "MechAssaultBotsSides"
+
+[[hook]]
+at = 0xA68C4
+call = "MechAssaultBotsSides"
+
+# an AI 'Mech's step (0x1A1960) asks the level's no-go bitmap; in an arena whose bot map was built without it, a bot
+# may step anywhere a player may (on_true: the step is allowed)
+[[hook]]
+at = 0x1A19BC
+call = "MechAssaultBotsStep"
+on_true = 0x1A19D0
+
+# New Game's update, past its prologue (ecx the screen): the bot row and its page; and its help line (0x944F4, the
+# text at [esp])
+[[hook]]
+at = 0x9425C
+call = "MechAssaultBotsNewGame"
+
+[[hook]]
+at = 0x944F4
+call = "MechAssaultBotsHelp"
