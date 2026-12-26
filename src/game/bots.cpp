@@ -479,14 +479,16 @@ void Ways(X86Context& ctx) {
         LOGW("bots: no map of ways was made");
         return;
     }
-    uint32_t db = level;
-    if (!Ok(db, 0xB8)) {  // an arena has no ways object: a stand-in with only the two maps in it
-        db = kernel::CallGuest(ctx, kAlloc, {0xC0});
-        if (!db) return;
-        std::memset(kernel::HostPtr(db), 0, 0xC0);
-        W32(kPaths, db);
-        g_standin = db;
+    // a stand-in ways object with only our map in it, also over a level's own whose 'Mech map is empty: the game's
+    // object keeps its own maps and frees them itself (the level's end puts 0 in [0x3B3880])
+    const uint32_t db = kernel::CallGuest(ctx, kAlloc, {0xC0});
+    if (!db) {
+        Call(ctx, R32(R32(map)), map, {1});
+        return;
     }
+    std::memset(kernel::HostPtr(db), 0, 0xC0);
+    W32(kPaths, db);
+    g_standin = db;
     W32(db + 0xA4, map);
     W32(db + 0xB4, map);
     g_map = map;
@@ -569,12 +571,124 @@ void Unstick(X86Context& ctx, const std::vector<uint32_t>& players) {
     }
 }
 
+// --- the watch (the host): a bot that makes no headway for more than 10 s while it has nobody to fight is named in the
+// log once, with what its AI was after, and again when it gets going; the match's count and longest at its end
+constexpr double kStallAfter = 10;
+constexpr float kHeadway = 40, kFightWithin = 400;
+constexpr uint32_t kSees = 0x124610;  // cdecl (entity, 'Mech, range, 0) -> it is in sight within the range
+int Health(uint32_t mech) {
+    const uint32_t d = R32(mech + 0x1E4);
+    return Ok(d, 0xC) ? int(R32(d + 8)) : 0;
+}
+struct Watched {
+    float at[3];
+    double since = 0, hurt = -100;
+    int hp = 0;
+    bool stalled = false;
+};
+struct Watch {
+    std::unordered_map<uint16_t, Watched> bots;
+    double next = 0;
+    int stalls = 0;
+    double longest = 0;
+    int on_person = 0, on_bot = 0, person_foes = 0, bot_foes = 0;  // samples of what the bots were after, and who was there
+} w;
+void EndStall(uint16_t word, Watched& b, double now, const char* why) {
+    if (!b.stalled) return;
+    b.stalled = false;
+    w.longest = std::max(w.longest, now - b.since);
+    LOGI("bots: watch: bot %04X going again after %.0f s (%s)", word, now - b.since, why);
+}
+void Look(X86Context& ctx, const std::vector<uint32_t>& players) {
+    const double now = Now();
+    if (now < w.next) return;
+    w.next = now + 0.5;
+    struct Up {
+        uint32_t mech;
+        float at[3];
+        bool bot;
+    };
+    std::vector<Up> up;
+    for (uint32_t p : players) {
+        const uint32_t m = Call(ctx, kMechOf, p, {});
+        Up u{m, {}, std::find(g.words.begin(), g.words.end(), Word(p)) != g.words.end()};
+        if (Ok(m, 0x8C8) && R32(m) == kMechVt && !Down(m) && !Spectator(m) && Place(m, u.at)) up.push_back(u);
+    }
+    for (uint32_t p : players) {
+        const uint16_t word = Word(p);
+        if (std::find(g.words.begin(), g.words.end(), word) == g.words.end()) continue;
+        const uint32_t m = Call(ctx, kMechOf, p, {});
+        float at[3];
+        if (!Ok(m, 0x8C8) || R32(m) != kMechVt || Down(m) || Spectator(m) || !Place(m, at)) {
+            if (auto it = w.bots.find(word); it != w.bots.end()) EndStall(word, it->second, now, "down"), w.bots.erase(it);
+            continue;
+        }
+        auto [it, fresh] = w.bots.try_emplace(word);
+        Watched& b = it->second;
+        const int hp = Health(m);
+        if (fresh) {
+            std::copy(at, at + 3, b.at), b.since = now, b.hp = hp;
+            continue;
+        }
+        if (hp < b.hp) b.hurt = now;
+        b.hp = hp;
+        {
+            const uint32_t ai = Call(ctx, R32(R32(m) + 0xA8), m, {});
+            const uint32_t target = Ok(ai, 0x160) ? R32(ai + 0x88) : 0;
+            for (const Up& u : up)
+                if (u.mech != m && R32(u.mech + 0x90) != R32(m + 0x90)) {
+                    (u.bot ? w.bot_foes : w.person_foes) += 1;
+                    if (u.mech == target) (u.bot ? w.on_bot : w.on_person) += 1;
+                }
+        }
+        bool fighting = now - b.hurt < 3;
+        const uint32_t nation = R32(m + 0x90);
+        float nearest = 1e9f;
+        for (const Up& u : up) {
+            if (u.mech == m || R32(u.mech + 0x90) == nation) continue;
+            const float d = Apart(at, u.at);
+            nearest = std::min(nearest, d);
+            if (!fighting && d < kFightWithin) {
+                float range = kFightWithin;
+                uint32_t bits;
+                std::memcpy(&bits, &range, 4);
+                fighting = (kernel::CallGuest(ctx, kSees, {u.mech, m, bits, 0}) & 0xFF) != 0;
+            }
+        }
+        if (fighting || Apart(at, b.at) > kHeadway || now < b.since) {
+            EndStall(word, b, now, fighting ? "fighting" : "moving");
+            std::copy(at, at + 3, b.at), b.since = now;
+            continue;
+        }
+        if (!b.stalled && now - b.since > kStallAfter) {
+            b.stalled = true;
+            w.stalls++;
+            const uint32_t ai = Call(ctx, R32(R32(m) + 0xA8), m, {});
+            const uint32_t target = Ok(ai, 0x160) ? R32(ai + 0x88) : 0;
+            float tat[3] = {};
+            const bool has = Ok(target, 0xA8) && Place(target, tat);
+            LOGI("bots: watch: bot %04X ('Mech %u) stalled at (%.0f, %.0f), nearest foe %.0f, target %u at %.0f, ai mode %u place %08X",
+                 word, R32(m + 0x28), at[0], at[2], nearest, has ? R32(target + 0x28) : 0, has ? Apart(at, tat) : -1.0f,
+                 Ok(ai, 0x160) ? R32(ai + 0x100) : 0, Ok(ai, 0x160) ? R32(ai + 0x150) : 0);
+        }
+    }
+}
+void WatchEnd() {
+    const double now = Now();
+    for (auto& [word, b] : w.bots) EndStall(word, b, now, "match over");
+    LOGI("bots: watch: %d stalls over 10 s, longest %.0f s; after a person %.0f%% of the time a person was a foe, a bot %.0f%%", w.stalls,
+         w.longest, w.person_foes ? 100.0 * w.on_person / w.person_foes : 0.0, w.bot_foes ? 100.0 * w.on_bot / w.bot_foes : 0.0);
+
+    w = {};
+}
+
 void Frame(X86Context& ctx) {
     if (!g.active) return;
     const uint32_t session = Session();
     const std::vector<uint32_t> players = session && Db() ? Players() : std::vector<uint32_t>();
     if (players.empty()) {  // the level is over
         g.active = false;
+        if (g.host) WatchEnd();
         LOGI("bots: the match is over");
         return;
     }
@@ -591,6 +705,7 @@ void Frame(X86Context& ctx) {
             Drive(ctx, session, mech);
         }
     if (g.ways && ++g.frames % 64 == 0) Unstick(ctx, players);
+    if (g.ways) Look(ctx, players);
     ctx.eax = regs[0], ctx.ecx = regs[1], ctx.edx = regs[2];
 }
 
