@@ -88,7 +88,10 @@ void UpdatePads() {
 bool g_combo_down = false;     // Back and Start both held on some controller
 bool g_combo_pending = false;  // pressed, not yet read by the menu
 bool g_combo_latch = false;    // kept from the game until Back and Start are both let go
-bool g_menu_was_open = false;  // the menu closed: buttons kept from the game until all are let go
+// the menu closed: a port's buttons kept from the game until all of them are let go. One for each port: the
+// controller-ports thread (xapi.cpp) polls all four every 250 ms, and an empty port, with nothing held, cleared a
+// single flag while the B that closed the menu was still down on port 0, which then reached the game (issue #19)
+bool g_menu_was_open[4] = {};
 
 void UpdateCombo() {
     bool both = false, either = false;
@@ -334,9 +337,10 @@ Pad Poll(int port) {
                 std::any_of(std::begin(p.analog), std::begin(p.analog) + 6, [](uint8_t a) { return a > 0x20; });
     {
         std::lock_guard lock(g_lock);
-        if (open) g_menu_was_open = true;
-        else if (g_menu_was_open && !held) g_menu_was_open = false;
-        open = open || g_menu_was_open;
+        bool& was_open = g_menu_was_open[port & 3];  // Poll is only called with ports 0 to 3
+        if (open) was_open = true;
+        else if (was_open && !held) was_open = false;
+        open = open || was_open;
     }
     if (open) {
         Pad idle;
