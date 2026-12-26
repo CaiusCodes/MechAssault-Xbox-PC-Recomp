@@ -208,14 +208,14 @@ void OriginalMenu() {
                        "textures et graphismes d'origine, et la vidéo d'intro (au prochain démarrage). Désactivé, vos "
                        "propres réglages reviennent exactement. Affichage, son, langue, touches, souris et réseau "
                        "restent comme vous les avez réglés ; les corrections de bugs restent actives."));
-        if (g_original) app::Heading(note);
+        if (g_original) app::Note(note);
         return;
     }
     if (!g_original) return;
     const bool cheats = Rev1() && app::MenuPage("Top Cheats");  // any 'Mech in missions, Rev 1 only
     if (app::MenuPage("Top Graphics") || app::MenuPage("Top Textures") || app::MenuPage("Top Controls") ||
         app::MenuPage("Top Camera") || app::MenuPage("Top Game") || cheats)
-        app::Heading(note);
+        app::Note(note);
 }
 #endif
 
