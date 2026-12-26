@@ -18,6 +18,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -98,6 +99,8 @@ const std::vector<Item>& Items() {
 }
 
 std::map<std::string, int64_t> g_saved;  // [saved_before_original]: the player's own values while the mode is on
+// g_saved is changed on the menu thread (the switch, Hold) and read by app::Save() on the game thread too
+std::recursive_mutex g_saved_lock;
 
 bool Applies(const Item& it) { return !it.rev1_only || Rev1(); }
 int64_t Read(const Item& it) { return it.flag ? int64_t(*it.flag) : int64_t(*it.value); }
@@ -109,6 +112,7 @@ void Write(const Item& it, int64_t v) {
 // while on: each setting at the Xbox's value, the player's own kept first (one not kept yet, as after an update that
 // holds a new setting, is kept now). True when one was changed
 bool Hold() {
+    std::lock_guard<std::recursive_mutex> lock(g_saved_lock);
     bool changed = false;
     for (const Item& it : Items()) {
         if (!Applies(it)) continue;
@@ -137,6 +141,8 @@ bool OriginalHeld(const char* key) {
 
 void SetOriginal(bool on) {
     if (on == g_original) return;
+    {
+    std::lock_guard<std::recursive_mutex> lock(g_saved_lock);
     if (on) {
         g_saved.clear();
         g_original = true;
@@ -151,6 +157,7 @@ void SetOriginal(bool on) {
         g_saved.clear();
         g_original = false;
     }
+    }
     app::Save();
 }
 
@@ -158,6 +165,7 @@ void SetOriginal(bool on) {
 // values held again in case the file was edited by hand
 void OriginalLoaded(const void* table) {
     const toml::table& t = *static_cast<const toml::table*>(table);
+    std::lock_guard<std::recursive_mutex> lock(g_saved_lock);
     g_saved.clear();
     if (const toml::table* kept = t["saved_before_original"].as_table())
         for (const auto& [key, node] : *kept) {
@@ -169,6 +177,7 @@ void OriginalLoaded(const void* table) {
 }
 
 void OriginalSave(void* table) {
+    std::lock_guard<std::recursive_mutex> lock(g_saved_lock);
     if (!g_original || g_saved.empty()) return;
     toml::table kept;
     for (const auto& [key, v] : g_saved) {
