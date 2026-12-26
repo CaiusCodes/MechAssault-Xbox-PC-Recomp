@@ -1,4 +1,4 @@
-MechAssault - native Linux version 0.8.6 (unofficial)
+MechAssault - native Linux version 0.8.7 (unofficial)
 ==========================================================
 
 This is a native Linux version of MechAssault (original Xbox, 2002), made by static recompilation. It runs without
@@ -43,7 +43,8 @@ anisotropic filtering (F1 > Graphics), optional AI textures (F1 > Textures > AI 
 Controls and camera, as on Windows: button icons that match your controller (Steam Deck, Xbox, PlayStation, Nintendo
 Switch or the original Xbox's) or the keyboard and mouse, stick dead zones, sensitivity and Invert Y in F1 > Controls;
 camera distance, height, shake, field of view and the first-person and over-the-shoulder views in F1 > Camera; the
-remastered HUD in F1 > Display > HUD style; Alt+Enter for the window or fullscreen; F1 > Game > Skip
+remastered HUD in F1 > Display > HUD style; F1 > Display > Original mode to put every enhancement back to how
+the game shipped on the Xbox (turning it off gives your settings back); Alt+Enter for the window or fullscreen; F1 > Game > Skip
 intro to start at the title screen (off by default); and multiplayer remembers your last 'Mech, skin and
 hosting settings (F1 > Game).
 
@@ -54,7 +55,12 @@ Players from the internet (as on Windows, the game opens no router ports itself)
 LAN / Virtual LAN (the Xbox's System Link) sends each 'Mech's movement 20 times a second instead of the Xbox's 5, so
 other 'Mechs and their shots show up about 150 ms sooner. Grinder (fighting waves of enemy 'Mechs together) can be
 hosted from LAN / Virtual LAN too, for up to 4 players; it is the first game type in New Game, and everyone needs this
-version. Grinder+, next to it, is Grinder in numbered waves with bosses; Wave Options (or X) sets it up. Online Play shows greyed out in the Multiplayer menu for now: it comes in a later update.
+version. Grinder+, next to it, is Grinder in numbered waves with bosses; Wave Options (or X) sets it up.
+AI 'Mechs (bots) play Destruction, Team Destruction and both Last Man Standing types with you, alone, in split screen
+or hosted over LAN: New Game > AI 'MECHS sets how many (up to 7), their skill and teams (Rev 1 only). New Game's
+kill limits go up to 250 or Unlimited and its time limits up to 60 minutes or None, and every 'Mech can be picked in
+multiplayer from the start.
+Online Play shows greyed out in the Multiplayer menu for now: it comes in a later update.
 
 Downloaded content: the multiplayer maps, 'Mechs and game types released over Xbox Live are not included, but you
 can import the ones you downloaded on your own Xbox. Copy the packs (its E:\TDATA\4D530017 folder, or the folders

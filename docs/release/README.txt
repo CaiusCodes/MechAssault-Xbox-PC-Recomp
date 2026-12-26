@@ -1,4 +1,4 @@
-MechAssault - native PC version 0.8.6 (unofficial, work in progress)
+MechAssault - native PC version 0.8.7 (unofficial, work in progress)
 ==================================================================
 
 This is a native Windows version of MechAssault (original Xbox, 2002), made by static recompilation.
@@ -52,6 +52,8 @@ F1 > Game > Skip intro starts the game at the title screen, without the intro mo
 Alt+Enter switches between the window and fullscreen (F1 > Display > Window mode has every choice).
 The game opens on the display it was last on: move the window to another monitor and it starts there next time.
 F1 > Display > HUD style switches between the original HUD and a remastered one, at any time.
+F1 > Display > Original mode puts every enhancement back to how the game shipped on the Xbox (4:3, 30 fps, the
+original HUD, textures and camera); the settings it holds are greyed out, and turning it off gives yours back.
 F1 > Camera > View picks the original view (the default), over the right or left shoulder, or first person from the
 'Mech's head. V or D-pad up switches the view in play, C or D-pad left/right picks the shoulder.
 
@@ -86,6 +88,14 @@ Grinder+, next to it in New Game (Local and LAN / Virtual LAN), is Grinder in nu
 'Mechs each wave, with repairs in between and a boss every few waves. Wave Options (or X) sets the start wave, the
 number of enemies, difficulty, respawns, repairs and bosses. The best wave you cleared is kept in
 settings\grinder_plus.toml.
+AI 'Mechs (bots) play Destruction, Team Destruction, Last Man Standing and Team Last Man Standing with you: in New
+Game pick AI 'MECHS and press A (or X) to set how many (up to 7, with the people at most 8 in all), their skill
+(Easy to Expert) and, in team games, how many play for Red. They work alone, in split screen and in a LAN / Virtual
+LAN game you host (the host's PC drives them; everyone needs this version). They have names, respawn and score like
+players. Rev 1 only. The game's own enemies in the campaign, Grinder and Grinder+ are unchanged.
+New Game's kill limits go on past 50 to 60, 75, 100, 150, 200, 250 and Unlimited, and the time limits past 15
+minutes to 20, 30, 45, 60 and None; the original values and defaults are unchanged and joiners get the host's.
+Every 'Mech, Ragnarok and Ymir included, can be picked in multiplayer from the start.
 Xbox Live itself is gone; ONLINE takes its place in the menu, greyed out.
 
 Downloaded content

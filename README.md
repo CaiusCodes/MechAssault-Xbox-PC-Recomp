@@ -18,16 +18,13 @@ Free and open-source.
 
 </div>
 
-## New in v0.8.6
+## New in v0.8.7
 
-- **Lighting fixed:** 'Mechs, trees, rocks and water are lit by the sun or moon again, as on the Xbox ([#16](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/16))
-- **Fixed:** dark 'Mech bay roofs in seven missions, broken glass drawn over windows in River City, and a striped machine in Mission 15B
-- **Fixed:** on Windows, the game opens on the monitor it was last on ([#15](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/15))
-- **Fixed:** LAN games on Linux and the Steam Deck restarting or freezing ([#17](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/17))
-- **Fixed:** the LAN games list hosting by itself after a campaign mission ([#18](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/18)), and a LAN host now returns to its lobby after a match
-- **Fixed:** the game copying its cache again at random when it starts ([#13](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/13))
-- **Fixed:** steadier restarts when you leave a mission, including slow starts and starting from a launcher
-- **Smoother:** shorter pauses the first time you see a new place, most noticeable on the Steam Deck
+- **AI 'Mechs (bots):** fill a match with up to 7 bots in Destruction, Team Destruction, Last Man Standing and Team Last Man Standing, alone, in split screen or hosted over LAN (New Game > AI 'MECHS: how many, skill and teams)
+- **Longer matches:** kill limits up to 250 or Unlimited, time limits up to 60 minutes or None, in New Game
+- **Every 'Mech in multiplayer from the start:** Ragnarok and Ymir no longer wait for the campaign
+- **Original mode:** one switch (F1 > Display) puts every enhancement back to how the game shipped on the Xbox, and gives your own settings back when you turn it off
+- **Fixed:** closing the F1 menu with B also changed weapon ([#19](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/19))
 
 Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases).
 
