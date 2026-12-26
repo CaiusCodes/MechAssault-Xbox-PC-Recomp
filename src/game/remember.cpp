@@ -353,6 +353,10 @@ void RememberNewGame(X86Context& ctx, uint32_t self) {
     const bool opened = now - seen > std::chrono::milliseconds(500);
     seen = now;
     if (mechassault::plus::MenuOptionsUp()) return;  // the rows are Grinder+'s options for now
+    // the rows are the AI 'MECHS options for now (src/game/bots_menu.cpp): every choice there has the value 0, which is
+    // no game type (the game's list leaves 0 out, Rev 1 0x93A3B). Read as a type, closing them came back as a change of type
+    // and put the type's remembered map and limits over the ones just chosen
+    if (const auto t = Value(R32(self + kType)); t && *t == 0) return;
     if (opened) {
         type = ~0u;
         const toml::node_view<toml::node> kept = Kept()["hosting"][Group(local)];
