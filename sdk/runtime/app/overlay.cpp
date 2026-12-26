@@ -603,6 +603,18 @@ bool Choice(const char* id, T& value, const std::vector<std::pair<std::string, T
     return changed;
 }
 
+// mechassault-recomp patch (Original switch, 2026-12-26): the rows drawn while one lives greyed out when the game
+// holds that setting (GameInfo::held, the setting's key in the settings file)
+struct Held {
+    bool on;
+    explicit Held(const char* key) : on(kGame.held && kGame.held(key)) {
+        if (on) ImGui::BeginDisabled();
+    }
+    ~Held() {
+        if (on) ImGui::EndDisabled();
+    }
+};
+
 // a row with a choice, a toggle or a slider, and its description
 template <typename T>
 bool RowChoice(const char* label, T& value, const std::vector<std::pair<std::string, T>>& items, const char* hint) {
@@ -705,7 +717,7 @@ void DisplayPage(Settings& s, const Settings& before) {
         if (RowChoice<uint32_t>("Refresh rate", s.refresh_hz, hz, hint.c_str())) DisplayChanged(before);
     }
     // MechAssault draws 4:3: the widescreen choices widen its camera (src/game/widescreen.cpp), Stretch stretches
-    if (RowChoice<uint32_t>("Aspect ratio", s.aspect_ratio,
+    if (Held h("aspect_ratio"); RowChoice<uint32_t>("Aspect ratio", s.aspect_ratio,
                             {{"Fit screen", kAspectWide},
                              {"16:9", kAspectWide169},
                              {"21:9", kAspectWide219},
@@ -721,7 +733,7 @@ void DisplayPage(Settings& s, const Settings& before) {
             Changed();
     if (RowSlider("Brightness", s.brightness, 50, 200, "%d%%", "100% is the original picture.")) Changed();
     if (kGame.menu) kGame.menu();  // the game's rows on this page (MenuPage("Display"))
-    if (RowChoice<uint32_t>("FPS limit", s.fps_cap,
+    if (Held h("fps_cap"); RowChoice<uint32_t>("FPS limit", s.fps_cap,
                             {{"Off", 0}, {"Match display", kFpsCapRefresh}, {"30", 30}, {"60", 60}, {"120", 120},
                              {"144", 144}, {"165", 165}, {"240", 240}},  // mechassault-recomp patch (overnight audit): 165, 240
                             "A cap only: the game keeps its normal speed at any frame rate. A limit above your "
@@ -747,11 +759,11 @@ void GraphicsPage(Settings& s) {
     if (RowChoice<uint32_t>("Anti-aliasing", s.anti_aliasing, {{"Off", 0}, {"FXAA", 1}, {"SMAA", 2}},
                             "Smooths jagged edges. SMAA keeps textures sharper than FXAA."))
         Changed();
-    if (RowChoice<uint32_t>("Texture filtering", s.aniso,
+    if (Held h("anisotropic_filtering"); RowChoice<uint32_t>("Texture filtering", s.aniso,
                             {{"Original", 0}, {"2x", 2}, {"4x", 4}, {"8x", 8}, {"16x", 16}},
                             "Anisotropic filtering: keeps floors and walls sharp at an angle."))
         Changed();
-    if (RowSlider("Texture detail", s.texture_detail, 0, 15, s.texture_detail ? "+%d" : "Original",
+    if (Held h("texture_detail"); RowSlider("Texture detail", s.texture_detail, 0, 15, s.texture_detail ? "+%d" : "Original",
                   "Sharper textures in the distance. High values can shimmer while moving; texture filtering helps."))
         Changed();
     if (RowChoice<uint32_t>("Upscaling", s.upscaler, {{"FSR 1", 1}, {"Bilinear", 0}},
@@ -890,7 +902,7 @@ bool RowButton(const char* label, const char* button, const char* hint) {
 void TexturesPage(Settings& s) {
     const std::filesystem::path root = Paths().textures;
     Heading("AI upscaling");
-    if (RowChoice<uint32_t>("Upscale the game's textures", s.ai_textures, {{"Off", 0}, {"AI 2x", 2}, {"AI 4x", 4}},
+    if (Held h("ai_textures"); RowChoice<uint32_t>("Upscale the game's textures", s.ai_textures, {{"Off", 0}, {"AI 2x", 2}, {"AI 4x", 4}},
                             "Experimental. Sharper textures, upscaled by AI on this PC from your own game files. "
                             "Turn it off to see the original textures."))
         Changed();
@@ -905,7 +917,7 @@ void TexturesPage(Settings& s) {
     if (!s.texture_pack.empty() && std::find(packs.begin(), packs.end(), s.texture_pack) == packs.end())
         items.push_back({s.texture_pack + " (missing)", s.texture_pack});
     std::string pack = s.custom_textures ? s.texture_pack : off;
-    if (RowChoice<std::string>("Texture pack", pack, items,
+    if (Held h("custom_textures"); RowChoice<std::string>("Texture pack", pack, items,
                                "Images that replace the game's textures. All uses the whole texture pack folder; a "
                                "pack's name uses only its own folder.")) {
         s.custom_textures = pack != off;
@@ -938,8 +950,15 @@ constexpr const char* kPageNames[kPages] = {"DISPLAY", "GRAPHICS", "TEXTURES", "
                                              "CHEATS"};
 constexpr int kDisplay = 0, kGraphics = 1, kTextures = 2, kGamePage = 3, kControls = 4, kCamera = 5, kNetwork = 6, kCheats = 7;
 
+bool g_page_top = false;  // mechassault-recomp patch (Original switch): the game's rows at a page's top (MenuPage)
+
 void Page(Settings& s, const Settings& before, int i) {
     Rows(true);
+    // mechassault-recomp patch (Original switch, 2026-12-26): the game's rows at the top of every page, before the
+    // page's own: MenuPage("Top <page>") is true for them
+    g_page_top = true;
+    if (kGame.menu) kGame.menu();
+    g_page_top = false;
     if (i == kDisplay) DisplayPage(s, before);
     if (i == kGraphics) GraphicsPage(s);
     if (i == kTextures) TexturesPage(s);
@@ -1421,6 +1440,10 @@ void MenuHint(const char* text) { Hint(text); }
 // the game's rows for a page (GameInfo::menu is called on every page): true on that page, its rows open
 bool MenuPage(const char* name) {
     const char* page = kPageNames[g_tab];
+    // mechassault-recomp patch (Original switch): "Top <page>" only at the page's top (Page), the others never there
+    const bool top = std::strncmp(name, "Top ", 4) == 0;
+    if (top != g_page_top) return false;
+    if (top) name += 4;
     bool on = _stricmp(name, page) == 0 || (g_tab == kGamePage && _stricmp(name, "Gameplay") == 0);
     if (on) Rows(true);
     return on;
