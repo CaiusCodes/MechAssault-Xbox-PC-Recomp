@@ -139,7 +139,7 @@ constexpr uint32_t kSeed = 0x1C75F0;                             // thiscall (se
 constexpr uint32_t kCountPlayers = 0x1C5FC0;                     // thiscall (session) -> people in Staging
 constexpr uint32_t kMechVt = 0x31FCA0;
 constexpr uint32_t kStarts = 0x3B50E0;                           // the level starts' ids: begin, end
-constexpr uint32_t kPaths = 0x3B3880;                            // the level's ways: +0xA4 for 'Mechs, +0xB4 the other
+constexpr uint32_t kPaths = 0x3B3880, kPathDbVt = 0x328930;      // the level's ways: +0xA4 for 'Mechs, +0xB4 the other
 constexpr uint32_t kGround = 0x3B4C88;                           // +0xA4 the no-go bitmap
 constexpr uint32_t kBuildWays = 0x1AA190, kWaysInit = 0x1A8C40;  // thiscall (map; entities, x0, z0, width, depth)
 constexpr uint32_t kAlloc = 0x1E020, kFree = 0x1E060;            // the game's heap, cdecl
@@ -274,6 +274,7 @@ uint32_t Wide(const std::string& s) {  // the player maker copies the name
 
 void FreeWays(X86Context& ctx) {
     if (g_map) Call(ctx, R32(R32(g_map)), g_map, {1});  // its destructor, which frees it
+    if (g_standin && R32(kPaths) == g_standin) W32(kPaths, 0);  // the game would leave it pointing there
     if (g_standin) kernel::CallGuest(ctx, kFree, {g_standin});
     g_map = g_standin = 0;
 }
@@ -442,8 +443,10 @@ void Ways(X86Context& ctx) {
         for (uint32_t p = b; p < e; p += 4)
             if (const uint32_t s = Find(R32(p)); Ok(s, 0xA8)) starts.push_back({Float(s + 0x98), Float(s + 0x9C), Float(s + 0xA0)});
     g.starts = starts;
+    // the level's own ways object (MAPathDB), if [0x3B3880] holds one: the game sets it when one loads and never clears
+    // it at a level's end, so only one of the right kind is taken
     const uint32_t level = R32(kPaths);
-    if (Ok(level, 0xB8) && Ok(R32(level + 0xA4), 0x3C) && R32(R32(level + 0xA4) + 8) != R32(R32(level + 0xA4) + 4)) {
+    if (Ok(level, 0xB8) && R32(level) == kPathDbVt && Ok(R32(level + 0xA4), 0x3C) && R32(R32(level + 0xA4) + 8) != R32(R32(level + 0xA4) + 4)) {
         g.db = level;  // the level has its own (a Grinder arena, a downloaded map with one)
         LOGI("bots: the level has its own map of ways");
         return;
@@ -746,7 +749,16 @@ void MechAssaultBotsSides(X86Context& ctx, uint8_t*) {
     if (!mechassault::Rev1() || !session || ctx.eax >= 2) return;
     const uint32_t type = kernel::R32(session + 0x354);
     if (!TeamType(type)) return;
-    const Options o = Chosen();
+    Options o;  // as the bots will be made (Make): the host's choice on one console, the game's announced one over LAN
+    if (R32(session + 0x35C) == 2) {
+        o = Chosen();
+    } else {
+        const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;
+        const uint32_t game = kernel::CallGuest(ctx, kGameInfo, {kGameKey});
+        if (game) Options::Unpack(Call(ctx, kIntSetting, game, {kUser2}), o);
+        ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx;
+    }
+
     const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;
     const int people = int(Call(ctx, kCountPlayers, session, {}));
     ctx.ecx = ecx, ctx.edx = edx;
