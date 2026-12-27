@@ -63,7 +63,7 @@ std::vector<fs::path> Newest(const fs::path& dir, const wchar_t* ext) {
 }
 
 // Windows' own tar.exe (System32), without a window
-int RunTar(const std::wstring& args, unsigned timeout_ms) {
+int RunTar(const std::wstring& args, const fs::path& cwd, unsigned timeout_ms) {
     wchar_t sys[MAX_PATH];
     UINT n = GetSystemDirectoryW(sys, MAX_PATH);
     if (!n || n >= MAX_PATH) return -1;
@@ -74,7 +74,7 @@ int RunTar(const std::wstring& args, unsigned timeout_ms) {
     si.wShowWindow = SW_HIDE;
     PROCESS_INFORMATION pi{};
     if (!CreateProcessW(tar.c_str(), cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | BELOW_NORMAL_PRIORITY_CLASS,
-                        nullptr, nullptr, &si, &pi)) {
+                        nullptr, cwd.c_str(), &si, &pi)) {
         LOGR("report: tar.exe did not start (error %lu)", GetLastError());
         return -1;
     }
@@ -145,11 +145,24 @@ int ReportCommand() {
     }
     entries.push_back(L"info.txt");
 
-    std::wstring args = L"-a -c -f \"" + zip.wstring() + L"\" -C \"" + stage.wstring() + L"\"";
+    // tar.exe reads its command line in the PC's code page: it runs in the staging folder with names relative to it and
+    // writes the zip beside that folder; the zip is then moved to the Desktop with Unicode paths, so a Desktop, user or
+    // temporary folder with characters outside that code page (Japanese, emoji) never reaches tar
+    fs::path made = stage.parent_path() / (base + L".zip");
+    fs::remove(made, ec);
+    std::wstring args = L"-a -c -f \"..\\" + base + L".zip\"";
     for (const std::wstring& e : entries) args += L" \"" + e + L"\"";
-    int rc = RunTar(args, 120000);
+    int rc = RunTar(args, stage, 120000);
     fs::remove_all(stage, ec);
+    if (rc == 0 && fs::exists(made, ec)) {
+        fs::rename(made, zip, ec);
+        if (ec) {
+            ec.clear();
+            if (fs::copy_file(made, zip, fs::copy_options::overwrite_existing, ec)) fs::remove(made, ec);
+        }
+    }
     if (rc != 0 || !fs::exists(zip, ec)) {
+        fs::remove(made, ec);
         LOGR("report: tar.exe failed (%d) writing %s", rc, Utf8(zip.wstring()).c_str());
         logx::Flush();
         return 1;

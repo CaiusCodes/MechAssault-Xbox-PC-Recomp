@@ -186,12 +186,12 @@ State DoCheck(std::string& latest, std::string& error) {
     return State::Available;
 }
 
-// a program run hidden, its exit code (-1 when it could not start)
-int RunHidden(const std::wstring& cmd) {
+// a program run hidden in folder cwd, its exit code (-1 when it could not start)
+int RunHidden(const std::wstring& cmd, const fs::path& cwd) {
     STARTUPINFOW si{sizeof(si)};
     PROCESS_INFORMATION pi{};
     std::wstring line = cmd;
-    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, nullptr, &si, &pi))
+    if (!CreateProcessW(nullptr, line.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr, cwd.c_str(), &si, &pi))
         return -1;
     WaitForSingleObject(pi.hProcess, INFINITE);
     DWORD code = 1;
@@ -247,7 +247,9 @@ bool DoInstall(std::string& error) {
     wchar_t sys[MAX_PATH];
     GetSystemDirectoryW(sys, MAX_PATH);
     std::wstring tar = std::wstring(sys) + L"\\tar.exe";
-    int code = RunHidden(L"\"" + tar + L"\" -xf \"" + zip.wstring() + L"\" -C \"" + out.wstring() + L"\"");
+    // tar.exe reads its command line in the PC's code page: run in the update folder with names relative to it, so a
+    // folder with characters outside that code page (Japanese, emoji) never reaches tar
+    int code = RunHidden(L"\"" + tar + L"\" -xf \"" + zip.filename().wstring() + L"\" -C \"" + out.filename().wstring() + L"\"", dir);
     if (code != 0) {
         error = "unpacking failed (tar " + std::to_string(code) + ")";
         return false;
