@@ -14,6 +14,7 @@ Switches for unattended test runs of the Windows build. None of them changes how
 | `XBE_MENU_TAB=<name>` | The F1 menu opens on that tab (screenshots) |
 | `XBE_NO_LAN=1` | System Link broadcasts reach only the join address and games listed online (online tests on one PC) |
 | `XBE_NETLOG=1`, `XBE_IOLOG=1`, `XBE_KEYLOG=1` | Log every datagram, every file transfer, every texture key |
+| `XBE_TEST_NO_AUDIO=1`, `XBE_TEST_AUDIO_LOSS=<seconds>`, `XBE_TEST_AUDIO_STALL=<seconds>` | No sound device (the output fails to open; the game goes on with a silent clock and tries again every 3 s), or the device lost (XAudio2's critical error) or stalled (no error, no buffers taken) that long after each open: the real devices are never touched (`sdk/runtime/audio/xaudio2.cpp`) |
 | `XBE_PERF=1` | Once a second: frame rate and frame times, host CPU per part, the GPU's own time and how long its command lists waited in the queue (D3D12 time stamps), title and render thread waits |
 | `XBE_PROFILE=1` (or `lines`, `waits`) | Sampling profiler of the title and render threads: the busiest functions (or source lines; `waits` adds the waiting samples' stacks) every few seconds |
 | `XBE_GPU_CAPTURE=<seconds>` | Times one frame on the GPU at that time, a time stamp after every draw, copy and clear: the costliest items and the time by kind |
