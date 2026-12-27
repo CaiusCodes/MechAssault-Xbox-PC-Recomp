@@ -788,6 +788,9 @@ struct Mind {
     float at[3] = {};         // where it last made headway, and since when
     double since = -100;
     int stage = 0;            // what was tried since
+    float wedge[3] = {};      // where it was last held up (stage 1 or more), what had been tried, how long, until when
+    int wedge_stage = 0;      // that counts: a bot that paces off and back to the spot carries on from there
+    double wedge_for = 0, wedge_until = -100;
 };
 std::unordered_map<uint16_t, Mind> minds;
 double next_choice = 0;
@@ -839,34 +842,40 @@ void Strike(X86Context& ctx, uint32_t ai, const Body& me) {
               me.at[2], steps.size(), Float(from + 0xC), Float(from + 0x14), Float(to + 0xC), Float(to + 0x14));
 }
 
-// A bot that makes no headway with nobody to fight: asks for its way again (4 s), then gives up on the foe it is after
-// for a while and asks again (6.5 s), and at last (9 s) steps over to a place on the map of ways a little way on, one
+// A bot that makes no headway with nobody to fight: asks for its way again (3 s), then gives up on the foe it is after
+// for a while and asks again (5 s), and at last (7 s) steps over to a place on the map of ways a little way on, one
 // its piece of the map holds, towards its target if it has one (what wedges it is a gap or bank the map leads
 // through that a big 'Mech cannot pass, or another 'Mech)
-constexpr float kHeadwayMin = 30;
+constexpr float kHeadwayMin = 40;  // as the watch (kHeadway)
 void Headway(X86Context& ctx, const Body& me, uint32_t ai, Mind& mind, bool fighting, const std::vector<char>& reach, double now) {
     if (fighting || Apart(me.at, mind.at) > kHeadwayMin || now < mind.since) {
+        if (!fighting && mind.stage >= 1 && now >= mind.since)
+            std::copy(mind.at, mind.at + 3, mind.wedge), mind.wedge_stage = mind.stage, mind.wedge_for = now - mind.since,
+                                                         mind.wedge_until = now + 30;
         std::copy(me.at, me.at + 3, mind.at), mind.since = now, mind.stage = 0;
+        if (!fighting && now < mind.wedge_until && Apart(me.at, mind.wedge) < kHeadwayMin)  // back where it was held up
+            mind.since = now - mind.wedge_for, mind.stage = mind.wedge_stage;
         return;
     }
+
     const double e = now - mind.since;
-    if (e > 4 && mind.stage < 1) {
+    if (e > 3 && mind.stage < 1) {
         mind.stage = 1;
         const uint32_t mode = R32(ai + 0x100);
         W32(ai + 0x100, 4);  // stands, and so asks for a way again (as Grinder+'s TurnBack)
-        LOG_FIRST(200, "bots: bot %04X no headway at (%.0f, %.0f) for 4 s: asks its way again (mode was %u)", me.word, me.at[0], me.at[2], mode);
-    } else if (e > 6.5 && mind.stage < 2) {
+        LOG_FIRST(200, "bots: bot %04X no headway at (%.0f, %.0f) for 3 s: asks its way again (mode was %u)", me.word, me.at[0], me.at[2], mode);
+    } else if (e > 5 && mind.stage < 2) {
         mind.stage = 2;
         Strike(ctx, ai, me);
         if (mind.target) mind.shun[mind.target] = now + 25;
         W32(ai + 0x100, 4);
-        LOG_FIRST(200, "bots: bot %04X no headway for 6 s: leaves 'Mech %u be for 25 s", me.word, mind.target);
-    } else if (e > 9 && mind.stage < 3) {
+        LOG_FIRST(200, "bots: bot %04X no headway for 5 s: leaves 'Mech %u be for 25 s", me.word, mind.target);
+    } else if (e > 7 && mind.stage < 3) {
         mind.stage = 3;
         float to[3] = {};
         bool has = false;
         float goal[3] = {me.at[0], me.at[1], me.at[2]};
-        if (const uint32_t t = mind.target ? Find(mind.target) : 0; t) has = Place(t, goal);
+        if (const uint32_t t = mind.target ? Find(mind.target) : 0; t) has = Place(t, goal) && Apart(goal, me.at) > 150;  // towards it, unless near and still no use
         int pick = -1;
         for (int pass = 0; pass < 2 && pick < 0; pass++) {  // a place near and level first, then any within 200 units
             float best = 1e30f;
@@ -893,7 +902,7 @@ void Headway(X86Context& ctx, const Body& me, uint32_t ai, Mind& mind, bool figh
         W32(ai + 0x100, 4);
         std::copy(to, to + 3, mind.at), mind.since = now, mind.stage = 0;
         hops++;
-        LOGI("bots: bot %04X wedged at (%.0f, %.0f) for 9 s: stepped to (%.0f, %.0f)", me.word, me.at[0], me.at[2], to[0], to[2]);
+        LOGI("bots: bot %04X wedged at (%.0f, %.0f) for 7 s: stepped to (%.0f, %.0f)", me.word, me.at[0], me.at[2], to[0], to[2]);
     }
 }
 
@@ -964,7 +973,7 @@ void PickTargets(X86Context& ctx, const std::vector<uint32_t>& players) {
                 const int n = NearestWay(foe.at);
                 way = n >= 0 && reach[size_t(n)];
             }
-            if (const auto s = mind.shun.find(id); s != mind.shun.end() && now < s->second && !sees) continue;
+            if (const auto s = mind.shun.find(id); s != mind.shun.end() && now < s->second && !(sees && firing)) continue;  // seen but not shot at: no use either
             if (sees && firing && d < kFightWithin) anyone = true;
             if (!foe.bot) picks.person_seen++, picks.person_ok += sees || way;
             if (!sees && !way) continue;
