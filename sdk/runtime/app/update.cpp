@@ -288,6 +288,11 @@ bool DoInstall(std::string& error) {
     copy("README.txt");
     copy("licenses");
     copy(fs::path("resources") / "runtime" / "compiler");
+    // mechassault-recomp patch: the pipeline recipes as well (the Linux updater copies them): a new release records
+    // the pipelines its changes added, and an updated copy kept the old file, so first visits stuttered again
+    copy(fs::path("resources") / "runtime" / "pipelines.txt");
+    // and RecompLauncher's description of the release (recomplauncher.json, beside the program), kept current
+    copy("recomplauncher.json");
     // mechassault-recomp patch: the other releases' programs (GameInfo::other_exes), moved aside first as the main
     // one is (one of them may be the one running)
     for (const std::wstring& rel : kGame.other_exes) {

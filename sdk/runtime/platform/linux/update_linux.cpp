@@ -287,6 +287,7 @@ bool DoInstall(std::string& error) {
     copy("licenses");
     copy(fs::path("resources") / "runtime" / "compiler");
     copy(fs::path("resources") / "runtime" / "pipelines.txt");
+    copy("recomplauncher.json");  // mechassault-recomp patch: RecompLauncher's description of the release, kept current
     std::string icon = Name();
     for (char& c : icon) c = char(std::tolower(static_cast<unsigned char>(c)));
     copy(fs::path("resources") / (icon + ".png"));
