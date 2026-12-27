@@ -374,7 +374,12 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
     if (intptr_t result = 0; kGame.message && kGame.message(hwnd, msg, wp, lp, &result)) return result;
     switch (msg) {
         case WM_KEYDOWN:
-            if (wp == VK_F3) DumpThreads();
+            // mechassault-recomp patch: F3 (every thread's guest stack into the log and a GPU frame capture) is a
+            // developer's key: in a player's release it did nothing useful and could write a capture, so only a
+            // development layout, a test run or MECHASSAULT_DEBUG_KEYS=1 has it
+            if (wp == VK_F3 && !(lp & 0x40000000) &&
+                (update::DevelopmentLayout() || TestRun() || std::getenv("MECHASSAULT_DEBUG_KEYS")))
+                DumpThreads();
             if (wp == VK_F8 && !(lp & 0x40000000)) MarkBug();  // mechassault-recomp patch: a play tester marks a bug
             if (wp == VK_F1 && !(lp & 0x40000000)) ToggleMenu();  // breakdown-recomp patch: settings menu, not on repeats
             // breakdown-recomp patch: F2 steps the performance overlay: off, FPS counter, counter and diagnostics
