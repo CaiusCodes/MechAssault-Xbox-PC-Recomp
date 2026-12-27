@@ -8,7 +8,7 @@ Switches for unattended test runs of the Windows build. None of them changes how
 |---|---|
 | `XBE_BACKGROUND=1` | A small window in the screen's corner that never takes the focus, no splash: runs on a PC someone is using |
 | `XBE_PAD_SCRIPT=<file>` | Scripted controller input (`src/common/pad_script.cpp` describes the steps) |
-| `XBE_SHAKELOG=1` | Logs each camera shake: how far it may move the camera, and F1 > Camera > Camera shake's share of it |
+| `XBE_SHAKELOG=1` | Logs each camera shake: how far it may move the camera, and F1 > Camera & HUD > Camera shake's share of it |
 | `XBE_SETUP_TEST=1` | The first-run setup runs by itself (windowed, no shortcut); `XBE_SETUP_SOURCE=<.iso or folder>` names the copy |
 | `XBE_SELFTEST=1` | Checks of the recompiled code at the first camera build (`src/game/selftest.cpp`), logged as `selftest:` |
 | `XBE_MENU_TAB=<name>` | The F1 menu opens on that tab (screenshots) |

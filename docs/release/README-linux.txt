@@ -37,20 +37,20 @@ F8 marks a bug. Settings are in resources/settings/settings.toml, saves in resou
 Run in a terminal, ./MechAssault prints a crash's call stack; the log has it too.
 
 Graphics, textures and the lobby, as on Windows: soft 'Mech shadow edges, smooth terrain filtering and 16x
-anisotropic filtering (F1 > Graphics), optional AI textures (F1 > Textures > AI 2x or 4x, through Vulkan), 3D
+anisotropic filtering (F1 > Graphics), optional AI textures (F1 > Graphics > AI upscaling, through Vulkan), 3D
 'Mechs in Select 'Mech for the six without a video, and in the LAN lobby a click on your 'Mech or Skin changes it.
 
 Controls and camera, as on Windows: button icons that match your controller (Steam Deck, Xbox, PlayStation, Nintendo
-Switch or the original Xbox's) or the keyboard and mouse, stick dead zones, sensitivity and Invert Y in F1 > Controls;
-camera distance, height, shake, field of view and the first-person and over-the-shoulder views in F1 > Camera; the
-remastered HUD in F1 > Display > HUD style; F1 > Display > Original mode to put every enhancement back to how
+Switch or the original Xbox's) or the keyboard and mouse, stick dead zones, sensitivity and Invert Y in F1 > Controller
+(the mouse and keys in F1 > Keyboard); camera distance, height, shake, field of view and the first-person and
+over-the-shoulder views in F1 > Camera & HUD, with the remastered HUD (HUD style); F1 > Game > Original mode to put every enhancement back to how
 the game shipped on the Xbox (turning it off gives your settings back); Alt+Enter for the window or fullscreen; F1 > Game > Skip
 intro to start at the title screen (off by default); and multiplayer remembers your last 'Mech, skin and
-hosting settings (F1 > Game).
+hosting settings.
 
 Not in this version yet: the problem report zip (send the logs folder).
-To host for players outside your network by address, forward UDP 21000-21002 to this PC and turn on F1 > Network >
-Players from the internet (as on Windows, the game opens no router ports itself).
+To host for players outside your network by address, forward UDP 21000-21002 to this PC and turn on F1 > Game > Internet
+play > Allow internet players (as on Windows, the game opens no router ports itself).
 
 LAN / Virtual LAN (the Xbox's System Link) sends each 'Mech's movement 20 times a second instead of the Xbox's 5, so
 other 'Mechs and their shots show up about 150 ms sooner. Grinder (fighting waves of enemy 'Mechs together) can be
@@ -64,10 +64,10 @@ Online Play shows greyed out in the Multiplayer menu for now: it comes in a late
 
 Downloaded content: the multiplayer maps, 'Mechs and game types released over Xbox Live are not included, but you
 can import the ones you downloaded on your own Xbox. Copy the packs (its E:\TDATA\4D530017 folder, or the folders
-inside $C) into a folder named dlc beside ./MechAssault, then press F1 > Game > Downloadable content > Import....
+inside $C) into a folder named dlc beside ./MechAssault, then press F1 > Game > Downloaded content > Import....
 Damaged packs are left out. Multiplayer lists them from the next time you open it. A host with packs offers their
 'Mechs too, so only players with the same packs can join. If someone has none, they host, or the host turns off
-F1 > Game > Use downloaded content (the packs stay imported). F1 > Game > Remove downloaded content deletes them.
+F1 > Game > Downloaded content > Use downloaded content (the packs stay imported); Remove packs deletes them.
 
 Updates: F1 > Check for updates downloads the new version and installs it over this folder (curl and tar, which
 SteamOS and most desktops have); your game, saves, settings and logs stay. The first start after it builds the

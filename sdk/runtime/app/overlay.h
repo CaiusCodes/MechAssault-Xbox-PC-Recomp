@@ -26,8 +26,9 @@ bool Pick(const char* id, int& index, const char* const* names, int count);
 // a muted line of text under the row before it
 bool Button(const char* id, const char* label, bool enabled = true);
 void Note(const char* text);
-// the game's page: true on that page ("Display", "Graphics", "Game" or "Gameplay", "Controls", "Network", "Cheats"),
-// its rows open; EndMenuPage closes nothing now and is kept for the game's code
+// the game's page: true on that page ("Game" or "Gameplay", "Graphics", "Camera & HUD", "Controller", "Keyboard",
+// "Extras"), its rows open; "Top <page>" at a page's top, where the old page names still lead to the pages their rows
+// went to (overlay.cpp). EndMenuPage closes nothing now and is kept for the game's code
 bool MenuPage(const char* name);
 void EndMenuPage();
 // what the controller in use calls its A, B and page buttons, in the menu's foot (A, B, LB, RB until set); any thread,

@@ -19,7 +19,7 @@ First start
    image or folder is only read, never changed.
 4. Tick the extras you want (fullscreen, a desktop shortcut, unlocking the whole campaign, any 'Mech in missions,
    the game's language; most can be changed later in F1). Saved games and profiles go in
-   resources\saves unless you browse for another folder under Game save location. Mouse aim is on; F1 > Controls
+   resources\saves unless you browse for another folder under Game save location. Mouse aim is on; F1 > Keyboard
    turns it off. Then press Install (it stays greyed out until your copy checks out).
 5. The Prepare tab copies the game into resources\game and builds the game code for your PC from your copy (about a
    minute; this happens once). Then the Play tab shows your setup and the controls: press Play.
@@ -31,18 +31,18 @@ Picture and smoothness
 ----------------------
 The game runs at 60 fps (the Xbox ran it at up to 30), or 120, 144, 165 or 240 fps, uncapped or your monitor's rate
 (F1 > Display); it times everything itself, so game speed is unchanged.
-Render scale 1x is the Xbox's own 640x480; 2x, 3x and 4x draw at 2, 3 or 4 times that, and Auto (the default) draws
+Internal resolution 1x is the Xbox's own 640x480; 2x, 3x and 4x draw at 2, 3 or 4 times that, and Auto (the default) draws
 as many pixels as the picture gets on your screen (at most 2x on integrated graphics). When the picture is shown
 larger than it is rendered, FSR 1 upscales it (or plain bilinear, your choice). Anti-aliasing (FXAA or SMAA),
-anisotropic filtering, sharpening, texture sharpness, upscaling, FSR sharpening, draw distance, terrain filtering
-and shadow edges are in F1 > Graphics;
-brightness in F1 > Display; field of view, camera distance, height and shake in F1 > Camera; language in F1 > Game;
-the campaign unlock, any 'Mech, infinite health,
-infinite ammo, upgraded weapons, instant weapon charge and no weapon cooldown in F1 > Cheats (campaign missions only:
-no cheat works in a Local, LAN or online game).
-AI textures (experimental, off by default): F1 > Textures > AI 2x or AI 4x upscales the game's textures on your own PC,
-from your own game files, the first time each is drawn, and keeps them in textures\ai for next time (graphics card
-through Vulkan, or the processor). Texture packs and texture dumping are on F1 > Textures too.
+anisotropic filtering, sharpening, texture detail, upscaling, draw distance, terrain filtering and shadow edges are
+in F1 > Graphics;
+brightness and the FPS counter in F1 > Display; field of view, camera distance, height and shake in F1 > Camera & HUD;
+language in F1 > Game; the campaign unlock, any 'Mech, infinite health,
+infinite ammo, upgraded weapons, instant weapon charge and no weapon cooldown in F1 > Extras (campaign missions only:
+no cheat works in a Local, LAN or online game). Reset page, at the bottom of the menu, puts a page back to its defaults.
+AI textures (experimental, off by default): F1 > Graphics > AI upscaling > AI 2x or AI 4x upscales the game's textures
+on your own PC, from your own game files, the first time each is drawn, and keeps them in textures\ai for next time
+(graphics card through Vulkan, or the processor). Texture packs and texture dumping are on F1 > Extras.
 In Select 'Mech, the six 'Mechs that had no video (Hackman, Owens, Kit Fox, Mad Dog, Bowman, Ymir) walk in 3D.
 Every setting applies at once, without a restart.
 Widescreen (16:9, 21:9 and wider): the game shows more at the sides, nothing stretched or missing; the radar and weapon gauges
@@ -51,22 +51,23 @@ to the Xbox's 4:3 picture.
 F1 > Game > Skip intro starts the game at the title screen, without the intro movie (off by default).
 Alt+Enter switches between the window and fullscreen (F1 > Display > Window mode has every choice).
 The game opens on the display it was last on: move the window to another monitor and it starts there next time.
-F1 > Display > HUD style switches between the original HUD and a remastered one, at any time.
-F1 > Display > Original mode puts every enhancement back to how the game shipped on the Xbox (4:3, 30 fps, the
+F1 > Camera & HUD > HUD style switches between the original HUD and a remastered one, at any time.
+F1 > Game > Original mode puts every enhancement back to how the game shipped on the Xbox (4:3, 30 fps, the
 original HUD, textures and camera); the settings it holds are greyed out, and turning it off gives yours back.
-F1 > Camera > View picks the original view (the default), over the right or left shoulder, or first person from the
+F1 > Camera & HUD > View picks the original view (the default), over the right or left shoulder, or first person from the
 'Mech's head. V or D-pad up switches the view in play, C or D-pad left/right picks the shoulder.
 
 Multiplayer
 -----------
 LAN / Virtual LAN (the Xbox's System Link) is the way to play together over a network. It works on a LAN, and over
 the internet two ways:
-  - a virtual LAN (Radmin VPN, ZeroTier, Hamachi): Multiplayer > LAN / Virtual LAN, no setting needed (F1 > Network >
-    Network adapter only if a game doesn't show up); Tailscale has no broadcasts, so joiners put the host's
-    Tailscale address in F1 > Network > Join address;
-  - a direct address: the host's public address in F1 > Network > Join address (the host forwards UDP 21000-21002
-    and turns on F1 > Network > Players from the internet; turn it off again after), then Multiplayer > LAN /
-    Virtual LAN.
+  - a virtual LAN (Radmin VPN, ZeroTier, Hamachi): Multiplayer > LAN / Virtual LAN, no setting needed (only if a
+    game doesn't show up, put the virtual LAN's IP address in lan_adapter in resources\settings\settings.toml);
+    Tailscale has no broadcasts, so joiners put the host's Tailscale address in F1 > Game > Internet play >
+    Join address;
+  - a direct address: the host's public address in F1 > Game > Internet play > Join address (the host forwards UDP
+    21000-21002 and turns on F1 > Game > Internet play > Allow internet players; turn it off again after), then
+    Multiplayer > LAN / Virtual LAN.
 ONLINE shows greyed out in the Multiplayer menu: it is not part of this build.
 Your profile is asked for the first time only (B in the games list, "Profile", picks another). The games list shows
 each game's ping; X (keyboard 1) searches again at once. The lobby shows how many players are in. Two players on one
@@ -102,17 +103,17 @@ Downloaded content
 ------------------
 The multiplayer maps, 'Mechs and game types released over Xbox Live are not included, but you can import the ones
 you downloaded on your own Xbox: copy its E:\TDATA\4D530017 folder to your PC (an FTP dashboard or a hard disk
-tool), then in setup or F1 > Game > Downloadable content press Import... and choose it. Each pack is checked, and
+tool), then in setup or F1 > Game > Downloaded content > Import packs press Import... and choose it. Each pack is checked, and
 damaged ones are left out; your copy is only read. Multiplayer lists them from the next time you open it.
 A host with packs offers their 'Mechs too, so only players with the same packs can join. If someone has none, they
-host, or the host turns off F1 > Game > Use downloaded content (from the next time Multiplayer opens; the packs stay
-imported). F1 > Game > Remove downloaded content deletes the imported packs, not your copy.
+host, or the host turns off F1 > Game > Downloaded content > Use downloaded content (from the next time Multiplayer opens; the packs stay
+imported). F1 > Game > Downloaded content > Remove packs deletes the imported packs, not your copy.
 Remembered choices
 ------------------
 Multiplayer starts each profile with the 'Mech and skin it last used (each split screen player their own), and New Game
 with the game type, map, limits and places you last hosted with; each game type keeps its own map and limits. Joining
-someone else's game changes nothing. F1 > Game turns either off, and Hosting defaults > Restore forgets the hosting
-settings. They are kept in resources\settings\remembered.toml.
+someone else's game changes nothing. They are kept in resources\settings\remembered.toml: delete it to forget them,
+or set remember_mech or remember_hosting to false in resources\settings\settings.toml to turn either off.
 
 A new display mode or resolution asks to be kept and goes back by itself after 15 seconds.
 
@@ -122,19 +123,19 @@ F1      settings (also: hold Back and press Start on a controller)
 F2      FPS counter
 F8      mark a bug: saves a picture and a note of the game's state in resources\logs\bugs
 Controller: any XInput/SDL controller, as on the Xbox. Right stick up looks up; to make it look down, as the
-  game had it, set F1 > Controls > Invert Y to On, or Start > Controller Options > Invert Y Axis to Yes.
-  F1 > Controls also has each stick's dead zone (with a live picture of the sticks), horizontal and vertical
+  game had it, set F1 > Controller > Invert Y to On, or Start > Controller Options > Invert Y Axis to Yes.
+  F1 > Controller also has each stick's dead zone (with a live picture of the sticks), horizontal and vertical
   sensitivity and response; every default is the original's.
 Button icons: they follow what you used last, a controller (Xbox, PlayStation, Nintendo Switch, Steam Deck, or the
-  original Xbox's own art) or the keyboard and mouse. F1 > Controls > Button prompts and Controller icons fix them.
-Keyboard and mouse (defaults, all rebindable in F1 > Controls):
+  original Xbox's own art) or the keyboard and mouse. F1 > Controller > Button prompts and Controller icons fix them.
+Keyboard and mouse (defaults, all rebindable in F1 > Keyboard):
   WASD move, mouse turns the 'Mech and aims (or IJKL), left click fire, right click, Q or the mouse wheel cycle weapons,
   1 energy weapon, 2 ballistic weapon, 3 missile weapon, Space jump jets (hold), Left Shift or F defense,
   Enter fire / confirm, Backspace back, Esc pause, M start menu, Tab scoreboard, arrows d-pad.
   In the menus (and the pause menu) the highlight follows the mouse, left click selects, right click goes back and the
   wheel moves; in Select Mission the wheel or a click on the arrows above and below the list moves through it. A click
   on a button prompt presses it.
-Restart mission: pause and pick Restart Mission, or bind a key to it in F1 > Controls; both ask first.
+Restart mission: pause and pick Restart Mission, or bind a key to it in F1 > Keyboard; both ask first.
 
 Folders
 -------

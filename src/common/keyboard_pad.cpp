@@ -655,13 +655,13 @@ void SaveBindings(void* table) {
 #endif
 }
 
-// the F1 menu's Controls section, under the mouse settings: click a binding, then press a key or mouse button
+// the F1 menu's Keyboard page, under the mouse settings: click a binding, then press a key or mouse button
 void BindingsMenu() {
 #ifdef MECHASSAULT_APP
     static int listen_control = -1, listen_slot = 0;
     static bool released = false;  // every key up since listening began, so the click that started it is not taken
     static double listen_start = 0;
-    app::Heading("Keys and mouse");
+    app::Heading("Keys");
     app::Rows(false);  // the bindings are a table of their own
     // listening: the first key or mouse button pressed after all were released; nothing for 5 seconds cancels
     bool just_bound = false;  // a right-click that was just bound is not also a clear
@@ -719,12 +719,11 @@ void BindingsMenu() {
         }
         ImGui::EndTable();
     }
-    if (ImGui::Button("Reset keys")) {
-        ResetBindings();
-        listen_control = -1;
-        app::Save();
-    }
+    // Reset keys went to the menu's Reset page (7-page menu, j 2026-12-27: ResetKeys below)
 #endif
 }
+
+// F1 > Keyboard's Reset page: every key back to its default (controls_page.cpp ResetKeyboardPage)
+void ResetKeys() { ResetBindings(); }
 
 }  // namespace mechassault

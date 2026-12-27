@@ -1,5 +1,6 @@
-// The F1 menu's Controls and Camera pages: the mouse, a controller's sticks (with a picture of what they do), the keys
-// (src/common/keyboard_pad.cpp), and the camera (src/game/camera_view.cpp). Each group has a button back to its defaults.
+// The F1 menu's Controller, Keyboard and Camera & HUD pages: a controller's sticks (with a picture of what they do), the
+// mouse and the keys (src/common/keyboard_pad.cpp), and the camera (src/game/camera_view.cpp). The menu's Reset page puts
+// each page back to its defaults (ResetControllerPage and the others below; 7-page menu, j 2026-12-27).
 #include <algorithm>
 #include <cfloat>
 #include <chrono>
@@ -21,6 +22,7 @@
 
 namespace mechassault {
 void BindingsMenu();                    // keyboard_pad.cpp
+void ResetKeys();
 void LoadBindings(const void* table);
 extern bool g_mouse_aim, g_mouse_invert_y;  // mouse_aim.cpp
 extern uint32_t g_mouse_sensitivity, g_mouse_sensitivity_y;
@@ -32,7 +34,7 @@ extern uint32_t g_fov_percent;  // src/game/widescreen.cpp
 extern uint32_t g_camera_distance, g_camera_height, g_camera_distance_2, g_camera_height_2, g_camera_shake;
 extern uint32_t g_shoulder_left, g_shoulder_left_2, g_shoulder_distance, g_shoulder_distance_2;
 extern uint32_t g_view, g_view_2, g_first_person_sway;  // src/game/first_person.cpp
-bool OriginalHeld(const char* key);  // F1 > Display > Original mode holds the key's setting (src/game/original.cpp)
+bool OriginalHeld(const char* key);  // F1 > Game > Original mode holds the key's setting (src/game/original.cpp)
 
 namespace {
 
@@ -149,7 +151,8 @@ void ControlsLoaded(const void* table) {
 #endif
 }
 
-void ControlsPage() {
+// F1 > Controller: the button prompts and icons, the right stick's feel and both sticks' dead zones
+void ControllerPage() {
 #ifdef MECHASSAULT_APP
     bool changed = false;
     static const char* const kPrompts[] = {"Automatic", "Keyboard and mouse", "Controller"};
@@ -166,29 +169,8 @@ void ControlsPage() {
     ImGui::EndDisabled();
     app::Hint("Automatic matches your controller. Original Xbox keeps the game's own icons, with Black and White (your "
               "right and left bumpers).");
-    app::Heading("Mouse");
-    app::Row("Mouse look");
-    changed |= app::Toggle("##aim", g_mouse_aim);
-    app::Hint("The mouse turns your 'Mech and looks up and down. The cursor is held while you play.");
-    app::Row("Horizontal sensitivity");
-    changed |= app::Slider("##sens", g_mouse_sensitivity, 10, 400, "%d%%");
-    app::Hint("How far the mouse turns: 100% is 0.05 degrees a count.");
-    app::Row("Vertical sensitivity");
-    changed |= app::Slider("##sensy", g_mouse_sensitivity_y, 10, 400, "%d%%");
-    app::Hint("How far the mouse looks up and down: 100% is 0.05 degrees a count.");
-    app::Row("Invert Y");
-    changed |= app::Toggle("##invert", g_mouse_invert_y);
-    app::Hint("Mouse up looks down.");
-    app::Row("Mouse defaults");
-    if (app::Button("##mousereset", "Restore")) {
-        g_mouse_aim = true;
-        g_mouse_sensitivity = g_mouse_sensitivity_y = 100;
-        g_mouse_invert_y = false;
-        changed = true;
-    }
-    app::Hint("The mouse settings above back to their defaults. Your keys stay.");
 
-    app::Heading("Controller");
+    app::Heading("Right stick");
     const bool held = OriginalHeld("stick_response");  // Original mode: the game's own feel, all but Invert Y
     ImGui::BeginDisabled(held);
     app::Row("Horizontal sensitivity");
@@ -217,54 +199,52 @@ void ControlsPage() {
     }
     app::Hint("Original turns slowly near the middle for fine aim and quickly at the edge. Linear turns in proportion "
               "to the stick all the way.");
-    app::Row("Left stick dead zone");
+    app::Heading("Dead zones");
+    app::Row("Left stick");
     changed |= app::Slider("##leftzone", g_left_deadzone, 0, 40, g_left_deadzone == 30 ? "Original" : "%d%%");
     app::Hint("How far the left stick moves before your 'Mech does. 30% is the original. Lower reacts sooner; raise it "
               "if a worn stick walks by itself.");
-    app::Row("Right stick dead zone");
+    app::Row("Right stick");
     changed |= app::Slider("##rightzone", g_right_deadzone, 0, 40, g_right_deadzone == 30 ? "Original" : "%d%%");
     app::Hint("How far the right stick moves before the view does. 30% is the original. Lower gives finer aim; raise it "
               "if a worn stick turns by itself.");
-    SticksPicture();
-    app::Row("Controller defaults");
-    if (app::Button("##padreset", "Restore")) {
-        g_stick_sensitivity_x = g_stick_sensitivity_y = 100;
-        g_stick_invert_y = g_stick_response = 0;
-        g_left_deadzone = g_right_deadzone = 30;
-        changed = true;
-    }
-    app::Hint("The controller settings above back to the original feel.");
     ImGui::EndDisabled();
+    SticksPicture();
+    if (changed) app::Save();
+#endif
+}
+
+// F1 > Keyboard: the mouse, then the keys (keyboard_pad.cpp BindingsMenu)
+void KeyboardPage() {
+#ifdef MECHASSAULT_APP
+    bool changed = false;
+    app::Heading("Mouse");
+    app::Row("Mouse look");
+    changed |= app::Toggle("##aim", g_mouse_aim);
+    app::Hint("The mouse turns your 'Mech and looks up and down. The cursor is held while you play.");
+    app::Row("Horizontal sensitivity");
+    changed |= app::Slider("##sens", g_mouse_sensitivity, 10, 400, "%d%%");
+    app::Hint("How far the mouse turns: 100% is 0.05 degrees a count.");
+    app::Row("Vertical sensitivity");
+    changed |= app::Slider("##sensy", g_mouse_sensitivity_y, 10, 400, "%d%%");
+    app::Hint("How far the mouse looks up and down: 100% is 0.05 degrees a count.");
+    app::Row("Invert Y");
+    changed |= app::Toggle("##invert", g_mouse_invert_y);
+    app::Hint("Mouse up looks down.");
     if (changed) app::Save();
     BindingsMenu();
 #endif
 }
 
+// F1 > Camera & HUD, after the HUD rows (game_info.cpp HudRows): player 1's camera, what both players share, then the
+// second player's in split screen
 void CameraPage() {
 #ifdef MECHASSAULT_APP
     bool changed = false;
-    ImGui::BeginDisabled(OriginalHeld("fov_percent"));  // Original mode holds the whole page: the game's own camera
-    app::Row("Field of view");
-    changed |= app::Slider("##fov", g_fov_percent, 80, 130, "%d%%");
-    app::Hint("Of the game's own view, for every camera including cutscenes; 100% is the original.");
-    app::Row("Camera height");
-    changed |= app::Slider("##height", g_camera_height, 50, 150, "%d%%");
-    app::Hint("How high above your 'Mech the camera looks from; 100% is the original.");
-    app::Row("Camera shake");
-    uint32_t shake = (std::min(g_camera_shake, 100u) + 12) / 25;
-    char percent[16];
-    if (shake) std::snprintf(percent, sizeof(percent), "%u%%%%", shake * 25);
-    else std::snprintf(percent, sizeof(percent), "Off");
-    if (app::Slider("##shake", shake, 0, 4, percent)) {
-        g_camera_shake = shake * 25;
-        changed = true;
-    }
-    app::Hint("How much explosions, heavy footsteps, landings and falling buildings shake the view; 100% is the "
-              "original. Your 'Mech's own walk and the vibration are not changed.");
-    app::Heading("Views");
-    // one player's view, and how far behind the camera of that view is
+    ImGui::BeginDisabled(OriginalHeld("fov_percent"));  // Original mode holds the camera: the game's own
+    // one player's view, how far behind the camera of that view is, and how high
     auto view_rows = [&](const char* id, uint32_t& view, uint32_t& left, const char* distance_id, uint32_t& distance,
-                         uint32_t& shoulder_distance, bool second) {
+                         uint32_t& shoulder_distance, const char* height_id, uint32_t& height, bool second) {
         static const char* const kViews[] = {"Original", "Right shoulder", "Left shoulder", "First person"};
         int pick = view == 2 ? (left ? 2 : 1) : view == 1 ? 3 : 0;
         app::Row("View");
@@ -283,33 +263,62 @@ void CameraPage() {
         app::Hint("How far behind the 'Mech the camera follows, for the view picked above: the original and the shoulder "
                   "views each keep their own. 100% is that view's normal distance.");
         ImGui::EndDisabled();
+        app::Row("Camera height");
+        changed |= app::Slider(height_id, height, 50, 150, "%d%%");
+        app::Hint(second ? "How high above the second player's 'Mech the camera looks from; 100% is the original."
+                         : "How high above your 'Mech the camera looks from; 100% is the original.");
     };
-    view_rows("view1", g_view, g_shoulder_left, "##distance", g_camera_distance, g_shoulder_distance, false);
+    app::Heading("Player 1");
+    view_rows("view1", g_view, g_shoulder_left, "##distance", g_camera_distance, g_shoulder_distance, "##height",
+              g_camera_height, false);
+    app::Heading("Both players");
+    app::Row("Field of view");
+    changed |= app::Slider("##fov", g_fov_percent, 80, 130, "%d%%");
+    app::Hint("Of the game's own view, for every camera including cutscenes; 100% is the original.");
+    app::Row("Camera shake");
+    uint32_t shake = (std::min(g_camera_shake, 100u) + 12) / 25;
+    char percent[16];
+    if (shake) std::snprintf(percent, sizeof(percent), "%u%%%%", shake * 25);
+    else std::snprintf(percent, sizeof(percent), "Off");
+    if (app::Slider("##shake", shake, 0, 4, percent)) {
+        g_camera_shake = shake * 25;
+        changed = true;
+    }
+    app::Hint("How much explosions, heavy footsteps, landings and falling buildings shake the view; 100% is the "
+              "original. Your 'Mech's own walk and the vibration are not changed.");
     ImGui::BeginDisabled(g_view != 1 && g_view_2 != 1);
     app::Row("Walking sway");
     changed |= app::Slider("##sway", g_first_person_sway, 0, 100, "%d%%");
     app::Hint("How much the first-person view moves with your 'Mech's steps; 100% is the head's own movement, 0% holds it "
               "still.");
     ImGui::EndDisabled();
-    app::Heading("Second player, split screen");
-    view_rows("view2", g_view_2, g_shoulder_left_2, "##distance2", g_camera_distance_2, g_shoulder_distance_2, true);
-    app::Row("Camera height");
-    changed |= app::Slider("##height2", g_camera_height_2, 50, 150, "%d%%");
-    app::Hint("The second player's camera height.");
-    app::Heading("");
-    app::Row("Camera defaults");
-    if (app::Button("##camreset", "Restore")) {
-        g_fov_percent = g_camera_distance = g_camera_height = g_camera_distance_2 = g_camera_height_2 = 100;
-        g_camera_shake = 100;
-        g_view = g_view_2 = g_shoulder_left = g_shoulder_left_2 = 0;
-        g_shoulder_distance = g_shoulder_distance_2 = 100;
-        g_first_person_sway = 50;
-        changed = true;
-    }
-    app::Hint("Everything on this page back to the original.");
+    app::Heading("Player 2, split screen");
+    view_rows("view2", g_view_2, g_shoulder_left_2, "##distance2", g_camera_distance_2, g_shoulder_distance_2,
+              "##height2", g_camera_height_2, true);
     ImGui::EndDisabled();
     if (changed) app::Save();
 #endif
+}
+
+// Reset page (game_info.cpp ResetPage): each page's settings back to the original feel
+void ResetControllerPage() {
+    g_button_prompts = g_controller_icons = 0;
+    g_stick_sensitivity_x = g_stick_sensitivity_y = 100;
+    g_stick_invert_y = g_stick_response = 0;
+    g_left_deadzone = g_right_deadzone = 30;
+}
+void ResetKeyboardPage() {
+    g_mouse_aim = true;
+    g_mouse_sensitivity = g_mouse_sensitivity_y = 100;
+    g_mouse_invert_y = false;
+    ResetKeys();
+}
+void ResetCameraPage() {
+    g_fov_percent = g_camera_distance = g_camera_height = g_camera_distance_2 = g_camera_height_2 = 100;
+    g_camera_shake = 100;
+    g_view = g_view_2 = g_shoulder_left = g_shoulder_left_2 = 0;
+    g_shoulder_distance = g_shoulder_distance_2 = 100;
+    g_first_person_sway = 50;
 }
 
 }  // namespace mechassault

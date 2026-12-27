@@ -9,7 +9,7 @@
 #include <windows.h>
 #ifdef _WIN32
 #include <psapi.h>
-#include <shellapi.h>  // mechassault-recomp patch: F1 > Textures' Open buttons
+#include <shellapi.h>  // mechassault-recomp patch: F1 > Extras' Open buttons
 #else
 #include <sys/resource.h>
 #include <filesystem>
@@ -643,6 +643,9 @@ bool RowSlider(const char* label, uint32_t& value, int lo, int hi, const char* f
 }
 
 void DisplayPage(Settings& s, const Settings& before) {
+    // mechassault-recomp patch (7-page menu, j 2026-12-27): Original mode's switch is on GAME now; this page still has
+    // rows it holds, so it says why they are greyed out
+    if (kGame.held && kGame.held("aspect_ratio")) Note("Original mode is on: greyed settings are as on the Xbox");
     if (RowChoice<DisplayMode>("Window mode", s.display_mode,
                                {{"Fullscreen", DisplayMode::Fullscreen},
                                 {"Borderless", DisplayMode::Borderless},
@@ -690,7 +693,7 @@ void DisplayPage(Settings& s, const Settings& before) {
 #endif
     }
     if (RowChoice<Resolution>("Resolution", cur, res,
-                              "The size of the window or screen. How sharp the game is drawn is Render resolution, "
+                              "The size of the window or screen. How sharp the game is drawn is Internal resolution, "
                               "under Graphics.")) {
         s.width = cur.w;
         s.height = cur.h;
@@ -726,13 +729,9 @@ void DisplayPage(Settings& s, const Settings& before) {
                             "Fit screen shows more of the scene at the sides, in your screen's shape. 16:9 and 21:9 do "
                             "the same at those shapes. Menus and movies stay 4:3."))
         Changed();
-    if (s.aspect_ratio == kAspectWide || s.aspect_ratio == kAspectWide169 || s.aspect_ratio == kAspectWide219)
-        if (RowCheck("HUD at the edges", s.hud_edges,
-                     "The radar and weapon gauges move out to the screen's edges. Off keeps them around the middle, "
-                     "as on a 4:3 TV."))
-            Changed();
+    // HUD at the edges is on CAMERA & HUD now, beside HUD style (src/common/game_info.cpp HudRows)
     if (RowSlider("Brightness", s.brightness, 50, 200, "%d%%", "100% is the original picture.")) Changed();
-    if (kGame.menu) kGame.menu();  // the game's rows on this page (MenuPage("Display"))
+    Heading("Frame rate");
     if (Held h("fps_cap"); RowChoice<uint32_t>("FPS limit", s.fps_cap,
                             {{"Off", 0}, {"Match display", kFpsCapRefresh}, {"30", 30}, {"60", 60}, {"120", 120},
                              {"144", 144}, {"165", 165}, {"240", 240}},  // mechassault-recomp patch (overnight audit): 165, 240
@@ -742,108 +741,99 @@ void DisplayPage(Settings& s, const Settings& before) {
     std::string vsync = std::string("Frames wait for the display, so the picture never tears, unless the FPS limit is "
                                     "set above the display's refresh rate.") + pacing;
     if (RowCheck("V-Sync", s.vsync, vsync.c_str())) Changed();
+    if (RowChoice<uint32_t>("FPS counter", s.perf_overlay, {{"Off", 0}, {"On", 1}, {"Detailed", 2}},
+                            "Top left corner. F2 steps it. Detailed adds frame times, a graph, CPU and memory."))
+        Changed();
 }
 
+// mechassault-recomp patch (7-page menu, j 2026-12-27): three groups. Sharpness: how the picture is made; Textures:
+// with AI upscaling (from the old TEXTURES page); World: the game's draw distance and shadows (GameInfo::menu, with
+// Terrain filtering at the end of Textures)
 void GraphicsPage(Settings& s) {
+    Heading("Sharpness");
     std::vector<std::pair<std::string, uint32_t>> scales;
-    for (uint32_t i = 1; i <= kMaxRenderScale; i++) scales.push_back({std::to_string(i) + "x" + (i == 1 ? " (original)" : ""), i});
+    for (uint32_t i = 1; i <= kMaxRenderScale; i++)
+        scales.push_back({i == 1 ? std::string("1x  original")
+                                 : std::to_string(i) + "x  " + std::to_string(640 * i) + " x " + std::to_string(480 * i),
+                          i});
     scales.push_back({LowEndGpu() ? "Auto (up to 2x)" : "Auto", 0});
     char hint[200];
     float now = RenderScale(480);
     std::snprintf(hint, sizeof(hint), "How sharp the game is drawn: 1x is the Xbox's 640 x 480, now %.0f x %.0f. Auto "
                   "matches your screen.", 640 * now, 480 * now);
-    if (RowChoice<uint32_t>("Render resolution", s.render_scale, scales, hint)) {
+    if (RowChoice<uint32_t>("Internal resolution", s.render_scale, scales, hint)) {
         if (!s.render_scale) s.render_percent = 100;
         Changed();
     }
+    if (RowChoice<uint32_t>("Upscaling", s.upscaler, {{"FSR 1", 1}, {"Bilinear", 0}},
+                            "When the internal resolution is below your screen's: FSR 1 keeps edges crisp."))
+        Changed();
+    // one Sharpening row (was FSR sharpening and Sharpening): FSR's own while it upscales (gpu/d3d12.cpp Upscale: the
+    // picture more than 2% taller than the render), else the sharpening of the finished picture (Sharpen)
+    const bool fsr = s.upscaler == 1 && ImGui::GetIO().DisplaySize.y > 480.0f * RenderScale(480) * 1.02f;
+    uint32_t& sharp = fsr ? s.fsr_sharpness : s.sharpen;
+    if (RowSlider("Sharpening", sharp, 0, 20, sharp ? "%d" : "Off",
+                  fsr ? "How much FSR 1 sharpens as it upscales (it is upscaling now). At a higher internal resolution "
+                        "this row sharpens the finished picture instead, with its own amount."
+                      : "Sharpens the finished picture (contrast-adaptive sharpening). While FSR 1 upscales, this row "
+                        "is FSR's own sharpening, with its own amount."))
+        Changed();
     if (RowChoice<uint32_t>("Anti-aliasing", s.anti_aliasing, {{"Off", 0}, {"FXAA", 1}, {"SMAA", 2}},
                             "Smooths jagged edges. SMAA keeps textures sharper than FXAA."))
         Changed();
-    if (Held h("anisotropic_filtering"); RowChoice<uint32_t>("Texture filtering", s.aniso,
+    Heading("Textures");
+    if (Held h("ai_textures"); RowChoice<uint32_t>("AI upscaling", s.ai_textures, {{"Off", 0}, {"AI 2x", 2}, {"AI 4x", 4}},
+                            "Experimental. Sharper textures, upscaled by AI on this PC from your own game files. "
+                            "Turn it off to see the original textures."))
+        Changed();
+    if (Held h("anisotropic_filtering"); RowChoice<uint32_t>("Anisotropic filtering", s.aniso,
                             {{"Original", 0}, {"2x", 2}, {"4x", 4}, {"8x", 8}, {"16x", 16}},
-                            "Anisotropic filtering: keeps floors and walls sharp at an angle."))
+                            "Keeps floors and walls sharp at an angle."))
         Changed();
     if (Held h("texture_detail"); RowSlider("Texture detail", s.texture_detail, 0, 15, s.texture_detail ? "+%d" : "Original",
-                  "Sharper textures in the distance. High values can shimmer while moving; texture filtering helps."))
+                  "Sharper textures in the distance. High values can shimmer while moving; anisotropic filtering helps."))
         Changed();
-    if (RowChoice<uint32_t>("Upscaling", s.upscaler, {{"FSR 1", 1}, {"Bilinear", 0}},
-                            "When the render resolution is below your screen's: FSR 1 keeps edges crisp."))
-        Changed();
-    if (s.upscaler == 1 && RowSlider("FSR sharpening", s.fsr_sharpness, 0, 20, "%d", "How much FSR 1 sharpens as it upscales."))
-        Changed();
-    if (RowSlider("Sharpening", s.sharpen, 0, 20, s.sharpen ? "%d" : "Off",
-                  "Sharpens the finished picture (contrast-adaptive sharpening) when FSR is not upscaling."))
-        Changed();
-    if (RowChoice<uint32_t>("FPS counter", s.perf_overlay, {{"Off", 0}, {"On", 1}, {"Detailed", 2}},
-                            "Top left corner. F2 steps it. Detailed adds frame times, a graph, CPU and memory."))
-        Changed();
-    if (kGame.menu) kGame.menu();  // the game's rows on this page (MenuPage("Graphics"): draw distance)
+    if (kGame.menu) kGame.menu();  // the game's rows on this page (MenuPage("Graphics"): Terrain filtering, World)
 }
 
-// System Link's network (app/network.cpp, xdk/xnet.cpp)
-void NetworkPage(Settings& s) {
-    // mechassault-recomp patch: Direct Connection's warning waits for an answer: it alone (xdk/online.h)
-    if (online::Asking()) {
-        online::MenuRows();
+// mechassault-recomp patch (7-page menu, j 2026-12-27): the old NETWORK page's rows that players still need, as one
+// row on GAME that opens: the join address and Players from the internet (and Online Play's switch where it is built).
+// The adapter choice left the menu: lan_adapter in settings.toml (the game searches every network by itself)
+void InternetRows(Settings& s) {
+    static bool open = false;
+    if (ImGui::IsWindowAppearing()) open = false;
+    Row("Internet play");
+    if (Button("##internet", open ? "Hide" : "Show")) open = !open;
+    Hint("Only to play over the internet without a virtual LAN, or over Tailscale: the host's address to join, and "
+         "letting players from the internet in. A home network, Radmin VPN, ZeroTier or Hamachi need nothing here.");
+    if (!open) {
+        if (s.internet_peers) Note("Players from the internet are allowed.");
         return;
     }
-    static std::vector<NetAdapter> adapters;
-    if (ImGui::IsWindowAppearing() || adapters.empty()) adapters = NetworkAdapters();
-    std::vector<std::pair<std::string, std::string>> list{{"Automatic", ""}};
-    for (const NetAdapter& n : adapters) list.push_back({n.name + "  (" + n.ip + ")", n.ip});
-    if (RowChoice<std::string>("Network", s.lan_adapter, list,
-                               "For a virtual LAN (Radmin VPN, ZeroTier, Hamachi, Tailscale) pick its adapter on every "
-                               "PC. Applies the next time you open LAN / Virtual LAN."))
-        Changed();
     static char join[128] = {};
     static bool loaded = false;
     if (!loaded || ImGui::IsWindowAppearing()) {
         std::snprintf(join, sizeof(join), "%s", s.join_ip.c_str());
         loaded = true;
     }
-    Row("Join address");
+    Row("    Join address");
     if (ImGui::InputTextWithHint("##join", "a host's address", join, sizeof(join))) {
         s.join_ip = join;
         Changed();
     }
-    Hint("To join a host over the internet without a virtual LAN. The host forwards UDP ports 21000 to 21002 and turns "
-         "on Players from the internet. Host and join from the game's own Multiplayer > LAN / Virtual LAN.");
+    Hint("The address of a host to join: its Tailscale address, or its public address when it forwards UDP ports 21000 "
+         "to 21002 and allows players from the internet. Then Multiplayer > LAN / Virtual LAN in the game.");
     // mechassault-recomp patch (j, 2026-12-09): xdk/xnet.cpp Allowed
-    if (RowCheck("Players from the internet", s.internet_peers,
+    if (RowCheck("    Allow internet players", s.internet_peers,
                  "Off: LAN / Virtual LAN only hears this PC's own networks (LAN or virtual LAN) and the join address. On: "
                  "anyone who can reach your forwarded ports can send the game data. Only for a host whose friends "
                  "join by its address; turn it off afterwards."))
         Changed();
-    online::MenuRows();  // mechassault-recomp patch: Online Play (Direct Connection's warning, its switch)
-    if (kGame.menu) kGame.menu();  // the game's rows on this page (online games)
+    online::MenuRows();  // mechassault-recomp patch: Online Play (Direct Connection's switch), where it is built
 }
 
-void ResetVideo(Settings& s) {
-    Settings d;
-    s.display_mode = d.display_mode;
-    s.width = d.width;
-    s.height = d.height;
-    s.render_percent = d.render_percent;
-    s.render_scale = d.render_scale;
-    s.fps_cap = d.fps_cap;
-    s.vsync = d.vsync;
-    s.aniso = d.aniso;
-    s.perf_overlay = d.perf_overlay;
-    s.diagnostics_log = d.diagnostics_log;
-    s.anti_aliasing = d.anti_aliasing;
-    s.refresh_hz = d.refresh_hz;
-    s.aspect_ratio = d.aspect_ratio;
-    s.upscaler = d.upscaler;
-    s.brightness = d.brightness;
-    s.hud_edges = d.hud_edges;
-    s.fsr_sharpness = d.fsr_sharpness;
-    s.sharpen = d.sharpen;
-    s.texture_detail = d.texture_detail;
-    Changed(true);
-}
-
-// mechassault-recomp patch (from Breakdown, j 2026-12-17): F1 > Textures, every texture option together: AI upscaling,
-// the texture pack, dumping and their folders
+// mechassault-recomp patch (from Breakdown, j 2026-12-17): the texture pack, dumping and their folders; on EXTRAS
+// under the cheats since the 7-page menu (j 2026-12-27), AI upscaling on GRAPHICS
 
 std::string Utf8Name(const std::filesystem::path& p) {
     std::u8string u = p.u8string();
@@ -899,14 +889,8 @@ bool RowButton(const char* label, const char* button, const char* hint) {
     return pressed;
 }
 
-void TexturesPage(Settings& s) {
+void TextureRows(Settings& s) {
     const std::filesystem::path root = Paths().textures;
-    Heading("AI upscaling");
-    if (Held h("ai_textures"); RowChoice<uint32_t>("Upscale the game's textures", s.ai_textures, {{"Off", 0}, {"AI 2x", 2}, {"AI 4x", 4}},
-                            "Experimental. Sharper textures, upscaled by AI on this PC from your own game files. "
-                            "Turn it off to see the original textures."))
-        Changed();
-
     Heading("Texture packs");
     static std::vector<std::string> packs;
     static uint32_t frames = 0;
@@ -927,7 +911,7 @@ void TexturesPage(Settings& s) {
     std::filesystem::path pack_dir = root / "replacement";
     if (s.custom_textures && !s.texture_pack.empty())
         pack_dir /= std::filesystem::path(std::u8string(s.texture_pack.begin(), s.texture_pack.end()));
-    if (RowButton("Texture pack folder", "Open",
+    if (RowButton("Pack folder", "Open",
                   "Opens the texture pack folder (the pack's own when one is picked). Put each pack in a folder of "
                   "its own here."))
         OpenFolder(pack_dir);
@@ -944,27 +928,72 @@ void TexturesPage(Settings& s) {
         OpenFolder(root / "dumps");
 }
 
-constexpr int kPages = 8;
-// mechassault-recomp patch (from Breakdown, j 2026-12-17): TEXTURES after GRAPHICS
-constexpr const char* kPageNames[kPages] = {"DISPLAY", "GRAPHICS", "TEXTURES", "GAME", "CONTROLS", "CAMERA", "NETWORK",
-                                             "CHEATS"};
-constexpr int kDisplay = 0, kGraphics = 1, kTextures = 2, kGamePage = 3, kControls = 4, kCamera = 5, kNetwork = 6, kCheats = 7;
+// mechassault-recomp patch (7-page menu, j 2026-12-27): GAME first, with Original mode; NETWORK's rows that players
+// need went to GAME, TEXTURES' to GRAPHICS (AI upscaling) and EXTRAS (packs, dumping, under the cheats), CONTROLS
+// split into CONTROLLER and KEYBOARD (with the mouse), the HUD rows from DISPLAY joined CAMERA
+constexpr int kPages = 7;
+constexpr const char* kPageNames[kPages] = {"GAME", "DISPLAY", "GRAPHICS", "CAMERA & HUD", "CONTROLLER", "KEYBOARD", "EXTRAS"};
+constexpr int kGamePage = 0, kDisplay = 1, kGraphics = 2, kCamera = 3, kController = 4, kKeyboard = 5, kExtras = 6;
 
 bool g_page_top = false;  // mechassault-recomp patch (Original switch): the game's rows at a page's top (MenuPage)
 
 void Page(Settings& s, const Settings& before, int i) {
     Rows(true);
+    // mechassault-recomp patch: Online Play's Direct Connection warning waits for an answer on GAME: it alone
+    // (xdk/online.h)
+    if (i == kGamePage && online::Asking()) {
+        online::MenuRows();
+        Rows(false);
+        return;
+    }
     // mechassault-recomp patch (Original switch, 2026-12-26): the game's rows at the top of every page, before the
     // page's own: MenuPage("Top <page>") is true for them
     g_page_top = true;
     if (kGame.menu) kGame.menu();
     g_page_top = false;
     if (i == kDisplay) DisplayPage(s, before);
-    if (i == kGraphics) GraphicsPage(s);
-    if (i == kTextures) TexturesPage(s);
-    if (i == kNetwork) NetworkPage(s);
-    if ((i == kGamePage || i == kControls || i == kCamera || i == kCheats) && kGame.menu) kGame.menu();  // the game's pages (MenuPage)
+    if (i == kGraphics) GraphicsPage(s);  // the game's rows at its end
+    if (i != kDisplay && i != kGraphics && kGame.menu) kGame.menu();  // the game's pages (MenuPage)
+    if (i == kGamePage) InternetRows(s);  // under the game's Multiplayer heading
+    if (i == kExtras) TextureRows(s);    // under the cheats
     Rows(false);
+}
+
+// mechassault-recomp patch (7-page menu, j 2026-12-27): the foot's Reset page: the page's settings back to their
+// defaults, the runtime's here and the game's through GameInfo::reset (GAME has none to reset)
+void ResetPage(Settings& s, int i) {
+    const Settings d;
+    if (i == kDisplay) {
+        s.display_mode = d.display_mode;
+        s.width = d.width;
+        s.height = d.height;
+        s.refresh_hz = d.refresh_hz;
+        s.aspect_ratio = d.aspect_ratio;
+        s.brightness = d.brightness;
+        s.fps_cap = d.fps_cap;
+        s.vsync = d.vsync;
+        s.perf_overlay = d.perf_overlay;
+    } else if (i == kGraphics) {
+        s.render_percent = d.render_percent;
+        s.render_scale = d.render_scale;
+        s.upscaler = d.upscaler;
+        s.fsr_sharpness = d.fsr_sharpness;
+        s.sharpen = d.sharpen;
+        s.anti_aliasing = d.anti_aliasing;
+        s.ai_textures = d.ai_textures;
+        s.aniso = d.aniso;
+        s.texture_detail = d.texture_detail;
+    } else if (i == kCamera) {
+        s.hud_edges = d.hud_edges;
+    } else if (i == kExtras) {
+        s.custom_textures = d.custom_textures;
+        s.texture_pack = d.texture_pack;
+        s.dump_textures = d.dump_textures;
+        s.texture_dump_format = d.texture_dump_format;
+    }
+    if (kGame.reset) kGame.reset(kPageNames[i]);
+    LOGR("settings menu: reset page %s", kPageNames[i]);
+    Changed(i == kDisplay || i == kGraphics);
 }
 
 // Check for updates' state, a line under its button (empty when there is nothing to say)
@@ -1056,6 +1085,12 @@ int TestPage() {
         for (int i = 0; i < kPages; i++)
             if (_stricmp(want, kPageNames[i]) == 0) return i;
         if (_stricmp(want, "Gameplay") == 0) return kGamePage;
+        // the pages' names before the 7-page menu (older test scripts)
+        static const std::pair<const char*, int> kOld[] = {{"NETWORK", kGamePage}, {"TEXTURES", kExtras},
+                                                           {"CHEATS", kExtras},    {"CONTROLS", kController},
+                                                           {"CAMERA", kCamera}};
+        for (auto [name, page] : kOld)
+            if (_stricmp(want, name) == 0) return page;
         return -1;
     }();
     return page;
@@ -1186,6 +1221,12 @@ void Menu() {
         ImGui::BeginChild("##page", ImVec2(pw - 2 * (pad - inset), body_bottom - body_top),
                           ImGuiChildFlags_NavFlattened | ImGuiChildFlags_AlwaysUseWindowPadding);
         ImGui::PopStyleVar();
+        // mechassault-recomp patch (7-page menu, j 2026-12-27): a page opens at its top. The page's window is the same
+        // for every page, so it kept the last page's scroll, and a long page opened partway down with its first rows
+        // (the one picked) out of sight
+        static int scrolled_for = -1;
+        if (scrolled_for != g_tab || ImGui::IsWindowAppearing()) ImGui::SetScrollY(0.0f);
+        scrolled_for = g_tab;
         if (g_sel_row.y > g_sel_row.x) {
             ImDrawList* cd = ImGui::GetWindowDrawList();
             const ImVec2 wp = ImGui::GetWindowPos();
@@ -1226,7 +1267,25 @@ void Menu() {
         };
         // mechassault-recomp patch (from Breakdown, j 2026-11-29: "there is no Exit game in the main menu"): the console
         // game has no way out, which on a Steam Deck or a controller-only PC left the Steam menu or a keyboard
-        if (foot_button("##exit", "Exit game", "Closes MechAssault. Anything since your last save in the game is lost."))
+        // mechassault-recomp patch (7-page menu, j 2026-12-27): Exit game and Reset page each ask for a second press,
+        // as Remove downloaded content does; the question goes after a few seconds, or with the page or the menu
+        static int asking = 0;  // 1 Reset page, 2 Exit game
+        static double asked_at = 0;
+        static int asked_tab = -1;
+        if (asking && (ImGui::GetTime() - asked_at > 4.0 || asked_tab != g_tab || ImGui::IsWindowAppearing())) asking = 0;
+        auto ask = [&](int what) {
+            if (asking == what) {
+                asking = 0;
+                return true;
+            }
+            asking = what;
+            asked_at = ImGui::GetTime();
+            asked_tab = g_tab;
+            return false;
+        };
+        if (foot_button("##exit", asking == 2 ? "Press again to exit" : "Exit game",
+                        "Closes MechAssault, after a second press. Anything since your last save in the game is lost.") &&
+            ask(2))
             PostMessageW(static_cast<HWND>(Window()), WM_CLOSE, 0, 0);
         const update::Status u = update::Current();
         const bool busy = u.state == update::State::Checking || u.state == update::State::Installing ||
@@ -1256,9 +1315,13 @@ void Menu() {
                 !busy)
                 update::Check();
         }
-        if ((g_tab == kDisplay || g_tab == kGraphics) &&
-            foot_button("##reset", "Reset", "Puts every Display and Graphics setting back to its default."))
-            ResetVideo(s);
+        if (g_tab != kGamePage &&
+            foot_button("##reset", asking == 1 ? "Press again to reset" : "Reset page",
+                        g_tab == kKeyboard ? "Puts the mouse settings and every key on this page back to their defaults, "
+                                             "after a second press."
+                                           : "Puts every setting on this page back to its default, after a second press.") &&
+            ask(1))
+            ResetPage(s, g_tab);
         // the buttons' uses at the left, after the right side is laid out: a use that would run into the buttons is left
         // out (mechassault-recomp patch, j 2026-12-07: "Choose" drew under "Reset" in a 1920-wide window)
         {
@@ -1443,7 +1506,21 @@ bool MenuPage(const char* name) {
     // mechassault-recomp patch (Original switch): "Top <page>" only at the page's top (Page), the others never there
     const bool top = std::strncmp(name, "Top ", 4) == 0;
     if (top != g_page_top) return false;
-    if (top) name += 4;
+    if (top) {
+        // mechassault-recomp patch (7-page menu, j 2026-12-27): the game's top rows still name the old pages
+        // (src/game/original.cpp): Original mode's switch ("Top Display") is on GAME now, and the old pages' notes go
+        // to the pages their rows moved to
+        static const std::pair<const char*, int> kTop[] = {{"Top Display", kGamePage}, {"Top Graphics", kGraphics},
+                                                           {"Top Textures", kExtras},  {"Top Cheats", kExtras},
+                                                           {"Top Controls", kController}, {"Top Camera", kCamera}};
+        for (auto [old, at] : kTop)
+            if (_stricmp(name, old) == 0) {
+                if (at != g_tab) return false;
+                Rows(true);
+                return true;
+            }
+        name += 4;
+    }
     bool on = _stricmp(name, page) == 0 || (g_tab == kGamePage && _stricmp(name, "Gameplay") == 0);
     if (on) Rows(true);
     return on;
@@ -1581,7 +1658,7 @@ void DrawOverlay() {
         if (ask != warned) {
             warned = ask;
             if (!g_menu) ToggleMenu();
-            g_tab = kNetwork;
+            g_tab = kGamePage;
             g_focus_first = 1;
         } else if (!g_menu) {
             online::NotNow();

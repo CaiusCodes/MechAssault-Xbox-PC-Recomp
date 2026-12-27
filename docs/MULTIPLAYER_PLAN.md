@@ -58,7 +58,7 @@ was wrong; the `LockStepMessageQueue` in the library is not what carries play.
 
 Multiplayer > System Link is the game's own screens: the Games List (`MAMenuNetLanList`), New Game
 (`MAMenuNetNewGame`) and Staging (`MAMenuNetLanLobby`). The port already adds the virtual LAN adapter choice and a
-join address (F1 > Network), and Online Play over the internet (part 2; its server is not deployed yet:
+join address (F1 > Game > Internet play), and Online Play over the internet (part 2; its server is not deployed yet:
 `kDefaultServer` is empty, so nobody sees Online Play).
 
 ## Xbox Live

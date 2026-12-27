@@ -165,12 +165,12 @@ The port's own rule (same port version to see a game) is separate and unchanged.
   that table at its own text (`src/common/game_info.cpp`, `GameRelease::missing_content`), so the game code is not
   rebuilt. The game's font has no no-break space (U+00A0 draws as a box), so the text avoids needing one. Tested in
   English and German: it fits the box.
-- F1 > Game > Use downloaded content (`use_downloaded_content` in settings.toml, on by default). Off, opening the
+- F1 > Game > Downloaded content > Use downloaded content (`use_downloaded_content` in settings.toml, on by default). Off, opening the
   title's `T:\$C` folder fails (`ContentHidden`, `sdk/runtime/kernel/files.cpp`), so the next time the game looks
   (entering Multiplayer) it finds no packs. Only the folder: files in it still open, so a pack listed before the
   switch went off works until then. Tested: a host with all 13 packs and the switch off offered the disc 'Mechs only,
   the player without packs joined, and the match on Colosseum played.
-- F1 > Game > Remove downloaded content: Remove..., then Press again to remove (the question goes after 6 seconds or
+- F1 > Game > Downloaded content > Remove packs: Remove..., then Press again to remove (the question goes after 6 seconds or
   with the menu). The `$C` folder is renamed aside, then deleted, so a pack in use is never half removed: during a
   match on Hell's Kitchen the game holds the map's `.mgf` open, Windows refuses the rename, and the menu says to leave
   the match first (tested; the match went on). From the main menu all 13 packs went (tested). The folder they were
