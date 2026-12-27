@@ -37,6 +37,16 @@ void Init(const std::string& dir, const std::string& prefix, bool append) {
     fs::create_directories(dir, ec);
     if (!kVerbose) {
         g_path = (fs::path(dir) / (prefix + ".log")).string();
+        // mechassault-recomp patch: a fresh start keeps the last run's log as <prefix>.prev.log (replacing the one
+        // before it) instead of emptying it: after a crash a player often starts again before sending a report, and
+        // the crash was in the log that start threw away. A restart that appends (mission end) keeps one log.
+        if (!append) {
+            fs::path prev = fs::path(dir) / (prefix + ".prev.log");
+            if (fs::exists(g_path, ec)) {
+                fs::remove(prev, ec);
+                fs::rename(g_path, prev, ec);
+            }
+        }
         g_file = std::fopen(g_path.c_str(), append ? "a" : "w");
         return;
     }
