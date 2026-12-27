@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<!-- mechassault-recomp patch: the process's ANSI code page is UTF-8 (Windows 10 1903 and later), so a narrow path
+     (std::filesystem::path::string(), fopen, the C runtime) holds any character of the folder's name: in a game folder
+     whose name the system's code page could not spell (Japanese on an English Windows, an emoji) the program ended
+     at start with an exception before it wrote a log. Older Windows ignore the setting. DPI awareness stays in code
+     (SetProcessDpiAwarenessContext), which a manifest entry would override. -->
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <activeCodePage xmlns="http://schemas.microsoft.com/SMI/2019/WindowsSettings">UTF-8</activeCodePage>
+    </windowsSettings>
+  </application>
+</assembly>

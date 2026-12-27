@@ -128,6 +128,9 @@ set_target_properties(xbe_recomp PROPERTIES RUNTIME_OUTPUT_DIRECTORY ${XBE_COMPI
 target_include_directories(xbe_recomp PRIVATE ${XBE_SDK_DIR}/runtime ${XBE_SDK_DIR}/tools/recomp)
 target_compile_definitions(xbe_recomp PRIVATE _CRT_SECURE_NO_WARNINGS)
 target_link_libraries(xbe_recomp PRIVATE Zydis tomlplusplus::tomlplusplus)
+# mechassault-recomp patch: UTF-8 as the ANSI code page (utf8.manifest): the game runs it with paths in the player's
+# game folder, whose name may hold characters the system's code page cannot
+target_sources(xbe_recomp PRIVATE ${XBE_SDK_DIR}/cmake/utf8.manifest)
 
 # XDK signature scanner that writes a new title's config
 add_executable(xbe_symbols ${XBE_SDK_DIR}/tools/symbols/main.cpp)
@@ -217,6 +220,8 @@ function(add_xbe_image target xbe config partitions game_dir)
     target_link_options(${target} PRIVATE -fuse-ld=lld -g -Wl,/delayload:${target}.dll -Wl,/pdbaltpath:%_PDB%)
     target_compile_options(${target} PRIVATE ${XBE_HARDEN_COMPILE})
     target_link_options(${target} PRIVATE ${XBE_HARDEN_LINK})
+    # mechassault-recomp patch: UTF-8 as the ANSI code page, for a game folder of any name (utf8.manifest)
+    target_sources(${target} PRIVATE ${XBE_SDK_DIR}/cmake/utf8.manifest)
 
     # without a C runtime: the executable passes on what the code calls
     add_library(${target}_code SHARED ${GEN_SOURCES})
