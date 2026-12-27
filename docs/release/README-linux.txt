@@ -41,8 +41,8 @@ anisotropic filtering (F1 > Graphics), optional AI textures (F1 > Graphics > AI 
 'Mechs in Select 'Mech for the six without a video, and in the LAN lobby a click on your 'Mech or Skin changes it.
 
 Controls and camera, as on Windows: button icons that match your controller (Steam Deck, Xbox, PlayStation, Nintendo
-Switch or the original Xbox's) or the keyboard and mouse, stick dead zones, sensitivity and Invert Y in F1 > Controller
-(the mouse and keys in F1 > Keyboard); camera distance, height, shake, field of view and the first-person and
+Switch or the original Xbox's) or the keyboard and mouse, stick dead zones, sensitivity and Invert Y in F1 > Controls
+(the mouse and keys too, under Keyboard & mouse); camera distance, height, shake, field of view and the first-person and
 over-the-shoulder views in F1 > Camera & HUD, with the remastered HUD (HUD style); F1 > Game > Original mode to put every enhancement back to how
 the game shipped on the Xbox (turning it off gives your settings back); Alt+Enter for the window or fullscreen; F1 > Game > Skip
 intro to start at the title screen (off by default); and multiplayer remembers your last 'Mech, skin and

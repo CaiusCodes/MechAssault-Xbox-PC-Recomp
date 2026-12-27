@@ -475,6 +475,9 @@ void NotePad(int port, const input::Pad& pad) {
 }  // namespace
 
 void NoteKeyboardUse() { g_keyboard_ms = NowMs(); }  // tests (pad_script.cpp)
+// F1 > Controls opens on this set (controls_page.cpp): the keyboard or mouse was used after any controller, or none is
+// plugged in, whatever Button prompts says
+bool UsingKeyboard() { return !g_real_pads.load() || g_keyboard_ms.load() > g_pad_ms.load(); }
 bool PromptsForKeyboard() {
     if (g_button_prompts == 1) return true;
     if (g_button_prompts == 2) return false;
@@ -655,7 +658,7 @@ void SaveBindings(void* table) {
 #endif
 }
 
-// the F1 menu's Keyboard page, under the mouse settings: click a binding, then press a key or mouse button
+// F1 > Controls' keyboard and mouse set, under the mouse settings: click a binding, then press a key or mouse button
 void BindingsMenu() {
 #ifdef MECHASSAULT_APP
     static int listen_control = -1, listen_slot = 0;
@@ -723,7 +726,7 @@ void BindingsMenu() {
 #endif
 }
 
-// F1 > Keyboard's Reset page: every key back to its default (controls_page.cpp ResetKeyboardPage)
+// F1 > Controls' Reset page (keyboard and mouse): every key back to its default (controls_page.cpp ResetKeyboardPage)
 void ResetKeys() { ResetBindings(); }
 
 }  // namespace mechassault

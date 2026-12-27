@@ -19,7 +19,7 @@ First start
    image or folder is only read, never changed.
 4. Tick the extras you want (fullscreen, a desktop shortcut, unlocking the whole campaign, any 'Mech in missions,
    the game's language; most can be changed later in F1). Saved games and profiles go in
-   resources\saves unless you browse for another folder under Game save location. Mouse aim is on; F1 > Keyboard
+   resources\saves unless you browse for another folder under Game save location. Mouse aim is on; F1 > Controls
    turns it off. Then press Install (it stays greyed out until your copy checks out).
 5. The Prepare tab copies the game into resources\game and builds the game code for your PC from your copy (about a
    minute; this happens once). Then the Play tab shows your setup and the controls: press Play.
@@ -123,19 +123,19 @@ F1      settings (also: hold Back and press Start on a controller)
 F2      FPS counter
 F8      mark a bug: saves a picture and a note of the game's state in resources\logs\bugs
 Controller: any XInput/SDL controller, as on the Xbox. Right stick up looks up; to make it look down, as the
-  game had it, set F1 > Controller > Invert Y to On, or Start > Controller Options > Invert Y Axis to Yes.
-  F1 > Controller also has each stick's dead zone (with a live picture of the sticks), horizontal and vertical
+  game had it, set F1 > Controls > Invert Y to On, or Start > Controller Options > Invert Y Axis to Yes.
+  F1 > Controls also has each stick's dead zone (with a live picture of the sticks), horizontal and vertical
   sensitivity and response; every default is the original's.
 Button icons: they follow what you used last, a controller (Xbox, PlayStation, Nintendo Switch, Steam Deck, or the
-  original Xbox's own art) or the keyboard and mouse. F1 > Controller > Button prompts and Controller icons fix them.
-Keyboard and mouse (defaults, all rebindable in F1 > Keyboard):
+  original Xbox's own art) or the keyboard and mouse. F1 > Controls > Button prompts and Controller icons fix them.
+Keyboard and mouse (defaults, all rebindable in F1 > Controls > Keyboard & mouse):
   WASD move, mouse turns the 'Mech and aims (or IJKL), left click fire, right click, Q or the mouse wheel cycle weapons,
   1 energy weapon, 2 ballistic weapon, 3 missile weapon, Space jump jets (hold), Left Shift or F defense,
   Enter fire / confirm, Backspace back, Esc pause, M start menu, Tab scoreboard, arrows d-pad.
   In the menus (and the pause menu) the highlight follows the mouse, left click selects, right click goes back and the
   wheel moves; in Select Mission the wheel or a click on the arrows above and below the list moves through it. A click
   on a button prompt presses it.
-Restart mission: pause and pick Restart Mission, or bind a key to it in F1 > Keyboard; both ask first.
+Restart mission: pause and pick Restart Mission, or bind a key to it in F1 > Controls; both ask first.
 
 Folders
 -------
