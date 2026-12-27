@@ -6,6 +6,7 @@
 #include <execinfo.h>
 #include <pthread.h>
 #include <signal.h>
+#include <ucontext.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -42,6 +43,10 @@
 #include "platform/linux/linux_host.h"
 #include "platform/linux/game_code_linux.h"
 
+namespace dispatch {
+uint32_t GuestFunctionAt(const void* pc);  // cpu/dispatch.cpp
+}
+
 namespace app {
 
 namespace {
@@ -54,12 +59,30 @@ std::condition_variable g_open_cv;
 uint64_t g_open_asked = 0, g_open_done = 0;
 
 // a crash: the fault, the thread and a host backtrace into the log and to stderr, then the default action
-void Crash(int sig, siginfo_t* info, void*) {
+void Crash(int sig, siginfo_t* info, void* uc) {
     char name[32] = "?", line[200];
     pthread_getname_np(pthread_self(), name, sizeof name);
     int n = std::snprintf(line, sizeof line, "crash: signal %d at address %p in thread '%s'\n", sig, info->si_addr, name);
     if (n > 0) (void)!write(2, line, size_t(n));
     LOGR("crash: signal %d at address %p in thread '%s'", sig, info->si_addr, name);
+    // mechassault-recomp patch: what the Windows crash handler logs too (main.cpp WriteCrashDump): the guest thread,
+    // the recompiled function that faulted (from the host program counter in the signal's context), the fault's guest
+    // address and the guest registers and stack; a Deck crash log said only where in the host program it happened
+    if (kernel::Thread* t = kernel::Current(); t && t->ctx) {
+        const void* pc = nullptr;
+#if defined(__x86_64__)
+        if (uc) pc = reinterpret_cast<const void*>(static_cast<ucontext_t*>(uc)->uc_mcontext.gregs[REG_RIP]);
+#endif
+        LOGR("crash: signal %d at %p on guest thread %X", sig, pc, t->id);
+        if (uint32_t fn = pc ? dispatch::GuestFunctionAt(pc) : 0) LOGR("  in guest function %08X", fn);
+        if (sig == SIGSEGV || sig == SIGBUS) {
+            uint64_t va = uint64_t(reinterpret_cast<uintptr_t>(info->si_addr));
+            uint64_t g = uint64_t(reinterpret_cast<uintptr_t>(kernel::g_base));
+            LOGR("  access %llX, guest %08llX", (unsigned long long)va, (unsigned long long)(va - g));
+        }
+        kernel::LogGuestStack(*t->ctx, 256);
+        logx::Flush();
+    }
     void* frames[64];
     int count = backtrace(frames, 64);
     backtrace_symbols_fd(frames, count, 2);
