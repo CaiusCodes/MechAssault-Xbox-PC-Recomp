@@ -23,7 +23,7 @@ Free and open-source.
 - **AI 'Mechs (bots):** fill a match with up to 7 bots in Destruction, Team Destruction, Last Man Standing and Team Last Man Standing, alone, in split screen or hosted over LAN (New Game > AI 'MECHS: how many, skill and teams)
 - **Longer matches:** kill limits up to 250 or Unlimited, time limits up to 60 minutes or None, in New Game
 - **Every 'Mech in multiplayer from the start:** Ragnarok and Ymir no longer wait for the campaign
-- **Original mode:** one switch (F1 > Display) puts every enhancement back to how the game shipped on the Xbox, and gives your own settings back when you turn it off
+- **Original mode:** one switch (F1 > Game) puts every enhancement back to how the game shipped on the Xbox, and gives your own settings back when you turn it off
 - **Fixed:** closing the F1 menu with B also changed weapon ([#19](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/19))
 - **Also fixed:** bots no longer get stuck on walls; sound keeps going when the audio device is missing or unplugged; the game, updates and problem reports work in folders with Japanese or emoji names; only the 5 newest crash dumps are kept
 - **Known issue:** if the host quits in the middle of a LAN match, a player who rejoined by themselves can sometimes not get Ready to work: press B and join again from the games list
@@ -116,7 +116,7 @@ Region-free and HDD-ready copies work.
 
 ## Controls
 
-Press **F1** at any time for the settings. On a controller, hold **View** (Back) and press **Menu** (Start). Changes apply straight away, and keys, mouse buttons and sticks are under **F1 > Controls**.
+Press **F1** at any time for the settings. On a controller, hold **View** (Back) and press **Menu** (Start). Changes apply straight away, and keys and the mouse are under **F1 > Keyboard**, sticks under **F1 > Controller**.
 
 <img src="docs/screenshots/settings.jpg" alt="The F1 settings menu" width="100%">
 

@@ -1,31 +1,31 @@
 # Camera, controls and remembered choices
 
-What F1 > Controls, Camera and Game change, where each lives, and what they leave alone. Every default is the original
+What F1 > Controller, Keyboard and Camera & HUD change, where each lives, and what they leave alone. Every default is the original
 game's behaviour except the last section's, which only fills in menus.
 
 ## Settings (settings.toml)
 
 | Key | Default | F1 | Source |
 |---|---|---|---|
-| `camera_distance`, `camera_distance_2` | 100 (50 to 200) | Camera | `src/game/camera_view.cpp` |
-| `camera_height`, `camera_height_2` | 100 (50 to 150) | Camera | `src/game/camera_view.cpp` |
-| `camera_shake` | 100 (0, 25, 50, 75, 100) | Camera | `src/game/camera_view.cpp` |
-| `fov_percent` | 100 | Camera (was Game) | `src/game/widescreen.cpp` |
-| `view`, `view_2` | 0 original, 1 first person, 2 over the shoulder | Camera | `src/game/first_person.cpp` |
-| `shoulder_left`, `shoulder_left_2` | 0 right, 1 left | Camera (in View) | `src/game/camera_view.cpp` |
-| `shoulder_distance`, `shoulder_distance_2` | 100 (50 to 200) | Camera (Camera distance in a shoulder view) | `src/game/camera_view.cpp` |
-| `first_person_sway` | 50 (0 to 100) | Camera | `src/game/first_person.cpp` |
-| `left_stick_deadzone`, `right_stick_deadzone` | 30 (0 to 40) | Controls | `src/game/stick_response.cpp` |
-| `stick_sensitivity_x`, `stick_sensitivity_y` | 100 (25 to 300) | Controls | `src/game/stick_response.cpp` |
-| `stick_invert_y` | 0 the profile's, 1 off, 2 on | Controls | `src/game/invert_y.cpp` |
-| `stick_response` | 0 original curve, 1 linear | Controls | `src/game/stick_response.cpp` |
-| `mouse_sensitivity`, `mouse_sensitivity_y` | 100 | Controls | `src/common/mouse_aim.cpp` |
-| `button_prompts` | 0 automatic, 1 keyboard and mouse, 2 controller | Controls | `src/common/keyboard_pad.cpp` |
-| `controller_icons` | 0 automatic, 1 original Xbox, 2 Xbox, 3 PlayStation, 4 Nintendo, 5 Steam Deck | Controls | `src/common/keyboard_pad.cpp` |
-| `remember_mech`, `remember_hosting` | true | Game | `src/game/remember.cpp` |
-| `[bindings] restart_mission` | none | Controls | `src/common/keyboard_pad.cpp` |
-| `[bindings] switch_view` | V | Controls | `src/common/keyboard_pad.cpp` |
-| `[bindings] switch_shoulder` | C | Controls | `src/common/keyboard_pad.cpp` |
+| `camera_distance`, `camera_distance_2` | 100 (50 to 200) | Camera & HUD | `src/game/camera_view.cpp` |
+| `camera_height`, `camera_height_2` | 100 (50 to 150) | Camera & HUD | `src/game/camera_view.cpp` |
+| `camera_shake` | 100 (0, 25, 50, 75, 100) | Camera & HUD | `src/game/camera_view.cpp` |
+| `fov_percent` | 100 | Camera & HUD (was Game, then Camera) | `src/game/widescreen.cpp` |
+| `view`, `view_2` | 0 original, 1 first person, 2 over the shoulder | Camera & HUD | `src/game/first_person.cpp` |
+| `shoulder_left`, `shoulder_left_2` | 0 right, 1 left | Camera & HUD (in View) | `src/game/camera_view.cpp` |
+| `shoulder_distance`, `shoulder_distance_2` | 100 (50 to 200) | Camera & HUD (Camera distance in a shoulder view) | `src/game/camera_view.cpp` |
+| `first_person_sway` | 50 (0 to 100) | Camera & HUD | `src/game/first_person.cpp` |
+| `left_stick_deadzone`, `right_stick_deadzone` | 30 (0 to 40) | Controller | `src/game/stick_response.cpp` |
+| `stick_sensitivity_x`, `stick_sensitivity_y` | 100 (25 to 300) | Controller | `src/game/stick_response.cpp` |
+| `stick_invert_y` | 0 the profile's, 1 off, 2 on | Controller | `src/game/invert_y.cpp` |
+| `stick_response` | 0 original curve, 1 linear | Controller | `src/game/stick_response.cpp` |
+| `mouse_sensitivity`, `mouse_sensitivity_y` | 100 | Keyboard | `src/common/mouse_aim.cpp` |
+| `button_prompts` | 0 automatic, 1 keyboard and mouse, 2 controller | Controller | `src/common/keyboard_pad.cpp` |
+| `controller_icons` | 0 automatic, 1 original Xbox, 2 Xbox, 3 PlayStation, 4 Nintendo, 5 Steam Deck | Controller | `src/common/keyboard_pad.cpp` |
+| `remember_mech`, `remember_hosting` | true | none (settings file only) | `src/game/remember.cpp` |
+| `[bindings] restart_mission` | none | Keyboard | `src/common/keyboard_pad.cpp` |
+| `[bindings] switch_view` | V | Keyboard | `src/common/keyboard_pad.cpp` |
+| `[bindings] switch_shoulder` | C | Keyboard | `src/common/keyboard_pad.cpp` |
 
 A settings file from an earlier version keeps working: `mouse_sensitivity_y` starts at the old `mouse_sensitivity` and
 `shoulder_distance` at the old `camera_distance`, which each did for both, and values out of range are brought into it
@@ -48,7 +48,7 @@ previews are other classes and never change. Each split-screen player has a came
 
 ## Views
 
-F1 > Camera > View picks where a player looks from: the original view (the default), over the right or left shoulder,
+F1 > Camera & HUD > View picks where a player looks from: the original view (the default), over the right or left shoulder,
 or first person. V, or D-pad up on a controller (which the game's play does not use), goes through them in that
 order at any time. Each split-screen player has their own, and the choice is kept.
 Cutscenes keep their cameras, and message boxes and the pause menu ignore the switch. A view is one player's picture

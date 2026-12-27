@@ -39,15 +39,15 @@ Both players appear in the lobby and play split-screen in the match. The game re
 1. Everyone joins the same virtual LAN, such as Radmin VPN, ZeroTier or Hamachi.
 2. One player hosts from **Multiplayer → LAN / Virtual LAN**, and the others join from the games list.
 
-No adapter setting is needed: the game looks for games on every network your PC is on at once. Only if a game still doesn't show up, pick the virtual LAN's adapter under **F1 → Network → Network adapter**.
+No adapter setting is needed: the game looks for games on every network your PC is on at once. Only if a game still doesn't show up, put the virtual LAN's IP address in `lan_adapter` in `resources\settings\settings.toml` (the menu no longer has this row).
 
-**Tailscale** carries no broadcasts, so its games never appear in the list by themselves. The players who join enter the host's Tailscale address (100.x.y.z) under **F1 → Network → Join address**, then the host's game appears in their games list.
+**Tailscale** carries no broadcasts, so its games never appear in the list by themselves. The players who join enter the host's Tailscale address (100.x.y.z) under **F1 → Game → Internet play → Join address**, then the host's game appears in their games list.
 
 ## With a direct address
 
 1. The host forwards UDP ports 21000 to 21002 on their router to their PC.
-2. The host turns on **F1 → Network → Players from the internet**.
-3. The other players enter the host's public address under **F1 → Network → Join address**.
+2. The host turns on **F1 → Game → Internet play → Allow internet players**.
+3. The other players enter the host's public address under **F1 → Game → Internet play → Join address**.
 4. The host hosts from **Multiplayer → LAN / Virtual LAN**, and the others join from the games list.
 
 With **Players from the internet** on, anyone who can reach your forwarded ports can send your game data. Turn it off, and remove the port forward, when you are done. A virtual LAN is the safer choice, because only the people in your network can reach you.

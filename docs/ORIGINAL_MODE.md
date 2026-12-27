@@ -1,6 +1,6 @@
 # Original mode
 
-F1 > Display > **Original mode** is one switch that puts the port's enhancements back to how MechAssault shipped on
+F1 > Game > **Original mode** is one switch that puts the port's enhancements back to how MechAssault shipped on
 the Xbox, and gives the player's own settings back exactly when it is turned off. Code: `src/game/original.cpp`.
 
 ## How it works

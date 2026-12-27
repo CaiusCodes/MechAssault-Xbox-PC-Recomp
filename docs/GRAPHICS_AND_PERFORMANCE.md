@@ -112,7 +112,7 @@ algorithm, not AMD's `ffx_fsr1.h` (which this session did not download):
   on noise.
 
 When: only when the picture is shown larger than it was rendered (a fixed render scale below the screen's
-resolution, or Auto on an integrated GPU, where Auto stops at 2x). F1 > Rendering > Upscaling: Bilinear or FSR 1 (default), and "FSR sharpening" 0-20 (tenths of
+resolution, or Auto on an integrated GPU, where Auto stops at 2x). F1 > Graphics > Upscaling: Bilinear or FSR 1 (default), and Sharpening 0-20, FSR's own while it upscales (tenths of
 FSR's stops; 18 = FSR's usual 0.2 stops, 0 = off). Live, no restart. FXAA, when on, runs before it at the render
 size.
 
@@ -166,7 +166,7 @@ fixed shape, with bars when the screen's shape differs: verified live in a 1600x
 "Use recommended settings" (end of the menu) restores the measured defaults: borderless at the desktop resolution,
 render scale Auto (at most 2x on integrated graphics), FXAA, FSR 1, V-Sync, 60 fps, widescreen. Brightness: F1 >
 Display > Brightness (50-200%), a gamma curve applied through the renderer's gamma ramp on the finished picture
-(the title's own ramp, when it sets one, is bent the same way); live. Field of view: F1 > Gameplay > Field of
+(the title's own ramp, when it sets one, is bent the same way); live. Field of view: F1 > Camera & HUD > Field of
 view, 80-130% of the game's own (default 100%), through the same camera hook as widescreen, so culling follows;
 live (`runs\fov_sheet.png`: 100%, 125%, 90%). It applies to every 4:3 perspective camera, cutscenes included, and
 wide values show more sky and scenery than the designers framed; nothing broke at 125% in Mission 1.

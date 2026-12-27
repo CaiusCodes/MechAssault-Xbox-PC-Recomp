@@ -66,7 +66,7 @@ struct Settings {
     // before it reads the fields above where they were
     bool internet_peers = false;
     // mechassault-recomp patch: the player read Direct Connection's warning and connects to Online Play's players
-    // directly, their IP address shown to them (xdk/online.h; F1 > Network). Last, as internet_peers
+    // directly, their IP address shown to them (xdk/online.h; F1 > Game > Internet play). Last, as internet_peers
     bool online_direct = false;
     // mechassault-recomp patch: the imported downloadable content in use (app/dlc.cpp). Off, the game finds no packs
     // the next time it looks (kernel/files.cpp), so a host's games need none and anyone can join them. Last, as internet_peers
@@ -339,6 +339,9 @@ struct GameInfo {
     // settings file) that the game holds at a fixed value right now: its row is greyed out (overlay.cpp Held). The
     // game's rows at the top of each page come through GameInfo::menu with MenuPage("Top <page>"). Null: none held
     bool (*held)(const char* key) = nullptr;
+    // mechassault-recomp patch (7-page menu, j 2026-12-27): F1's Reset page on one of the pages (its name in
+    // capitals, as on its tab): the game's own settings there back to their defaults, then saved. Null: none
+    void (*reset)(const char* page) = nullptr;
 };
 extern const GameInfo kGame;
 

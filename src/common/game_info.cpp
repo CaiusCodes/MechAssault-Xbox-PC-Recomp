@@ -29,8 +29,12 @@ void GrinderBot(input::Pad& pad);  // XBE_TEST_BOT, src/game/grinder_net.cpp
 void MouseAimPad(int port, input::Pad& pad);
 void MouseWindow(void* hwnd);
 bool MouseMessage(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result);
-void ControlsPage();  // src/common/controls_page.cpp
+void ControllerPage();  // src/common/controls_page.cpp
+void KeyboardPage();
 void CameraPage();
+void ResetControllerPage();
+void ResetKeyboardPage();
+void ResetCameraPage();
 void ControlsPad(int port, const input::Pad& pad);
 void ControlsLoaded(const void* table);
 extern bool g_mouse_aim;
@@ -64,7 +68,7 @@ void RecordPad(const input::Pad& pad);  // src/common/bug_state.cpp
 std::vector<std::string> BugState();
 void NetRate();  // src/common/net_rate.cpp
 bool g_skip_intro = false;  // settings.toml skip_intro: F1 > Game > Skip intro (FileHidden below)
-// F1 > Display > Original mode (src/game/original.cpp)
+// F1 > Game > Original mode (src/game/original.cpp)
 extern bool g_original;
 bool OriginalHeld(const char* key);
 void OriginalLoaded(const void* table);
@@ -84,7 +88,15 @@ void DlcRow() {
     if (busy && st.state == app::DlcStatus::Choosing) label = "Choosing...";
     else if (busy) label = (st.state == app::DlcStatus::Copying ? "Copying " : "Checking ") +
                            std::to_string(int(st.fraction * 100.0f)) + "%";
-    app::Row("Downloadable content");
+    // one row that opens Import, Use and Remove (7-page menu, j 2026-12-27); open while an import runs
+    static bool open = false;
+    if (ImGui::IsWindowAppearing()) open = false;
+    app::Row("Downloaded content");
+    if (app::Button("##dlcopen", open || busy ? "Hide" : "Show", !busy)) open = !open;
+    app::Hint("Packs you downloaded on an Xbox: maps, 'Mechs and game types for Multiplayer. Import them, choose whether "
+              "your games use them, or remove them.");
+    if (!open && !busy) return;
+    app::Row("    Import packs");
     if (app::Button("##dlc", label.c_str(), !busy)) app::StartDlcImport({}, app::SavesDir(), app::Window());
 #ifdef _WIN32
     app::Hint("Packs you downloaded on an Xbox: maps, 'Mechs and game types. Choose the folder that holds them, from "
@@ -99,11 +111,11 @@ void DlcRow() {
     std::string line = st.state != app::DlcStatus::Idle ? st.line
                                                         : app::DlcInstalledLine(app::SavesDir(), ImGui::IsWindowAppearing());
     if (line.empty()) line = "None imported yet";
-    app::Note(line.c_str());
+    app::Note(("    " + line).c_str());
 
     // a host's game asks each joiner for the packs of its map and of every 'Mech it offers, so a player without them
     // can join only a host with none in use (j 2026-12-11: the host turns them off, or the player without them hosts)
-    app::Row("Use downloaded content");
+    app::Row("    Use downloaded content");
     if (app::Toggle("##usedlc", app::Get().use_dlc)) app::Save();
     app::Hint("Off: Multiplayer leaves your packs out from the next time you open it, so players without them can join "
               "your games. They stay imported; turn this back on to use them.");
@@ -115,7 +127,7 @@ void DlcRow() {
     if (ImGui::IsWindowAppearing() || now - asked > std::chrono::seconds(6)) asked = {};
     const bool asking = asked != Clock::time_point{};
     const bool any = !app::DlcInstalledLine(app::SavesDir()).empty();
-    app::Row("Remove downloaded content");
+    app::Row("    Remove packs");
     if (app::Button("##dlcremove", asking ? "Press again to remove" : "Remove...", any && !busy)) {
         if (asking) {
             asked = {};
@@ -154,19 +166,41 @@ void Loaded() {
 
 void GamePage();
 void CheatsPage();
+void ResetPage(const char* page);
 
-// the F1 menu's game tabs: Controls, Camera (src/common/controls_page.cpp), Game (language, downloadable content), then
-// Cheats (the campaign unlock, any 'Mech, health, ammo, weapons, cooldown)
+// F1 > Camera & HUD's first rows: the HUD's look (src/game/hud_remaster.cpp; j 2026-12-22) and, in widescreen, where its
+// pieces sit (the runtime's hud_edges, gpu/widescreen.h)
+void HudRows() {
+    app::Heading("HUD");
+    ImGui::BeginDisabled(mechassault::OriginalHeld("hud_style"));
+    app::Row("HUD style");
+    int style = mechassault::g_hud_style == 1 ? 1 : 0;
+    const char* kStyles[] = {"Original", "Remastered"};
+    if (app::Pick("##hud_style", style, kStyles, 2)) {
+        mechassault::g_hud_style = uint32_t(style);
+        app::Save();
+    }
+    app::Hint("Remastered draws the weapon gauge, the radar and the crosshairs anew, sharp at any resolution and in "
+              "the same places. You can switch at any time.");
+    ImGui::EndDisabled();
+    app::Settings& s = app::Get();
+    if (s.aspect_ratio == app::kAspectWide || s.aspect_ratio == app::kAspectWide169 ||
+        s.aspect_ratio == app::kAspectWide219) {
+        app::Row("HUD at the edges");
+        if (app::Toggle("##hud_edges", s.hud_edges)) app::Save();
+        app::Hint("The radar and weapon gauges move out to the screen's edges. Off keeps them around the middle, as on a "
+                  "4:3 TV.");
+    }
+}
+
+// the F1 menu's game pages (7-page menu, j 2026-12-27): Game (language, skip intro, downloaded content), the end of
+// Graphics (terrain, draw distance, shadows), Camera & HUD, Controller, Keyboard (src/common/controls_page.cpp), Extras
+// (the campaign unlock, any 'Mech, health, ammo, weapons, cooldown; the texture packs after them are the runtime's)
 void GameMenu() {
-    mechassault::OriginalMenu();  // Original mode: its switch atop Display, a line atop the pages it holds rows on
-    if (app::MenuPage("Controls")) mechassault::ControlsPage();
-    if (app::MenuPage("Camera")) mechassault::CameraPage();
+    mechassault::OriginalMenu();  // Original mode: its switch atop Game, a line atop the pages it holds rows on
+    if (app::MenuPage("Game")) GamePage();
     if (app::MenuPage("Graphics")) {
         ImGui::BeginDisabled(mechassault::OriginalHeld("draw_distance"));  // Original mode holds these three
-        app::Row("Draw distance");
-        if (app::Slider("##draw", mechassault::g_draw_distance, 100, 300, "%d%%")) app::Save();
-        app::Hint("How far the world is drawn, and the fog with it: 100% is the original. Farther costs a little "
-                  "speed.");
         // graphics investigation 2026-12-20: the terrain's and buildings' stretched maps (gpu/shaders.cpp kSmoothHlsl)
         app::Row("Terrain filtering");
         int smooth = gpu::g_smooth_magnified ? 1 : 0;
@@ -178,6 +212,11 @@ void GameMenu() {
         app::Hint("Smooth draws the ground's colours, its grass to rock blends and the baked light on the ground and "
                   "buildings without the blocky creases of the original filtering, up close. Same colours; only how you "
                   "see it.");
+        app::Heading("World");
+        app::Row("Draw distance");
+        if (app::Slider("##draw", mechassault::g_draw_distance, 100, 300, "%d%%")) app::Save();
+        app::Hint("How far the world is drawn, and the fog with it: 100% is the original. Farther costs a little "
+                  "speed.");
         // j 2026-12-20: the 'Mechs' stencil shadows with a soft edge (gpu/d3d12.cpp SoftShadowDraw)
         app::Row("Shadow edges");
         int soft = gpu::g_soft_shadows ? 1 : 0;
@@ -190,21 +229,35 @@ void GameMenu() {
                   "and darkness.");
         ImGui::EndDisabled();
     }
-    if (app::MenuPage("Display")) {  // src/game/hud_remaster.cpp; j 2026-12-22
-        ImGui::BeginDisabled(mechassault::OriginalHeld("hud_style"));
-        app::Row("HUD style");
-        int style = mechassault::g_hud_style == 1 ? 1 : 0;
-        const char* kStyles[] = {"Original", "Remastered"};
-        if (app::Pick("##hud_style", style, kStyles, 2)) {
-            mechassault::g_hud_style = uint32_t(style);
-            app::Save();
-        }
-        app::Hint("Remastered draws the weapon gauge, the radar and the crosshairs anew, sharp at any resolution and in "
-                  "the same places. You can switch at any time.");
-        ImGui::EndDisabled();
+    if (app::MenuPage("Camera & HUD")) {
+        HudRows();
+        mechassault::CameraPage();
     }
-    if (app::MenuPage("Game")) GamePage();
-    if (app::MenuPage("Cheats")) CheatsPage();
+    if (app::MenuPage("Controller")) mechassault::ControllerPage();
+    if (app::MenuPage("Keyboard")) mechassault::KeyboardPage();
+    if (app::MenuPage("Extras")) CheatsPage();
+}
+
+// F1's Reset page (GameInfo::reset): the game's settings on that page back to their defaults
+void ResetPage(const char* page) {
+    const std::string p = page;
+    if (p == "GRAPHICS") {
+        mechassault::g_draw_distance = 100;
+        gpu::g_smooth_magnified = true;
+        gpu::g_soft_shadows = true;
+    } else if (p == "CAMERA & HUD") {
+        mechassault::g_hud_style = 0;
+        mechassault::ResetCameraPage();
+    } else if (p == "CONTROLLER") {
+        mechassault::ResetControllerPage();
+    } else if (p == "KEYBOARD") {
+        mechassault::ResetKeyboardPage();
+    } else if (p == "EXTRAS") {
+        mechassault::g_unlock_campaign = mechassault::g_any_mech = false;
+        mechassault::g_infinite_health = mechassault::g_infinite_ammo = mechassault::g_upgraded_weapons = false;
+        mechassault::g_instant_charge = mechassault::g_no_cooldown = false;
+    }
+    app::Save();
 }
 
 void GamePage() {
@@ -226,17 +279,9 @@ void GamePage() {
     ImGui::EndDisabled();
     app::Hint("The game starts at the title screen, without the intro movie and its sound. From the next time the "
               "game starts.");
-    app::Row("Remember 'Mech and skin");
-    if (app::Toggle("##remembermech", mechassault::g_remember_mech)) app::Save();
-    app::Hint("Multiplayer starts each profile with the 'Mech and skin it last chose, when the game being played "
-              "allows them. The campaign picks its own.");
-    app::Row("Remember hosting settings");
-    if (app::Toggle("##rememberhost", mechassault::g_remember_hosting)) app::Save();
-    app::Hint("New Game starts with the game type, map, limits and places you last hosted with. Each game type keeps "
-              "its own map and limits.");
-    app::Row("Hosting defaults");
-    if (app::Button("##forgethost", "Restore")) mechassault::ForgetRemembered(false);
-    app::Hint("Forgets what you last hosted with: New Game opens with the game's own defaults next time.");
+    // Remember 'Mech and skin, Remember hosting settings and Forget left the menu (7-page menu, j 2026-12-27): the game
+    // always remembers (remember_mech and remember_hosting stay in settings.toml)
+    app::Heading("Multiplayer");
     if (mechassault::Rev1()) DlcRow();  // the original 2002 release has no downloadable content (issue #11)
 }
 
@@ -249,6 +294,7 @@ void CheatsPage() {
         app::Heading("Cheats are off in multiplayer games");
         ImGui::BeginDisabled();
     }
+    app::Heading("Unlocks");
     app::Row("Unlock whole campaign");
     if (app::Toggle("##unlock", mechassault::g_unlock_campaign)) app::Save();
     app::Hint("Every mission and movie in the campaign's Select Mission, from the next visit to it. It is saved in your "
@@ -262,6 +308,7 @@ void CheatsPage() {
     app::Hint(rev1 ? "Select 'Mech before a mission offers every 'Mech, after the mission's own, from the next time it "
                      "opens. One from outside the mission wears its multiplayer colours and loads a little longer."
                    : "Needs MechAssault Rev 1 (the 2003 reissue): your copy is the original 2002 release.");
+    app::Heading("In missions only");
     app::Row("Infinite health");
     if (app::Toggle("##health", mechassault::g_infinite_health)) app::Save();
     app::Hint("Your 'Mech takes no damage. Campaign missions only, never in multiplayer.");
@@ -393,7 +440,7 @@ const app::GameInfo app::kGame = {
                 {"upgraded_weapons", &mechassault::g_upgraded_weapons, nullptr},
                 {"instant_charge", &mechassault::g_instant_charge, nullptr},
                 {"no_cooldown", &mechassault::g_no_cooldown, nullptr},
-                {"original", &mechassault::g_original, nullptr}},  // F1 > Display > Original mode (src/game/original.cpp)
+                {"original", &mechassault::g_original, nullptr}},  // F1 > Game > Original mode (src/game/original.cpp)
     // [bindings]: keys and mouse buttons (src/common/keyboard_pad.cpp), settings of older files
     // (src/common/controls_page.cpp); then Original mode's [saved_before_original] (src/game/original.cpp)
     .load = [](const void* table) {
@@ -451,4 +498,5 @@ const app::GameInfo app::kGame = {
     .release_note = mechassault::ReleaseNote,  // the installer warns that the 2002 release has no multiplayer
     .file_hidden = FileHidden,  // F1 > Game > Skip intro: the intro movie
     .held = mechassault::OriginalHeld,  // Original mode greys out the runtime's rows it holds
+    .reset = ResetPage,                 // F1's Reset page on the game's pages
 };
