@@ -72,6 +72,26 @@ struct WavRecorder {
     }
 };
 
+// mechassault-recomp patch: test-only switches, so a missing or lost sound device can be tried without touching the
+// PC's real devices. XBE_TEST_NO_AUDIO=1 makes the output device fail to open, as on a PC with no device at all;
+// XBE_TEST_AUDIO_LOSS=<seconds> stops the engine that long after the output opened, as a lost device does (headphones
+// unplugged, a Bluetooth drop): the voice stops taking buffers.
+bool TestNoDevice() {
+    static const bool on = [] {
+        const char* v = std::getenv("XBE_TEST_NO_AUDIO");
+        return v && *v && *v != '0';
+    }();
+    return on;
+}
+
+double TestLossSeconds() {
+    static const double s = [] {
+        const char* v = std::getenv("XBE_TEST_AUDIO_LOSS");
+        return v ? std::atof(v) : 0.0;
+    }();
+    return s;
+}
+
 }  // namespace
 
 void StartOutput(std::function<void(float*, uint32_t)> render) {
@@ -88,6 +108,7 @@ void StartOutput(std::function<void(float*, uint32_t)> render) {
         wf.nBlockAlign = 8;
         wf.nAvgBytesPerSec = kRate * 8;
         HRESULT hr = XAudio2Create(&xa, 0, XAUDIO2_DEFAULT_PROCESSOR);
+        if (SUCCEEDED(hr) && TestNoDevice()) hr = HRESULT_FROM_WIN32(ERROR_NOT_FOUND);
         if (SUCCEEDED(hr)) hr = xa->CreateMasteringVoice(&master);
         if (SUCCEEDED(hr)) hr = xa->CreateSourceVoice(&voice, &wf);
         if (FAILED(hr)) {
@@ -102,7 +123,15 @@ void StartOutput(std::function<void(float*, uint32_t)> render) {
         constexpr uint32_t kSlots = kMaxQueued + 1;
         std::vector<float> bufs(kSlots * kFrames * 2);
         uint32_t depth = kMinQueued;
+        const auto opened = std::chrono::steady_clock::now();
+        bool test_lost = false;
         for (uint32_t n = 0;;) {
+            if (!test_lost && TestLossSeconds() > 0 &&
+                std::chrono::steady_clock::now() - opened >= std::chrono::duration<double>(TestLossSeconds())) {
+                test_lost = true;
+                LOGR("audio: test, output device lost");
+                xa->StopEngine();
+            }
             XAUDIO2_VOICE_STATE st;
             voice->GetState(&st, XAUDIO2_VOICE_NOSAMPLESPLAYED);
             // a starved voice crackles: queue one buffer more each time, up to kMaxQueued
