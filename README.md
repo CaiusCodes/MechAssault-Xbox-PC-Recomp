@@ -25,6 +25,8 @@ Free and open-source.
 - **Every 'Mech in multiplayer from the start:** Ragnarok and Ymir no longer wait for the campaign
 - **Original mode:** one switch (F1 > Display) puts every enhancement back to how the game shipped on the Xbox, and gives your own settings back when you turn it off
 - **Fixed:** closing the F1 menu with B also changed weapon ([#19](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/19))
+- **Also fixed:** bots no longer get stuck on walls; sound keeps going when the audio device is missing or unplugged; the game, updates and problem reports work in folders with Japanese or emoji names; only the 5 newest crash dumps are kept
+- **Known issue:** if the host quits in the middle of a LAN match, a player who rejoined by themselves can sometimes not get Ready to work: press B and join again from the games list
 
 Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases).
 
