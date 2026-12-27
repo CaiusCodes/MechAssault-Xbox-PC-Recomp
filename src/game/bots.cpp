@@ -245,6 +245,7 @@ struct Match {
     std::vector<uint16_t> words;  // the bots' network words
     bool ways = false;     // the map of ways was seen to
     bool open = false;     // built without the no-go bitmap: bots step anywhere
+    bool teams = false;    // a team game
     uint32_t db = 0;       // the level's ways object while we made it (a stand-in in an arena)
     std::unordered_map<uint32_t, Base> base;  // by 'Mech id: also the 'Mechs this PC drives
     double begun = 0;
@@ -279,8 +280,10 @@ void FreeWays(X86Context& ctx) {
     g_map = g_standin = 0;
 }
 
+void Forget();
 void Make(X86Context& ctx) {
     g = {};
+    Forget();
     FreeWays(ctx);  // the last level is gone by now
     const uint32_t session = Session();
     if (!Rev1() || !session || !Db()) return;
@@ -294,7 +297,9 @@ void Make(X86Context& ctx) {
         const uint32_t game = kernel::CallGuest(ctx, kGameInfo, {kGameKey});
         if (!game || !Options::Unpack(Call(ctx, kIntSetting, game, {kUser2}), o)) return;
     }
+    if (o.count <= 0) return;  // a match without bots: nothing more is looked at
     const std::vector<uint32_t> people = PlayersMade(ctx);
+
     const int n = std::min(o.count, kMostPlayers - int(people.size()));
     if (n <= 0 || people.empty()) return;
     const bool teams = TeamType(type);
@@ -373,6 +378,7 @@ void Make(X86Context& ctx) {
     g.active = true;
     g.local = local;
     g.o = o;
+    g.teams = teams;
     g.host = local || (Call(ctx, kIsHost, World(), {}) & 0xFF) != 0;
     g.begun = Now();
     LOGI("bots: %zu in game type %u with %zu %s, skill %d, %s", g.words.size(), type, people.size(), people.size() == 1 ? "person" : "people",
@@ -591,8 +597,9 @@ struct Watched {
 };
 struct Watch {
     std::unordered_map<uint16_t, Watched> bots;
-    double next = 0;
+    double next = 0, report = 0;
     int stalls = 0;
+
     double longest = 0;
     int on_person = 0, on_bot = 0, person_foes = 0, bot_foes = 0;  // samples of what the bots were after, and who was there
 } w;
@@ -606,6 +613,13 @@ void Look(X86Context& ctx, const std::vector<uint32_t>& players) {
     const double now = Now();
     if (now < w.next) return;
     w.next = now + 0.5;
+    if (now >= w.report) {  // the counts so far, once a minute (a match can end without its last frame here)
+        if (w.report > 0)
+            LOGI("bots: watch so far: %d stalls over 10 s, longest %.0f s; after a person %.0f%% of the time a person was a foe, a bot %.0f%%",
+                 w.stalls, w.longest, w.person_foes ? 100.0 * w.on_person / w.person_foes : 0.0,
+                 w.bot_foes ? 100.0 * w.on_bot / w.bot_foes : 0.0);
+        w.report = now + 60;
+    }
     struct Up {
         uint32_t mech;
         float at[3];
@@ -644,6 +658,10 @@ void Look(X86Context& ctx, const std::vector<uint32_t>& players) {
                     if (u.mech == target) (u.bot ? w.on_bot : w.on_person) += 1;
                 }
         }
+        // fighting: hit in the last 3 s, or a foe in sight within 400 units and a burst begun in the last 4 s (AI +0xE4,
+        // the game's clock as a float); standing and staring at a foe it does not shoot at is no fight
+        const uint32_t brain = Call(ctx, R32(R32(m) + 0xA8), m, {});
+        const bool firing = Ok(brain, 0x160) && now - kernel::G<float>(brain + 0xE4) < 4;
         bool fighting = now - b.hurt < 3;
         const uint32_t nation = R32(m + 0x90);
         float nearest = 1e9f;
@@ -651,7 +669,7 @@ void Look(X86Context& ctx, const std::vector<uint32_t>& players) {
             if (u.mech == m || R32(u.mech + 0x90) == nation) continue;
             const float d = Apart(at, u.at);
             nearest = std::min(nearest, d);
-            if (!fighting && d < kFightWithin) {
+            if (!fighting && firing && d < kFightWithin) {
                 float range = kFightWithin;
                 uint32_t bits;
                 std::memcpy(&bits, &range, 4);
@@ -685,13 +703,306 @@ void WatchEnd() {
     w = {};
 }
 
+// --- choosing whom to fight (the host)
+//
+// The game's AI picks its target by a score (0x1A5CF0: a 'Mech 6, the one that hit it last +6, the one it has +3, one
+// in sight +6, by range +4/+2/+1) over every foe within its engagement radius, whether there is a way to it or not. A
+// bot that picked one it had no way to (a person in a start room behind a wall, one across a no-go cut) asked the
+// map of ways for a route again and again, and paced or stood. So every half second each bot is given the foe it
+// should have: one it sees within fighting range, or one its piece of the map leads to, the nearest first (a person
+// as much as a bot), kept unless another is clearly nearer. It is handed to the game's own choice as the one that hit it
+// last (AI +0xC8 and +0xCC, which only the target score reads), except for a few seconds after a real hit, so a bot
+// still turns on whoever shoots it.
+struct Nav {
+    uint32_t map = 0;
+    std::vector<Way> ways;
+    std::vector<float> y;
+    std::vector<std::vector<uint32_t>> links;  // by index
+    std::unordered_map<uint32_t, uint32_t> index;
+    std::unordered_map<int64_t, std::vector<uint32_t>> cells;  // 50-unit squares
+    double built = -100;
+};
+Nav nav;
+constexpr float kCell = 50, kNearWay = 250, kSeeWithin = 450;
+int64_t Cell(float x, float z) { return int64_t(std::floor(x / kCell)) * 1000003 + int64_t(std::floor(z / kCell)); }
+uint32_t Map() { return Ok(g.db, 0xB8) && Ok(R32(g.db + 0xA4), 0x3C) ? R32(g.db + 0xA4) : 0; }
+void ReadNav(double now) {  // again every few seconds: Grinder+'s way help strikes steps off the map (TurnBack)
+    const uint32_t map = Map();
+    if (!map || (map == nav.map && now - nav.built < 3 && now >= nav.built)) return;
+    nav = {};
+    nav.map = map, nav.built = now;
+    nav.ways = Nodes(map);
+    for (uint32_t i = 0; i < nav.ways.size(); i++) {
+        nav.index.emplace(nav.ways[i].node, i);
+        nav.y.push_back(Float(nav.ways[i].node + 0x10));
+        nav.cells[Cell(nav.ways[i].x, nav.ways[i].z)].push_back(i);
+    }
+    nav.links.resize(nav.ways.size());
+    for (uint32_t i = 0; i < nav.ways.size(); i++) {
+        const uint32_t n = nav.ways[i].node, l = R32(n + 0x18), stop = R32(n + 0x1C);
+        if (!l || stop <= l || stop - l > 4 * 256 || !Ok(l, stop - l)) continue;
+        for (uint32_t q = l; q < stop; q += 4)
+            if (const auto it = nav.index.find(R32(q)); it != nav.index.end()) nav.links[i].push_back(it->second);
+    }
+}
+int NearestWay(const float* at) {  // as the game's nearest place (0x2383E0): straight distance, within kNearWay
+    int best = -1;
+    float d = kNearWay * kNearWay;
+    const int r = int(std::ceil(kNearWay / kCell));
+    const int64_t cx = int64_t(std::floor(at[0] / kCell)), cz = int64_t(std::floor(at[2] / kCell));
+    for (int64_t i = cx - r; i <= cx + r; i++)
+        for (int64_t k = cz - r; k <= cz + r; k++) {
+            const auto it = nav.cells.find(i * 1000003 + k);
+            if (it == nav.cells.end()) continue;
+            for (uint32_t n : it->second) {
+                const float dx = nav.ways[n].x - at[0], dy = nav.y[n] - at[1], dz = nav.ways[n].z - at[2];
+                const float e = dx * dx + dy * dy + dz * dz;
+                if (e < d) d = e, best = int(n);
+            }
+        }
+    return best;
+}
+std::vector<char> Reach(int from) {
+    std::vector<char> seen(nav.ways.size(), 0);
+    if (from < 0) return seen;
+    std::vector<uint32_t> todo{uint32_t(from)};
+    seen[size_t(from)] = 1;
+    while (!todo.empty()) {
+        const uint32_t n = todo.back();
+        todo.pop_back();
+        for (uint32_t m : nav.links[n])
+            if (!seen[m]) seen[m] = 1, todo.push_back(m);
+    }
+    return seen;
+}
+bool Sees(X86Context& ctx, uint32_t foe, uint32_t mech, float range) {
+    uint32_t bits;
+    std::memcpy(&bits, &range, 4);
+    return (kernel::CallGuest(ctx, kSees, {foe, mech, bits, 0}) & 0xFF) != 0;
+}
+struct Mind {
+    uint32_t target = 0;      // the foe's 'Mech id
+    double hurt = -100;       // last hit taken
+    int hp = 0;
+    std::unordered_map<uint32_t, double> shun;  // foes it found no way to, until then
+    float at[3] = {};         // where it last made headway, and since when
+    double since = -100;
+    int stage = 0;            // what was tried since
+};
+std::unordered_map<uint16_t, Mind> minds;
+double next_choice = 0;
+struct Body {
+    uint32_t mech, player;
+    float at[3];
+    bool bot;
+    uint16_t word;
+};
+std::vector<Body> Bodies(X86Context& ctx, const std::vector<uint32_t>& players) {
+    std::vector<Body> out;
+    for (uint32_t p : players) {
+        const uint32_t m = Call(ctx, kMechOf, p, {});
+        Body b{m, p, {}, std::find(g.words.begin(), g.words.end(), Word(p)) != g.words.end(), Word(p)};
+        if (Ok(m, 0x8C8) && R32(m) == kMechVt && !Down(m) && !Spectator(m) && Place(m, b.at)) out.push_back(b);
+    }
+    return out;
+}
+int hops = 0;  // steps over a wedge this match
+struct Picks {
+    int given = 0, taken = 0, person_seen = 0, person_ok = 0;
+    double report = 0;
+} picks;
+// The map of ways is built on a 20-unit grid with a small sphere for a 'Mech, so it leads through gaps and up banks a
+// big 'Mech cannot pass. A bot wedged on its way strikes the steps from the last place it reached towards the next one
+// (and those beside them, ahead) off the map, for every bot, as Grinder+'s TurnBack does for its enemies: the next
+// way asked for goes round, and the map learns the arena's tight spots as the match goes on
+constexpr uint32_t kLeadsNot = 0x239650;  // thiscall (place; another): no longer leads there
+int strikes = 0;
+void Strike(X86Context& ctx, uint32_t ai, const Body& me) {
+    if (R32(ai + 0x100) != 1) return;
+    const uint32_t begin = R32(ai + 0x120), end = R32(ai + 0x124), at = R32(ai + 0x12C);
+    if (!begin || at <= begin || at >= end || !Ok(at - 4, 8)) return;
+    const uint32_t from = R32(at - 4), to = R32(at);
+    if (!Ok(from, 0x34) || !Ok(to, 0x34)) return;
+    const float dx = Float(to + 0xC) - Float(from + 0xC), dz = Float(to + 0x14) - Float(from + 0x14);
+    std::vector<uint32_t> steps;
+    if (const uint32_t l = R32(from + 0x18), stop = R32(from + 0x1C); l && stop > l && stop - l <= 4 * 256 && Ok(l, stop - l))
+        for (uint32_t i = l; i < stop; i += 4) {
+            const uint32_t n = R32(i);
+            if (!Ok(n, 0x34)) continue;
+            const float x = Float(n + 0xC) - Float(from + 0xC), z = Float(n + 0x14) - Float(from + 0x14);
+            if (n == to || x * dx + z * dz > 0.6f * std::hypot(x, z) * std::hypot(dx, dz)) steps.push_back(n);
+        }
+    for (const uint32_t n : steps) Call(ctx, kLeadsNot, from, {n});
+    nav.built = -100;  // read again
+    strikes++;
+    LOG_FIRST(100, "bots: bot %04X wedged at (%.0f, %.0f): %zu steps from (%.0f, %.0f) towards (%.0f, %.0f) struck off", me.word, me.at[0],
+              me.at[2], steps.size(), Float(from + 0xC), Float(from + 0x14), Float(to + 0xC), Float(to + 0x14));
+}
+
+// A bot that makes no headway with nobody to fight: asks for its way again (4 s), then gives up on the foe it is after
+// for a while and asks again (6.5 s), and at last (9 s) steps over to a place on the map of ways a little way on, one
+// its piece of the map holds, towards its target if it has one (what wedges it is a gap or bank the map leads
+// through that a big 'Mech cannot pass, or another 'Mech)
+constexpr float kHeadwayMin = 30;
+void Headway(X86Context& ctx, const Body& me, uint32_t ai, Mind& mind, bool fighting, const std::vector<char>& reach, double now) {
+    if (fighting || Apart(me.at, mind.at) > kHeadwayMin || now < mind.since) {
+        std::copy(me.at, me.at + 3, mind.at), mind.since = now, mind.stage = 0;
+        return;
+    }
+    const double e = now - mind.since;
+    if (e > 4 && mind.stage < 1) {
+        mind.stage = 1;
+        const uint32_t mode = R32(ai + 0x100);
+        W32(ai + 0x100, 4);  // stands, and so asks for a way again (as Grinder+'s TurnBack)
+        LOG_FIRST(200, "bots: bot %04X no headway at (%.0f, %.0f) for 4 s: asks its way again (mode was %u)", me.word, me.at[0], me.at[2], mode);
+    } else if (e > 6.5 && mind.stage < 2) {
+        mind.stage = 2;
+        Strike(ctx, ai, me);
+        if (mind.target) mind.shun[mind.target] = now + 25;
+        W32(ai + 0x100, 4);
+        LOG_FIRST(200, "bots: bot %04X no headway for 6 s: leaves 'Mech %u be for 25 s", me.word, mind.target);
+    } else if (e > 9 && mind.stage < 3) {
+        mind.stage = 3;
+        float to[3] = {};
+        bool has = false;
+        float goal[3] = {me.at[0], me.at[1], me.at[2]};
+        if (const uint32_t t = mind.target ? Find(mind.target) : 0; t) has = Place(t, goal);
+        int pick = -1;
+        for (int pass = 0; pass < 2 && pick < 0; pass++) {  // a place near and level first, then any within 200 units
+            float best = 1e30f;
+            for (uint32_t i = 0; i < nav.ways.size(); i++) {
+                if (pass == 0 && !reach.empty() && !reach[i]) continue;
+                const float p[3] = {nav.ways[i].x, nav.y[i], nav.ways[i].z};
+                const float d = Apart(p, me.at);
+                if (d < 45 || d > (pass ? 200 : 110) || (pass == 0 && std::fabs(p[1] - me.at[1]) > 25)) continue;
+                const float score = has ? Apart(p, goal) : -d;
+                if (score < best) best = score, pick = int(i);
+            }
+        }
+        if (pick < 0) {
+            mind.since = now, mind.stage = 0;  // nothing near: try it all again
+            return;
+        }
+        to[0] = nav.ways[size_t(pick)].x, to[1] = nav.y[size_t(pick)] + 1, to[2] = nav.ways[size_t(pick)].z;
+        const uint32_t esp = ctx.esp;
+        ctx.esp -= 0x20;
+        const uint32_t at = ctx.esp;
+        for (uint32_t i = 0; i < 3; i++) kernel::G<float>(at + 4 * i) = to[i];
+        Call(ctx, kPutAt, me.mech, {at});
+        ctx.esp = esp;
+        W32(ai + 0x100, 4);
+        std::copy(to, to + 3, mind.at), mind.since = now, mind.stage = 0;
+        hops++;
+        LOGI("bots: bot %04X wedged at (%.0f, %.0f) for 9 s: stepped to (%.0f, %.0f)", me.word, me.at[0], me.at[2], to[0], to[2]);
+    }
+}
+
+int held = 0;  // half seconds a bot held its fire for a teammate
+// In a team game a bot holds its fire while a teammate is close to the foe it is shooting at, or in the line between
+// them (the splash of missiles and shells hurt and killed teammates, which counts against the bot and its side). The
+// game asks 0x1A4AA0 whether a 'Mech may fire: the end of its pause (AI +0xE8) not yet come and its burst (from +0xE4
+// for +0xEC) over, it may not
+constexpr float kSplash = 35, kLineWidth = 18;
+void HoldFire(uint32_t ai, const Body& me, const std::vector<Body>& up, double now) {
+    const uint32_t target = R32(ai + 0x88);
+    float t[3];
+    if (!Ok(target, 0xA8) || !Place(target, t)) return;
+    const uint32_t side = R32(me.mech + 0x90);
+    const float dx = t[0] - me.at[0], dz = t[2] - me.at[2], len = std::hypot(dx, dz);
+    bool hold = false;
+    for (const Body& b : up) {
+        if (b.mech == me.mech || b.mech == target || R32(b.mech + 0x90) != side) continue;
+        if (Apart(b.at, t) < kSplash) hold = true;
+        if (len > 1) {
+            const float along = ((b.at[0] - me.at[0]) * dx + (b.at[2] - me.at[2]) * dz) / len;
+            const float off = std::fabs((b.at[0] - me.at[0]) * dz - (b.at[2] - me.at[2]) * dx) / len;
+            if (along > 10 && along < len && off < kLineWidth) hold = true;
+        }
+    }
+    if (!hold) return;
+    kernel::G<float>(ai + 0xE4) = 0;
+    kernel::G<float>(ai + 0xEC) = 0;
+    kernel::G<float>(ai + 0xE8) = float(now) + 0.6f;
+    held++;
+}
+
+void PickTargets(X86Context& ctx, const std::vector<uint32_t>& players) {
+    const double now = Now();
+    if (now < next_choice) return;
+    next_choice = now + 0.5;
+    if (now >= picks.report) {
+        if (picks.report > 0)
+            LOGI("bots: the game's AI took the foe given %d of %d times; a person was in reach or sight %d of %d times; %d steps over a "
+                 "wedge, %d ways struck off, %d holds for a teammate",
+                 picks.taken, picks.given, picks.person_ok, picks.person_seen, hops, strikes, held);
+        picks.report = now + 60;
+    }
+
+    ReadNav(now);
+    const std::vector<Body> up = Bodies(ctx, players);
+    for (const Body& me : up) {
+        if (!me.bot || (R32(me.mech + 4) & 0x30000)) continue;  // not ours, or not handed to the AI yet
+        const uint32_t ai = Call(ctx, R32(R32(me.mech) + 0xA8), me.mech, {});
+        if (!Ok(ai, 0x160)) continue;
+        Mind& mind = minds[me.word];
+        const int hp = Health(me.mech);
+        if (hp < mind.hp) mind.hurt = now;
+        mind.hp = hp;
+        const std::vector<char> reach = nav.ways.empty() ? std::vector<char>() : Reach(NearestWay(me.at));
+        const uint32_t nation = R32(me.mech + 0x90);
+        const bool firing = now - kernel::G<float>(ai + 0xE4) < 4;
+        bool anyone = now - mind.hurt < 3;
+        uint32_t best = 0, kept = 0;
+        float best_score = 1e30f, kept_score = 1e30f;
+        for (const Body& foe : up) {
+            if (foe.mech == me.mech || R32(foe.mech + 0x90) == nation) continue;
+            const uint32_t id = R32(foe.mech + 0x28);
+            const float d = std::hypot(Apart(me.at, foe.at), me.at[1] - foe.at[1]);
+            const bool sees = d < kSeeWithin && Sees(ctx, foe.mech, me.mech, kSeeWithin);
+            bool way = reach.empty();
+            if (!way) {
+                const int n = NearestWay(foe.at);
+                way = n >= 0 && reach[size_t(n)];
+            }
+            if (const auto s = mind.shun.find(id); s != mind.shun.end() && now < s->second && !sees) continue;
+            if (sees && firing && d < kFightWithin) anyone = true;
+            if (!foe.bot) picks.person_seen++, picks.person_ok += sees || way;
+            if (!sees && !way) continue;
+            const float score = d * (sees ? 0.6f : 1.0f);
+            if (score < best_score) best_score = score, best = id;
+            if (id == mind.target) kept = id, kept_score = score;
+        }
+        if (kept && kept_score < best_score * 1.4f + 60) best = kept;
+        if (best != mind.target) LOG_FIRST(200, "bots: bot %04X goes after 'Mech %u", me.word, best);
+        mind.target = best;
+        if (best) {  // how often the game's choice is the one given (the log's count, once a minute)
+            const uint32_t t = R32(ai + 0x88);
+            picks.given++;
+            if (Ok(t, 0x2C) && R32(t + 0x28) == best) picks.taken++;
+        }
+        if (now - mind.hurt > 4) W32(ai + 0xC8, best), W32(ai + 0xCC, best);  // 0: no foe it can reach or see, none favoured
+        if (g.teams) HoldFire(ai, me, up, now);
+        Headway(ctx, me, ai, mind, anyone, reach, now);
+    }
+}
+
+void Forget() {
+    minds.clear();
+    nav = {};
+    next_choice = 0;
+    hops = 0;
+    strikes = 0;
+    picks = {};
+    held = 0;
+}
+
 void Frame(X86Context& ctx) {
     if (!g.active) return;
     const uint32_t session = Session();
     const std::vector<uint32_t> players = session && Db() ? Players() : std::vector<uint32_t>();
     if (players.empty()) {  // the level is over
         g.active = false;
-        if (g.host) WatchEnd();
+        if (g.host) WatchEnd(), LOGI("bots: %d steps over a wedge, %d ways struck off, %d holds for a teammate", hops, strikes, held);
         LOGI("bots: the match is over");
         return;
     }
@@ -708,6 +1019,7 @@ void Frame(X86Context& ctx) {
             Drive(ctx, session, mech);
         }
     if (g.ways && ++g.frames % 64 == 0) Unstick(ctx, players);
+    if (g.ways) PickTargets(ctx, players);
     if (g.ways) Look(ctx, players);
     ctx.eax = regs[0], ctx.ecx = regs[1], ctx.edx = regs[2];
 }
@@ -731,7 +1043,11 @@ void BotsFrame(X86Context& ctx) {
 using namespace mechassault::bots;
 
 // the session's players are made at the level's start (0x1CE0FD, after 0x1C5980): the bots after them
-void MechAssaultBotsMake(X86Context& ctx, uint8_t*) { Make(ctx); }
+void MechAssaultBotsMake(X86Context& ctx, uint8_t*) {
+    const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;  // the game's calls made here leave them as they were
+    Make(ctx);
+    ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx;
+}
 
 // a System Link game's settings are announced (0x1CC8F9: "user2" pushed at [esp], 0 there unless the game came from
 // Xbox Live matchmaking; ebx the settings, the game type at +0)
