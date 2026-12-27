@@ -116,7 +116,7 @@ Region-free and HDD-ready copies work.
 
 ## Controls
 
-Press **F1** at any time for the settings. On a controller, hold **View** (Back) and press **Menu** (Start). Changes apply straight away, and keys and the mouse are under **F1 > Keyboard**, sticks under **F1 > Controller**.
+Press **F1** at any time for the settings. On a controller, hold **View** (Back) and press **Menu** (Start). Changes apply straight away, and keys, the mouse and sticks are under **F1 > Controls**.
 
 <img src="docs/screenshots/settings.jpg" alt="The F1 settings menu" width="100%">
 

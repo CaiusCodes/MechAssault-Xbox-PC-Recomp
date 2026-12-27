@@ -29,11 +29,9 @@ void GrinderBot(input::Pad& pad);  // XBE_TEST_BOT, src/game/grinder_net.cpp
 void MouseAimPad(int port, input::Pad& pad);
 void MouseWindow(void* hwnd);
 bool MouseMessage(void* hwnd, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t* result);
-void ControllerPage();  // src/common/controls_page.cpp
-void KeyboardPage();
+void ControlsPage();  // src/common/controls_page.cpp
 void CameraPage();
-void ResetControllerPage();
-void ResetKeyboardPage();
+void ResetControlsPage();
 void ResetCameraPage();
 void ControlsPad(int port, const input::Pad& pad);
 void ControlsLoaded(const void* table);
@@ -193,8 +191,8 @@ void HudRows() {
     }
 }
 
-// the F1 menu's game pages (7-page menu, j 2026-12-27): Game (language, skip intro, downloaded content), the end of
-// Graphics (terrain, draw distance, shadows), Camera & HUD, Controller, Keyboard (src/common/controls_page.cpp), Extras
+// the F1 menu's game pages (6-page menu, j 2026-12-27): Game (language, skip intro, downloaded content), the end of
+// Graphics (terrain, draw distance, shadows), Camera & HUD, Controls (src/common/controls_page.cpp), Extras
 // (the campaign unlock, any 'Mech, health, ammo, weapons, cooldown; the texture packs after them are the runtime's)
 void GameMenu() {
     mechassault::OriginalMenu();  // Original mode: its switch atop Game, a line atop the pages it holds rows on
@@ -233,8 +231,7 @@ void GameMenu() {
         HudRows();
         mechassault::CameraPage();
     }
-    if (app::MenuPage("Controller")) mechassault::ControllerPage();
-    if (app::MenuPage("Keyboard")) mechassault::KeyboardPage();
+    if (app::MenuPage("Controls")) mechassault::ControlsPage();
     if (app::MenuPage("Extras")) CheatsPage();
 }
 
@@ -248,10 +245,8 @@ void ResetPage(const char* page) {
     } else if (p == "CAMERA & HUD") {
         mechassault::g_hud_style = 0;
         mechassault::ResetCameraPage();
-    } else if (p == "CONTROLLER") {
-        mechassault::ResetControllerPage();
-    } else if (p == "KEYBOARD") {
-        mechassault::ResetKeyboardPage();
+    } else if (p == "CONTROLS") {
+        mechassault::ResetControlsPage();  // the set it shows
     } else if (p == "EXTRAS") {
         mechassault::g_unlock_campaign = mechassault::g_any_mech = false;
         mechassault::g_infinite_health = mechassault::g_infinite_ammo = mechassault::g_upgraded_weapons = false;

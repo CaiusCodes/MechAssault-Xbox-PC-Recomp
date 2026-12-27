@@ -928,12 +928,13 @@ void TextureRows(Settings& s) {
         OpenFolder(root / "dumps");
 }
 
-// mechassault-recomp patch (7-page menu, j 2026-12-27): GAME first, with Original mode; NETWORK's rows that players
-// need went to GAME, TEXTURES' to GRAPHICS (AI upscaling) and EXTRAS (packs, dumping, under the cheats), CONTROLS
-// split into CONTROLLER and KEYBOARD (with the mouse), the HUD rows from DISPLAY joined CAMERA
-constexpr int kPages = 7;
-constexpr const char* kPageNames[kPages] = {"GAME", "DISPLAY", "GRAPHICS", "CAMERA & HUD", "CONTROLLER", "KEYBOARD", "EXTRAS"};
-constexpr int kGamePage = 0, kDisplay = 1, kGraphics = 2, kCamera = 3, kController = 4, kKeyboard = 5, kExtras = 6;
+// mechassault-recomp patch (6-page menu, j 2026-12-27): GAME first, with Original mode; NETWORK's rows that players
+// need went to GAME, TEXTURES' to GRAPHICS (AI upscaling) and EXTRAS (packs, dumping, under the cheats), the HUD rows
+// from DISPLAY joined CAMERA; CONTROLS shows the controller's settings or the keyboard and mouse's, by a switch at its
+// top (src/common/controls_page.cpp)
+constexpr int kPages = 6;
+constexpr const char* kPageNames[kPages] = {"GAME", "DISPLAY", "GRAPHICS", "CAMERA & HUD", "CONTROLS", "EXTRAS"};
+constexpr int kGamePage = 0, kDisplay = 1, kGraphics = 2, kCamera = 3, kControls = 4, kExtras = 5;
 
 bool g_page_top = false;  // mechassault-recomp patch (Original switch): the game's rows at a page's top (MenuPage)
 
@@ -959,7 +960,7 @@ void Page(Settings& s, const Settings& before, int i) {
     Rows(false);
 }
 
-// mechassault-recomp patch (7-page menu, j 2026-12-27): the foot's Reset page: the page's settings back to their
+// mechassault-recomp patch (6-page menu, j 2026-12-27): the foot's Reset page: the page's settings back to their
 // defaults, the runtime's here and the game's through GameInfo::reset (GAME has none to reset)
 void ResetPage(Settings& s, int i) {
     const Settings d;
@@ -1087,8 +1088,8 @@ int TestPage() {
         if (_stricmp(want, "Gameplay") == 0) return kGamePage;
         // the pages' names before the 7-page menu (older test scripts)
         static const std::pair<const char*, int> kOld[] = {{"NETWORK", kGamePage}, {"TEXTURES", kExtras},
-                                                           {"CHEATS", kExtras},    {"CONTROLS", kController},
-                                                           {"CAMERA", kCamera}};
+                                                           {"CHEATS", kExtras},    {"CONTROLLER", kControls},
+                                                           {"KEYBOARD", kControls}, {"CAMERA", kCamera}};
         for (auto [name, page] : kOld)
             if (_stricmp(want, name) == 0) return page;
         return -1;
@@ -1317,8 +1318,8 @@ void Menu() {
         }
         if (g_tab != kGamePage &&
             foot_button("##reset", asking == 1 ? "Press again to reset" : "Reset page",
-                        g_tab == kKeyboard ? "Puts the mouse settings and every key on this page back to their defaults, "
-                                             "after a second press."
+                        g_tab == kControls ? "Puts the settings shown back to their defaults, after a second press: the "
+                                             "controller's, or the mouse's and every key."
                                            : "Puts every setting on this page back to its default, after a second press.") &&
             ask(1))
             ResetPage(s, g_tab);
@@ -1512,7 +1513,7 @@ bool MenuPage(const char* name) {
         // to the pages their rows moved to
         static const std::pair<const char*, int> kTop[] = {{"Top Display", kGamePage}, {"Top Graphics", kGraphics},
                                                            {"Top Textures", kExtras},  {"Top Cheats", kExtras},
-                                                           {"Top Controls", kController}, {"Top Camera", kCamera}};
+                                                           {"Top Controls", kControls}, {"Top Camera", kCamera}};
         for (auto [old, at] : kTop)
             if (_stricmp(name, old) == 0) {
                 if (at != g_tab) return false;

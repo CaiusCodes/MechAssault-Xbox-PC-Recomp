@@ -1,6 +1,7 @@
-// The F1 menu's Controller, Keyboard and Camera & HUD pages: a controller's sticks (with a picture of what they do), the
-// mouse and the keys (src/common/keyboard_pad.cpp), and the camera (src/game/camera_view.cpp). The menu's Reset page puts
-// each page back to its defaults (ResetControllerPage and the others below; 7-page menu, j 2026-12-27).
+// The F1 menu's Controls and Camera & HUD pages: Controls shows, by the switch at its top, a controller's settings (the
+// sticks, with a picture of what they do) or the mouse and the keys (src/common/keyboard_pad.cpp); then the camera
+// (src/game/camera_view.cpp). The menu's Reset page puts the set shown back to its defaults (ResetControlsPage and
+// ResetCameraPage below; 6-page menu, j 2026-12-27).
 #include <algorithm>
 #include <cfloat>
 #include <chrono>
@@ -23,6 +24,7 @@
 namespace mechassault {
 void BindingsMenu();                    // keyboard_pad.cpp
 void ResetKeys();
+bool UsingKeyboard();  // keyboard_pad.cpp: the keyboard or mouse was used after any controller
 void LoadBindings(const void* table);
 extern bool g_mouse_aim, g_mouse_invert_y;  // mouse_aim.cpp
 extern uint32_t g_mouse_sensitivity, g_mouse_sensitivity_y;
@@ -151,8 +153,8 @@ void ControlsLoaded(const void* table) {
 #endif
 }
 
-// F1 > Controller: the button prompts and icons, the right stick's feel and both sticks' dead zones
-void ControllerPage() {
+// F1 > Controls, Controller: the button prompts and icons, the right stick's feel and both sticks' dead zones
+void ControllerRows() {
 #ifdef MECHASSAULT_APP
     bool changed = false;
     static const char* const kPrompts[] = {"Automatic", "Keyboard and mouse", "Controller"};
@@ -214,8 +216,8 @@ void ControllerPage() {
 #endif
 }
 
-// F1 > Keyboard: the mouse, then the keys (keyboard_pad.cpp BindingsMenu)
-void KeyboardPage() {
+// F1 > Controls, Keyboard & mouse: the mouse, then the keys (keyboard_pad.cpp BindingsMenu)
+void KeyboardRows() {
 #ifdef MECHASSAULT_APP
     bool changed = false;
     app::Heading("Mouse");
@@ -233,6 +235,28 @@ void KeyboardPage() {
     app::Hint("Mouse up looks down.");
     if (changed) app::Save();
     BindingsMenu();
+#endif
+}
+
+namespace {
+int g_controls_set = 0;  // the set F1 > Controls shows: 0 the controller's, 1 the keyboard and mouse's
+}
+
+// F1 > Controls (j 2026-12-27: the Controller and Keyboard pages in one): a switch, then the chosen set. It opens on the
+// one in use: the keyboard and mouse when used after any controller, or with none plugged in
+void ControlsPage() {
+#ifdef MECHASSAULT_APP
+    static int drawn = -10;
+    const int frame = ImGui::GetFrameCount();
+    if (frame - drawn > 1) g_controls_set = UsingKeyboard() ? 1 : 0;  // the page comes into view
+    drawn = frame;
+    static const char* const kSets[] = {"Controller", "Keyboard & mouse"};
+    app::Row("Settings for");
+    app::Pick("##controls_set", g_controls_set, kSets, 2);
+    app::Hint("Which settings this page shows: a controller's (buttons, sticks) or the keyboard and mouse's (mouse look, "
+              "keys). It opens on the one you used last.");
+    if (g_controls_set == 1) KeyboardRows();
+    else ControllerRows();
 #endif
 }
 
@@ -300,18 +324,23 @@ void CameraPage() {
 #endif
 }
 
-// Reset page (game_info.cpp ResetPage): each page's settings back to the original feel
-void ResetControllerPage() {
+// Reset page (game_info.cpp ResetPage): the settings back to the original feel
+void ResetControllerSet() {
     g_button_prompts = g_controller_icons = 0;
     g_stick_sensitivity_x = g_stick_sensitivity_y = 100;
     g_stick_invert_y = g_stick_response = 0;
     g_left_deadzone = g_right_deadzone = 30;
 }
-void ResetKeyboardPage() {
+void ResetKeyboardSet() {
     g_mouse_aim = true;
     g_mouse_sensitivity = g_mouse_sensitivity_y = 100;
     g_mouse_invert_y = false;
     ResetKeys();
+}
+// F1 > Controls' Reset page: only the set it shows
+void ResetControlsPage() {
+    if (g_controls_set == 1) ResetKeyboardSet();
+    else ResetControllerSet();
 }
 void ResetCameraPage() {
     g_fov_percent = g_camera_distance = g_camera_height = g_camera_distance_2 = g_camera_height_2 = 100;
