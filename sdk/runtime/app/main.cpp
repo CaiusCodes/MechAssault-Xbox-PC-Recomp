@@ -17,9 +17,11 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cwchar>
+#include <filesystem>
 #include <fstream>  // mechassault-recomp patch: ImportedReleaseExe
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <imgui.h>
 #include <backends/imgui_impl_win32.h>
@@ -179,6 +181,21 @@ LONG WINAPI WriteCrashDump(EXCEPTION_POINTERS* e) {
         }
     }
     return EXCEPTION_CONTINUE_SEARCH;
+}
+
+// mechassault-recomp patch: crash dumps are about 35 MB each and nothing removed them, so a player who crashed
+// often had gigabytes in logs\CrashDumps; at start only the newest kKeepDumps stay (a report takes the newest 3). Never
+// in the crash handler itself, where the heap may be what broke.
+void PruneCrashDumps() {
+    constexpr size_t kKeepDumps = 5;
+    std::error_code ec;
+    std::vector<std::pair<std::filesystem::file_time_type, std::filesystem::path>> dumps;
+    for (const auto& e : std::filesystem::directory_iterator(Paths().logs / "CrashDumps", ec))
+        if (e.is_regular_file(ec) && e.path().extension() == L".dmp") dumps.emplace_back(e.last_write_time(ec), e.path());
+    if (dumps.size() <= kKeepDumps) return;
+    std::sort(dumps.begin(), dumps.end(), [](const auto& a, const auto& b) { return a.first > b.first; });
+    for (size_t i = kKeepDumps; i < dumps.size(); i++) std::filesystem::remove(dumps[i].second, ec);
+    LOGR("crash dumps: removed %zu old ones, kept the newest %zu", dumps.size() - kKeepDumps, kKeepDumps);
 }
 
 void DumpThreads() {
@@ -619,6 +636,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
     // mechassault-recomp patch: the build first
     LOGR("%s %s", app::kGame.log, *app::kGame.version ? app::kGame.version : "(no version: built outside git)");
     app::update::Cleanup();  // what an update left behind, at every start
+    if (!(check_updates || install_update || save_report || check_copy || prepare)) app::PruneCrashDumps();
     if (save_report) return app::ReportCommand();
     if (prepare) {
         app::Load();
