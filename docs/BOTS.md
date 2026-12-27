@@ -52,9 +52,25 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   when the match begins, over the box the level starts span (Colosseum: about 2,200 places, under 1 ms). Where the
   arena's "no-go" layer cuts the start places apart, it is built without that layer, and bots may step anywhere a
   person may. The map and its stand-in holder are freed at the next level.
+- **Whom to fight.** The game's AI scores every foe in its engagement radius, whether there is a way to it or not, so
+  bots used to pick foes they could not reach (a person in a Colosseum start room, one across a cut in the map) and
+  paced or stood. Every half second the host gives each bot the nearest foe it can see within 450 units or that its
+  piece of the map of ways leads to, people and bots alike, kept unless another is clearly nearer. It is handed to the
+  game's own choice as "the one that hit it last" (AI +0xC8/+0xCC, read only by the target score), except for 4 s
+  after a real hit, so a bot still turns on whoever shoots it.
+- **Team fire.** In the team types a bot holds its fire while a teammate is within 35 units of its target or in the
+  line between them (the AI's may-fire check reads the pause and burst times at AI +0xE4/+0xE8/+0xEC).
 - **Getting unstuck.** Bots use Grinder+'s two helps (a wider search for the nearest way, and turning back from a
-  step a 'Mech cannot climb). A bot that has got nowhere for 40 s with nobody within 250 units is put at the start
-  place farthest from every 'Mech.
+  step a 'Mech cannot climb). A bot that makes no headway (40 units) while it is not fighting asks for its way again
+  after 3 s; after 5 s the steps it was wedged on are struck off the map for every bot (the map learns the arena's
+  tight spots) and it leaves its target be for 25 s; after 7 s it steps to a place on the map a little way on. A bot
+  that has got nowhere for 40 s with nobody within 250 units is still put at the start place farthest from every
+  'Mech.
+- **The watch.** The host's log names any bot that makes no headway for more than 10 s while it is not fighting
+  ("bots: watch"), with the counts once a minute.
+- **Only our bots.** Every hook and frame step returns at once when the match has no bots, and the AI changes act
+  only on a 'Mech the host drives as a bot (`bots::Drives`): the campaign, Grinder, Grinder+ and matches without
+  bots run the game's own AI as before.
 
 ## Not done
 
@@ -62,4 +78,5 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   need rules of its own (where to go, what to carry or hold, when), beyond walking to the nearest enemy. The AI 'MECHS
   row does not appear for them.
 - Staging lists only people; the bots first show in the match.
-- Bots do not retreat, look for salvage or work as a team; they walk to the nearest fight and shoot.
+- Bots do not retreat or look for salvage (the AI has no way to send a 'Mech to a pick-up without new movement
+  code); they walk to the nearest foe they can reach and shoot.
