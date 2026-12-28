@@ -360,6 +360,7 @@ void ScriptPad(int port, input::Pad& pad) {
             else if (st.key == "fov_percent") g_fov_percent = v;
             else if (st.key == "smooth_terrain") gpu::g_smooth_magnified = v != 0;  // A/B screenshots
             else if (st.key == "soft_shadows") gpu::g_soft_shadows = v != 0;
+            else if (st.key == "shadow_reach") gpu::g_shadow_reach = v != 0;
             else if (st.key == "hud_edges") g.hud_edges = v != 0;
             else if (st.key == "hud_style") g_hud_style = v;  // src/game/hud_remaster.cpp
             else if (st.key == "original") SetOriginal(v != 0);  // F1 > Display > Original mode, as the switch

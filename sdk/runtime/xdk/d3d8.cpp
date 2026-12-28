@@ -13,6 +13,7 @@
 #include <cstdlib>
 #include <atomic>
 #include <chrono>
+#include <cmath>
 #include <condition_variable>
 #include <map>
 #include <thread>
@@ -1229,27 +1230,46 @@ HLE_STDCALL(D3DDevice_SetVertexShader, 1) {
     return 0;
 }
 
+// mechassault-recomp patch (issue #21): the shadow volumes' vertex program (set up by Rev 1 0x5AA30) extrudes a
+// caster's back faces away from the light by c9.y times their distance to it (c8 is the light's place, minus); c9 is
+// (0, y, 1, -1). The game makes y from how far the caster stands above height 0 of the level (Rev 1 0x553F0: (its
+// height + 1.5 x its size) / the light's downward part, 0 when that is not above 0), so on ground below 0 the volume
+// stops above the ground, or has no length at all and only darkens the 'Mech itself. With F1 > Graphics > Shadow length
+// at To the ground, y is at least what stretches the volume kShadowReach world units, which reaches flat ground and
+// slopes under any 'Mech; longer ones (high ground) are left as they are. Original mode sets it back to the game's.
+constexpr float kShadowReach = 50.f;
+static void ShadowReach(uint32_t reg, float* v) {
+    if (!gpu::g_shadow_reach || reg != 105 || v[0] != 0 || v[2] != 1 || v[3] != -1) return;
+    const auto& l = g_state.vsc[104];
+    const float d = std::sqrt(l[0] * l[0] + l[1] * l[1] + l[2] * l[2]);
+    if (d > 1 && v[1] < kShadowReach / d) v[1] = kShadowReach / d;
+}
+// a constant register set from guest memory
+static void SetConstant(uint32_t reg, uint32_t src) {
+    if (reg >= 192) return;
+    std::memcpy(g_state.vsc[reg].data(), HostPtr(src), 16);
+    ShadowReach(reg, g_state.vsc[reg].data());
+}
+
 HLE_FASTCALL(D3DDevice_SetVertexShaderConstant1Fast, 0) {
-    uint32_t reg = a[0];
-    if (reg < 192) std::memcpy(g_state.vsc[reg].data(), HostPtr(a[1]), 16);
+    SetConstant(a[0], a[1]);
     return 0;
 }
 
 HLE_FASTCALL(D3DDevice_SetVertexShaderConstant1, 0) {
-    uint32_t reg = a[0];
-    if (reg < 192) std::memcpy(g_state.vsc[reg].data(), HostPtr(a[1]), 16);
+    SetConstant(a[0], a[1]);
     return 0;
 }
 
 HLE_FASTCALL(D3DDevice_SetVertexShaderConstant4, 0) {
     uint32_t reg = a[0], src = a[1];
-    for (uint32_t i = 0; i < 4 && reg + i < 192; i++) std::memcpy(g_state.vsc[reg + i].data(), HostPtr(src + i * 16), 16);
+    for (uint32_t i = 0; i < 4; i++) SetConstant(reg + i, src + i * 16);
     return 0;
 }
 
 HLE_FASTCALL(D3DDevice_SetVertexShaderConstantNotInlineFast, 1) {
     uint32_t reg = a[0], src = a[1], dwords = a[2];
-    for (uint32_t i = 0; i < dwords / 4 && reg + i < 192; i++) std::memcpy(g_state.vsc[reg + i].data(), HostPtr(src + i * 16), 16);
+    for (uint32_t i = 0; i < dwords / 4; i++) SetConstant(reg + i, src + i * 16);
     return 0;
 }
 

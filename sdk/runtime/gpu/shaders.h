@@ -33,6 +33,10 @@ inline bool g_smooth_magnified = true;
 // mechassault-recomp patch: F1 > Graphics > Shadow edges, Soft (true) or Original; settings.toml soft_shadows. The
 // 'Mechs' stencil shadows darken with a soft edge (d3d12.cpp SoftShadowDraw)
 inline bool g_soft_shadows = true;
+// mechassault-recomp patch (issue #21): F1 > Graphics > Shadow length, To the ground (true) or Original; settings.toml
+// shadow_reach. The game stretches a shadow only down to about height 0 of the level, so on lower ground (Mission 1's
+// valley road, the city) a 'Mech's shadow is short or gone; xdk/d3d8.cpp ShadowReach gives every shadow a length
+inline bool g_shadow_reach = true;
 
 struct PixelKey {
     uint32_t programmable = 0;

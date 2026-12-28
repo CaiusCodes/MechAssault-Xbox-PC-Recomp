@@ -10,7 +10,7 @@
 //
 // What is held, and what the Xbox's value is (docs/ORIGINAL_MODE.md has the whole table, with what is left alone and
 // why): the picture's shape (4:3), the frame rate (30 fps, the console's), the HUD style, anisotropic filtering, the
-// texture detail bias, AI upscaled textures and texture packs, draw distance, terrain filtering, shadow edges, the
+// texture detail bias, AI upscaled textures and texture packs, draw distance, terrain filtering, shadow edges and length, the
 // field of view, camera height, distance and shake, the view (behind the 'Mech, for both players), the controller's
 // dead zones, sensitivity and response curve, the controller icons (the Original Xbox's), the intro movie and any
 // 'Mech in missions (Rev 1 only: the 2002 release has no such option, so it is not touched there). Display, sound,
@@ -71,6 +71,7 @@ const std::vector<Item>& Items() {
             {"draw_distance", nullptr, &g_draw_distance, 100, false},
             {"smooth_terrain", &gpu::g_smooth_magnified, nullptr, 0, false},
             {"soft_shadows", &gpu::g_soft_shadows, nullptr, 0, false},
+            {"shadow_reach", &gpu::g_shadow_reach, nullptr, 0, false},
             // F1 > Textures
             {"ai_textures", nullptr, &s.ai_textures, 0, false},
             {"custom_textures", &s.custom_textures, nullptr, 0, false},  // no texture pack

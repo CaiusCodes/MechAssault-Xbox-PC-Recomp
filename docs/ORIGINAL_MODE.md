@@ -36,6 +36,7 @@ The switch's text is in English, German and French, following F1 > Game > Langua
 | Draw distance (`draw_distance`) | Graphics | 100% | Farther draw and fog are the port's |
 | Terrain filtering (`smooth_terrain`) | Graphics | Original | Smooth filtering is the port's |
 | Shadow edges (`soft_shadows`) | Graphics | Original (hard) | Soft edges are the port's |
+| Shadow length (`shadow_reach`) | Graphics | Original | The original's shadows stop above low ground (issue #21) |
 | Upscale the game's textures (`ai_textures`) | Textures | Off | AI textures are the port's |
 | Texture pack (`custom_textures`) | Textures | Off | Replacement textures are the port's; the chosen pack name is kept |
 | Controller icons (`controller_icons`) | Controls | Original Xbox | The game's own icons |

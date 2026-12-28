@@ -225,6 +225,16 @@ void GameMenu() {
         }
         app::Hint("Soft gives the shadows of 'Mechs and vehicles a soft edge instead of a hard, jagged one. Same shape "
                   "and darkness.");
+        // issue #21: shadows reach the ground below the level's height 0 too (xdk/d3d8.cpp ShadowReach)
+        app::Row("Shadow length");
+        int reach = gpu::g_shadow_reach ? 1 : 0;
+        const char* kReach[] = {"Original", "To the ground"};
+        if (app::Pick("##shadow_reach", reach, kReach, 2)) {
+            gpu::g_shadow_reach = reach == 1;
+            app::Save();
+        }
+        app::Hint("The original stretches shadows only so far down, so on low ground such as Mission 1's valley road "
+                  "and the city a 'Mech's shadow is short or missing. To the ground gives it its shadow there too.");
         ImGui::EndDisabled();
     }
     if (app::MenuPage("Camera & HUD")) {
@@ -242,6 +252,7 @@ void ResetPage(const char* page) {
         mechassault::g_draw_distance = 100;
         gpu::g_smooth_magnified = true;
         gpu::g_soft_shadows = true;
+        gpu::g_shadow_reach = true;
     } else if (p == "CAMERA & HUD") {
         mechassault::g_hud_style = 0;
         mechassault::ResetCameraPage();
@@ -421,6 +432,7 @@ const app::GameInfo app::kGame = {
                 {"draw_distance", nullptr, &mechassault::g_draw_distance},  // percent of the game's, 100-300
                 {"smooth_terrain", &gpu::g_smooth_magnified, nullptr},  // F1 > Graphics > Terrain filtering
                 {"soft_shadows", &gpu::g_soft_shadows, nullptr},        // F1 > Graphics > Shadow edges
+                {"shadow_reach", &gpu::g_shadow_reach, nullptr},        // F1 > Graphics > Shadow length
                 // F1 > Game (src/game/remember.cpp); the choices themselves are in remembered.toml
                 {"remember_mech", &mechassault::g_remember_mech, nullptr},
                 {"remember_hosting", &mechassault::g_remember_hosting, nullptr},
