@@ -1,4 +1,4 @@
-MechAssault - native PC version 0.8.7 (unofficial, work in progress)
+MechAssault - native PC version 0.8.8 (unofficial, work in progress)
 ==================================================================
 
 This is a native Windows version of MechAssault (original Xbox, 2002), made by static recompilation.
@@ -93,7 +93,9 @@ AI 'Mechs (bots) play Destruction, Team Destruction, Last Man Standing and Team 
 Game pick AI 'MECHS and press A (or X) to set how many (up to 7, with the people at most 8 in all), their skill
 (Easy to Expert) and, in team games, how many play for Red. They work alone, in split screen and in a LAN / Virtual
 LAN game you host (the host's PC drives them; everyone needs this version). They have names, respawn and score like
-players. Rev 1 only. The game's own enemies in the campaign, Grinder and Grinder+ are unchanged.
+players. They dodge sideways in a fight, keep to their weapons' range, take pick-ups, break off to a
+repair or out of sight when badly hurt, and walk away from a wreck before it blows up; each skill aims, fires
+and reacts clearly better than the one below. Rev 1 only. The game's own enemies in the campaign, Grinder and Grinder+ are unchanged.
 New Game's kill limits go on past 50 to 60, 75, 100, 150, 200, 250 and Unlimited, and the time limits past 15
 minutes to 20, 30, 45, 60 and None; the original values and defaults are unchanged and joiners get the host's.
 Every 'Mech, Ragnarok and Ymir included, can be picked in multiplayer from the start.

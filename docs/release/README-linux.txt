@@ -1,4 +1,4 @@
-MechAssault - native Linux version 0.8.7 (unofficial)
+MechAssault - native Linux version 0.8.8 (unofficial)
 ==========================================================
 
 This is a native Linux version of MechAssault (original Xbox, 2002), made by static recompilation. It runs without
@@ -57,7 +57,8 @@ other 'Mechs and their shots show up about 150 ms sooner. Grinder (fighting wave
 hosted from LAN / Virtual LAN too, for up to 4 players; it is the first game type in New Game, and everyone needs this
 version. Grinder+, next to it, is Grinder in numbered waves with bosses; Wave Options (or X) sets it up.
 AI 'Mechs (bots) play Destruction, Team Destruction and both Last Man Standing types with you, alone, in split screen
-or hosted over LAN: New Game > AI 'MECHS sets how many (up to 7), their skill and teams (Rev 1 only). New Game's
+or hosted over LAN: New Game > AI 'MECHS sets how many (up to 7), their skill and teams (Rev 1 only); they
+dodge, take pick-ups and break off when badly hurt. New Game's
 kill limits go up to 250 or Unlimited and its time limits up to 60 minutes or None, and every 'Mech can be picked in
 multiplayer from the start.
 Online Play shows greyed out in the Multiplayer menu for now: it comes in a later update.
