@@ -82,6 +82,11 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   unless another is clearly better. It walks there by the map of ways and takes the last steps straight at it. The
   log counts the pick-ups taken by bots and by people, by kind, once a minute and at the match's end ("bots:
   pick-ups"), with how each errand ended. `XBE_BOTS_PICKUPS=0` (tests) only counts.
+  Tested (one idle person, 6 Normal bots, one match per cell, the same exe with and without the seeking): in
+  Destruction on the six arenas bots took 19 pick-ups before (3, 8, 1, 5, 0, 2) and 65 after (16, 10, 8, 4, 10, 17);
+  with Team Destruction (Colosseum), Last Man Standing (Junkyard) and Team LMS (River City) 31 before, 85 after,
+  repairs 8 before, 31 after. Of 249 errands 51 ended with the pick-up taken; most others were left because a foe
+  came nearer it (71), it would run out first (39) or someone took it first (38).
 - **Only our bots.** Every hook and frame step returns at once when the match has no bots, and the AI changes act
   only on a 'Mech the host drives as a bot (`bots::Drives`): the campaign, Grinder, Grinder+ and matches without
   bots run the game's own AI as before.
