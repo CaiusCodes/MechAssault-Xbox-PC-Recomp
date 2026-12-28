@@ -68,6 +68,20 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   'Mech.
 - **The watch.** The host's log names any bot that makes no headway for more than 10 s while it is not fighting
   ("bots: watch"), with the counts once a minute.
+- **Pick-ups** (`src/game/bots_pickups.cpp`). The arenas' pick-ups are MAPowerUps: a repair (armor salvage, so many
+  hit points for each part of the 'Mech) or one level more for the energy, ballistic or missile weapons (the other
+  salvage). They come from an arena's respawn spots (MACrateGenerator: Colosseum has 5, each making its drops' kinds
+  in turn 45 s after the last one there went) and from every 'Mech and many buildings when destroyed. In the stock
+  arenas each one blinks away after about a minute. A 'Mech takes one by touching it, and only when it is of use to
+  it (a part not whole, a weapon class that can go up); a bot's 'Mech takes them as a person's does. Every half
+  second the host weighs, for each bot, the pick-ups the game would let it take: a repair is worth more the more
+  hurt it is (under 55% it comes before anything, up to 420 units off), an upgrade when no foe is within 300 units
+  (up to 300 off) or when it lies on the way (110). Never one a foe is nearer to or stands in the way of, one that
+  runs out before the bot gets there, one on another piece of the map of ways, or one another bot nearer is already
+  after; Easy bots only take what is at their feet, Expert go a quarter farther. The one it is after keeps its place
+  unless another is clearly better. It walks there by the map of ways and takes the last steps straight at it. The
+  log counts the pick-ups taken by bots and by people, by kind, once a minute and at the match's end ("bots:
+  pick-ups"), with how each errand ended. `XBE_BOTS_PICKUPS=0` (tests) only counts.
 - **Only our bots.** Every hook and frame step returns at once when the match has no bots, and the AI changes act
   only on a 'Mech the host drives as a bot (`bots::Drives`): the campaign, Grinder, Grinder+ and matches without
   bots run the game's own AI as before.
@@ -78,5 +92,5 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   need rules of its own (where to go, what to carry or hold, when), beyond walking to the nearest enemy. The AI 'MECHS
   row does not appear for them.
 - Staging lists only people; the bots first show in the match.
-- Bots do not retreat or look for salvage (the AI has no way to send a 'Mech to a pick-up without new movement
-  code); they walk to the nearest foe they can reach and shoot.
+- Bots do not wait at a respawn spot for its next pick-up, nor go for the cloak or ammo kinds (not in the stock
+  arenas' pick-ups seen so far).

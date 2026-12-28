@@ -386,9 +386,9 @@ const Pickup* ChoosePickup(X86Context& ctx, const PickupAsk& ask) {
             const int there = NearestWay(p.at);
             if (there < 0 || pc.piece[size_t(there)] != pc.piece[size_t(mine)]) no = "no way";
         }
-        if (!no)  // another bot after it, and nearer
+        if (!no)  // another bot after it and nearer (the first after it keeps it unless the other is much nearer)
             for (const auto& [id, e] : errands)
-                if (id != me_id && e.id == p.id && Apart(e.from, p.at) < d) no = "another bot";
+                if (id != me_id && e.id == p.id && Apart(e.from, p.at) < d * (kept ? 0.6f : 1.0f)) no = "another bot";
         if (no) {
             if (kept) why_not = no;
             continue;
