@@ -198,10 +198,11 @@ on_true = "ret"
 at = 0x95170
 call = "MechAssaultLanProfileFrame"
 on_true = "ret"
-# the games list's row filler (0x92CD0), just after it set a row's players (0x92E4E): the game's ping after them
+# the games list's row filler (0x92CD0) once every row is in (0x92EE0, esi the screen): the rows laid out again as Game,
+# Map, Mode, Players, Ping, best ping first, full games greyed
 [[hook]]
-at = 0x92E53
-call = "MechAssaultGamesListRow"
+at = 0x92EE0
+call = "MechAssaultGamesListBuilt"
 # MAMenuNetLanList's update (0x93130, plain ret): its entry; its buttons (0x932F8, on to the join at 0x933C8); its Y
 # (New, 0x9333E, on past it to 0x9334E); its status line's text at [esp] before the setter (0x93792)
 [[hook]]
@@ -223,6 +224,12 @@ call = "MechAssaultGamesListStatus"
 [[hook]]
 at = 0xA6360
 call = "MechAssaultStagingFrame"
+on_true = "ret"
+# a list widget's cell drawing (0xAFA80, thiscall, ret 0x14): the games list's and Staging's pings in green, yellow or
+# red (on_true: the cell was drawn by the hook)
+[[hook]]
+at = 0xAFA80
+call = "MechAssaultListCell"
 on_true = "ret"
 
 # The game's debug output (its OutputDebugString, 0x28D40), its failed Verify reports, goes to the log before the game
