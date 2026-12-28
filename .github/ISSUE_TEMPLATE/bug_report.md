@@ -27,6 +27,4 @@ If they help, add screenshots.
  - Keyboard and mouse, or controller: 
 
 **Logs**
-Windows: make a problem report and attach the zip it saves on your Desktop. Press Windows key + R, drag
-MechAssault.exe into the box, add --save-report after it and press Enter. Or attach resources\logs\mechassault.log.
-Linux / Steam Deck: attach the resources/logs folder.
+Attach your logs and any crash files from the resources/logs folder inside your MechAssault folder.
