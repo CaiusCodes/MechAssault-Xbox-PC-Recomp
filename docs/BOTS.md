@@ -13,7 +13,9 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   public or private places would be). A or X on it opens the bots' options; B or A goes back.
   - **AI 'Mechs:** None, 1 to 7. People always come first: a match never has more than 8 players, so with 3
     people at most 5 bots join.
-  - **Skill:** Easy, Normal, Hard, Expert: how well they aim, how long they fire and the pause between bursts.
+  - **Skill:** Easy, Normal, Hard, Expert: how often a shot goes where it is aimed and how far off the others land,
+    how fast their aim settles, how long they fire, the pause between bursts and how quickly they open fire on a new
+    foe. Easy misses a lot and is slow to shoot back; Expert rarely misses and fires at once.
   - **Red Team** (team types only): how many bots play for Red, the rest for Blue. Even: each bot joins the
     smaller team. If every person and bot would end up on one side, one bot changes sides.
 - The choice is kept for next time (`settings\bots.toml`, `bots-N.toml` for `--instance N`).
@@ -96,6 +98,40 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   8.3 -> 7.9 (within the spread between matches). By skill (two Destruction matches each, Colosseum and Frosty):
   Easy stands 35% of the time as before and has the foe within 60 units 31% of it, Expert 29% and 13%, with a third
   more jumps. The host's log has the counts once a minute ("bots: fight").
+- **Skill.** A 'Mech's own AI settings ("Mover AI", at 'Mech +0x18C) decide how it shoots: Base Accuracy (+0x18C,
+  the chance in 100 that a shot goes where it is aimed), Per Shot Bonus (+0x190, added for each shot in a row),
+  Shot Bonus Timeout (+0x194), Max Miss Radius (+0x198, how far off a missed shot lands), Override Radius (+0x19C,
+  within it every shot is on), Fire Time (+0x1AC, a quick weapon's burst) and Fire Delay (+0x1B0, the pause). The
+  arena 'Mechs have 20 or 50 in 100 but a miss radius of only 5 units, so a "miss" mostly hits a 'Mech anyway: the
+  first bots scaled only accuracy, burst and pause, and Normal and Hard played the same. Now each skill scales all of
+  them from the 'Mech's own values, the miss radius most, and a bot waits a moment before its first shot at a foe it
+  has not fought in the last 4 s (one it turns to, or one that shoots it):
+
+  | | Easy | Normal | Hard | Expert |
+  |---|---|---|---|---|
+  | Base Accuracy | x0.6 | x1 | x1.8 | x3 |
+  | Per Shot Bonus | x0.5 | x0.75 | x1.6 | x3.5 |
+  | Max Miss Radius (5) | 17.5 | 8 | 4.5 | 2.5 |
+  | Override Radius (20) | 10 | 20 | 40 | 100 |
+  | Fire Time | x0.7 | x1 | x1.2 | x1.4 |
+  | Fire Delay | x2 | x1.4 | x0.8 | x0.45 |
+  | first shot at a new foe | 1.2 s | 0.8 s | 0.4 s | 0.1 s |
+
+  Tested 2026-12-28 (Rev 1, one console, the person idle):
+  - Mixed matches: Destruction, 7 bots of all four skills in one match (Colosseum, Junkyard, Number 51, River City;
+    the skills turned round from match to match), 4 matches each. Damage dealt per bot and 5 minutes, before (the
+    old three numbers): 6183, 8147, 9295, 8210; now: 2682, 6854, 11319, 15221. Kills per bot and 5 minutes before
+    1.84, 1.98, 2.12, 1.56; now 0.57, 1.70, 3.40, 2.84 (the kills are few and noisy; the damage is the steadier
+    count; two earlier sets of 4 matches, with a slightly stronger Hard, gave 0.57, 0.85, 1.98, 2.97 and, with a
+    weaker Easy too, 0.14, 1.41, 2.26, 3.81 kills).
+  - Against the person: one bot, every bot in the same 'Mech (27257), the person 110 units in front of it, repaired
+    before it falls, 100 s standing and 100 s walking in circles, 3 runs each. Damage per minute (the person has
+    6000): Easy 1045, Normal 1831, Hard 3970, Expert 5099, so about 6, 3.3, 1.5 and 1.2 minutes to bring a person
+    down. The old Normal and Hard: 1991 and 2256 (one run each).
+- Test only: `XBE_BOTS_SKILLS=0123012` gives the bots of a match skills of their own (in the order they are made), and
+  `XBE_BOTS_TUNE` replaces the table above (7 rows of 4 numbers, rows split by `/`), `XBE_BOTS_MECH=27257` puts every
+  bot in that 'Mech; none is read when not set. The host's log gives the shots, the damage dealt and taken by skill
+  once a minute ("bots: skill so far"), and each 'Mech's own settings ("own AI").
 - **Getting unstuck.** Bots use Grinder+'s two helps (a wider search for the nearest way, and turning back from a
   step a 'Mech cannot climb). A bot that makes no headway (40 units) while it is not fighting asks for its way again
   after 3 s; after 5 s the steps it was wedged on are struck off the map for every bot (the map learns the arena's
@@ -159,3 +195,5 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
 - Staging lists only people; the bots first show in the match.
 - Bots do not wait at a respawn spot for its next pick-up, nor go for the cloak or ammo kinds (not in the stock
   arenas' pick-ups seen so far).
+- Bots aim where a foe is, not where it is going: the campaign AI's aim (0x1A4340) has no lead, so a 'Mech that keeps
+  moving can step out of the way of the slower rounds (missiles, shells). Leading would need a hook in that aim.

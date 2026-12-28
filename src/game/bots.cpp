@@ -28,6 +28,7 @@
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <fstream>
@@ -231,9 +232,7 @@ constexpr const char* kCallsigns[] = {"Anvil",  "Brimstone", "Cinder", "Dagger",
                                       "Ironside", "Jackal",  "Kestrel", "Lancer", "Mauler", "Nomad",  "Onyx",     "Piston",
                                       "Quarry", "Rampart",   "Sable",  "Talon",  "Umbra",   "Vandal", "Warden",   "Zephyr"};
 
-// how a bot fights at each skill: its aim (the AI's accuracy, at most 100), how long it holds the trigger and the pause
-// between bursts, all as shares of what the 'Mech's own AI settings say. The pause is what tells most (docs/BOTS.md)
-constexpr float kAim[4] = {0.55f, 0.8f, 1.0f, 1.35f}, kBurst[4] = {0.8f, 1.0f, 1.0f, 1.25f}, kPause[4] = {2.2f, 1.4f, 1.0f, 0.65f};
+// how a bot fights at each skill: the section "skill" below (ApplySkill)
 
 struct Base {  // a 'Mech's own AI settings, before a skill was applied to them
     float aim, burst, pause;
@@ -283,6 +282,8 @@ void FreeWays(X86Context& ctx) {
 }
 
 void Forget();
+void SkillsMade();
+uint32_t TestMech(uint32_t mech);
 void Make(X86Context& ctx) {
     g = {};
     Forget();
@@ -368,7 +369,7 @@ void Make(X86Context& ctx) {
         W32(info + 0x04, 0xFFFFFFFFu);  // on no PC: a person leaving takes no bot with them
         W32(info + 0x08, uint32_t(slot));
         W32(info + 0x0C, 0);            // pad 0: its word is 1 | slot << 8
-        W32(info + 0x10, mechs[size_t(dice.Below(int(mechs.size())))]);
+        W32(info + 0x10, TestMech(mechs[size_t(dice.Below(int(mechs.size())))]));
         W32(info + 0x14, teams ? uint32_t(sides[size_t(i)]) : uint32_t(colour));  // the side, or the colour
         W32(info + 0x1C, uint32_t(people.size()) + uint32_t(i));                 // its place, which picks its nation
         kernel::CallGuest(ctx, kMakePlayer, {info, session});
@@ -383,6 +384,7 @@ void Make(X86Context& ctx) {
     g.teams = teams;
     g.host = local || (Call(ctx, kIsHost, World(), {}) & 0xFF) != 0;
     g.begun = Now();
+    SkillsMade();
     LOGI("bots: %zu in game type %u with %zu %s, skill %d, %s", g.words.size(), type, people.size(), people.size() == 1 ? "person" : "people",
          o.skill, g.host ? "driven here" : "driven by the host");
 }
@@ -508,17 +510,196 @@ void Ways(X86Context& ctx) {
          g.open ? ", without the no-go bitmap" : "", (Now() - t0) * 1000);
 }
 
+// --- skill (the host)
+//
+// A 'Mech's own AI settings ("Mover AI" in the game's editor names) sit at +0x18C in the 'Mech, read by the campaign
+// AI's aim (0x1A4340) and its may-fire check (0x1A4AA0):
+//   +0x18C Base Accuracy: the chance in 100 that a shot goes where it is aimed; every other shot lands somewhere
+//          within the Max Miss Radius of the target instead (and a missile's or shell's splash may still catch it)
+//   +0x190 Per Shot Bonus: added to the chance for every shot in a row (the AI counts them at AI +0x18C, last at +0x190)
+//   +0x194 Shot Bonus Timeout: seconds without a shot before the count starts again
+//   +0x198 Max Miss Radius: how far off a missed shot may land
+//   +0x19C Override Radius: within it every shot goes where it is aimed
+//   +0x1A0 / +0x1A4 Engagement / Disengage Radius (the bots' sight, kSight), +0x1A8 Preferred Range
+//   +0x1AC Fire Time: how long a burst of a quick weapon lasts (weapons that fire slower than twice a second ignore it)
+//   +0x1B0 Fire Delay: the pause between bursts (a random share of it, plus the weapon's reload)
+// The arena 'Mechs have 20 or 50 in 100, 2 more a shot for 10 s, a Max Miss Radius of 5 and an Override Radius of 20:
+// a miss lands so near that it mostly hits a 'Mech all the same, so the accuracy alone hardly told the skills apart.
+// The skill scales all of them from the 'Mech's own values, the miss radius most of all, and adds a reaction time: after a bot turns to a foe it has not fought in the last few seconds (one it picked, or
+// one that shot it) it waits that long before its first shot.
+//
+// Easy, Normal, Hard, Expert: shares of the 'Mech's own values (react in seconds)
+float kSkill[7][4] = {
+    {0.6f, 1.0f, 1.8f, 3.0f},     // aim: Base Accuracy (20 becomes 12, 20, 36, 60)
+    {0.5f, 0.75f, 1.6f, 3.5f},    // bonus: Per Shot Bonus
+    {3.5f, 1.6f, 0.9f, 0.5f},     // miss: Max Miss Radius (5 units becomes 17.5, 8, 4.5, 2.5: at 5 a miss still hits)
+    {0.5f, 1.0f, 2.0f, 5.0f},     // sure: Override Radius (20 units becomes 10, 20, 40, 100)
+    {0.7f, 1.0f, 1.2f, 1.4f},     // burst: Fire Time
+    {2.0f, 1.4f, 0.8f, 0.45f},    // pause: Fire Delay
+    {1.2f, 0.8f, 0.4f, 0.1f},     // react: seconds before the first shot at a new foe
+};
+enum { kAimRow, kBonusRow, kMissRow, kSureRow, kBurstRow, kPauseRow, kReactRow };
+constexpr double kFoughtWithin = 4;  // a foe fought this recently is no new foe
+
+std::unordered_map<uint16_t, int> skill_of;  // by network word: each bot's skill
+std::unordered_map<uint32_t, std::array<float, 10>> skill_base;  // by 'Mech id: its own settings +0x18C..+0x1B0
+// what each bot did this match, for the log (SkillFrame)
+struct Tally {
+    double shots = 0, dealt = 0, taken = 0;
+    float count = 0;          // the AI's shots in a row (AI +0x18C), as last seen
+    uint32_t target = 0;      // the AI's target (AI +0x88), as last seen
+    std::unordered_map<uint32_t, double> fought;  // foes' 'Mechs: last seen as its target
+    int waits = 0;            // reaction waits
+};
+std::unordered_map<uint16_t, Tally> tally;
+// Test only: XBE_BOTS_SKILLS gives the bots of one match skills of their own (digits, in the order the bots are made,
+// "0123" repeats), so one match measures the levels against each other; XBE_BOTS_TUNE replaces the table (7 rows of
+// 4 numbers, rows split by '/', numbers by ','). Neither is read when not set
+void SkillsMade() {
+    skill_of.clear();
+    skill_base.clear();
+    const char* each = std::getenv("XBE_BOTS_SKILLS");
+    for (size_t i = 0; i < g.words.size(); i++)
+        skill_of[g.words[i]] = each && *each ? std::clamp(each[i % std::strlen(each)] - '0', 0, 3) : std::clamp(g.o.skill, 0, 3);
+    tally.clear();
+    for (uint16_t w : g.words) tally[w];
+    if (const char* tune = std::getenv("XBE_BOTS_TUNE"); tune && *tune) {
+        std::string s(tune);
+        for (int r = 0; r < 7 && !s.empty(); r++) {
+            const size_t end = s.find('/');
+            const std::string row = s.substr(0, end);
+            float v[4];
+            if (std::sscanf(row.c_str(), "%f,%f,%f,%f", &v[0], &v[1], &v[2], &v[3]) == 4) std::copy(v, v + 4, kSkill[r]);
+            s = end == std::string::npos ? std::string() : s.substr(end + 1);
+        }
+        LOGI("bots: skill table from XBE_BOTS_TUNE");
+    }
+    if (each && *each) LOGI("bots: skills by bot from XBE_BOTS_SKILLS (%s)", each);
+}
+// Test only: XBE_BOTS_MECH puts every bot in this 'Mech (its template number), so a test compares skills, not 'Mechs
+uint32_t TestMech(uint32_t mech) {
+    const char* want = std::getenv("XBE_BOTS_MECH");
+    return want && *want ? uint32_t(std::strtoul(want, nullptr, 10)) : mech;
+}
+int SkillOf(uint16_t word) {
+    const auto it = skill_of.find(word);
+    return it != skill_of.end() ? it->second : std::clamp(g.o.skill, 0, 3);
+}
+void ApplySkill(uint32_t mech, uint16_t word) {
+    const uint32_t id = R32(mech + 0x28);
+    auto [it, fresh] = skill_base.try_emplace(id);
+    if (fresh) {
+        for (uint32_t i = 0; i < 10; i++) it->second[i] = Float(mech + 0x18C + 4 * i);
+        const auto& b = it->second;
+        LOG_FIRST(64, "bots: 'Mech %u own AI: accuracy %.1f bonus %.2f timeout %.2f miss %.1f sure %.1f engage %.0f/%.0f range %.0f fire %.2f "
+                      "delay %.2f", id, b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9]);
+    }
+    const auto& b = it->second;
+    const int s = SkillOf(word);
+    kernel::G<float>(mech + 0x18C) = std::clamp(b[0] * kSkill[kAimRow][s], 0.0f, 100.0f);
+    kernel::G<float>(mech + 0x190) = b[1] * kSkill[kBonusRow][s];
+    kernel::G<float>(mech + 0x198) = b[3] * kSkill[kMissRow][s];
+    kernel::G<float>(mech + 0x19C) = b[4] * kSkill[kSureRow][s];
+    kernel::G<float>(mech + 0x1AC) = b[8] * kSkill[kBurstRow][s];
+    kernel::G<float>(mech + 0x1B0) = b[9] * kSkill[kPauseRow][s];
+}
+
+// Each frame: the reaction time, and the tally the log reports (shots, the damage each bot dealt, by skill). A hit on
+// an AI 'Mech goes through 0x1A45F0, which notes who shot it (AI +0xC8) and when (+0xD0, the game's clock); a 'Mech's
+// health falling just then is put down to that one
+int Health(uint32_t mech);
+struct Hurt {
+    int hp = -1;
+};
+std::unordered_map<uint32_t, Hurt> hurt;  // by 'Mech id: every 'Mech in the match
+double skill_report = 0, unknown_damage = 0;
+void SkillReport(const char* when) {
+    double shots[4] = {}, dealt[4] = {}, taken[4] = {};
+    int n[4] = {};
+    for (const auto& [word, t] : tally) {
+        const int s = SkillOf(word);
+        shots[s] += t.shots, dealt[s] += t.dealt, taken[s] += t.taken, n[s]++;
+        if (when[0] == 'a') LOGI("bots: skill: bot %04X skill %d shots %.0f dealt %.0f taken %.0f waits %d", word, s, t.shots, t.dealt, t.taken, t.waits);
+    }
+    std::string line;
+    char b[160];
+    for (int s = 0; s < 4; s++)
+        if (n[s]) {
+            std::snprintf(b, sizeof b, " | skill %d (%d): shots %.0f dealt %.0f taken %.0f", s, n[s], shots[s], dealt[s], taken[s]);
+            line += b;
+        }
+    LOGI("bots: skill %s:%s | not known %.0f", when, line.c_str(), unknown_damage);
+}
+void SkillFrame(X86Context& ctx, const std::vector<uint32_t>& players) {
+    const double now = Now();
+    if (now >= skill_report) {
+        if (skill_report > 0) SkillReport("so far");
+        skill_report = now + 60;
+    }
+    std::unordered_map<uint32_t, uint16_t> word_of;  // 'Mech id -> network word
+    for (uint32_t p : players) {
+        const uint32_t m = Call(ctx, kMechOf, p, {});
+        if (Ok(m, 0x8C8) && R32(m) == kMechVt) word_of[R32(m + 0x28)] = Word(p);
+    }
+    for (uint32_t p : players) {
+        const uint32_t m = Call(ctx, kMechOf, p, {});
+        if (!Ok(m, 0x8C8) || R32(m) != kMechVt) continue;
+        const uint32_t id = R32(m + 0x28);
+        Hurt& h = hurt[id];
+        if (Down(m) || Spectator(m)) {
+            h.hp = -1;
+            continue;
+        }
+        const int hp = Health(m);
+        const uint32_t ai = Call(ctx, R32(R32(m) + 0xA8), m, {});
+        if (h.hp >= 0 && hp < h.hp) {
+            const int lost = h.hp - hp;
+            const uint32_t by = Ok(ai, 0x160) && now - kernel::G<float>(ai + 0xD0) < 0.3 ? R32(ai + 0xC8) : 0;
+            const auto it = word_of.find(by);
+            if (it != word_of.end() && by != id && tally.count(it->second)) tally[it->second].dealt += lost;
+            else if (by != id) unknown_damage += lost;
+            if (tally.count(Word(p))) tally[Word(p)].taken += lost;
+        }
+        h.hp = hp;
+
+        const uint16_t word = Word(p);
+        if (!skill_of.count(word) || (R32(m + 4) & 0x30000) || !Ok(ai, 0x160)) continue;  // not ours, or not handed to the AI yet
+        Tally& t = tally[word];
+        const float count = kernel::G<float>(ai + 0x18C);
+        if (count > t.count) t.shots += count - t.count;
+        else if (count < t.count && count > 0) t.shots += count;
+        t.count = count;
+        const uint32_t target = R32(ai + 0x88);
+        const uint32_t foe = Ok(target, 0x2C) ? R32(target + 0x28) : 0;
+        if (foe && foe != t.target) {
+            const auto f = t.fought.find(foe);
+            const float react = kSkill[kReactRow][SkillOf(word)];
+            if ((f == t.fought.end() || now - f->second > kFoughtWithin) && react > 0) {
+                // no shot until then: the may-fire check sees a pause not over and no burst going on
+                kernel::G<float>(ai + 0xE4) = 0;
+                kernel::G<float>(ai + 0xEC) = 0;
+                kernel::G<float>(ai + 0xE8) = std::max(kernel::G<float>(ai + 0xE8), float(now) + react);
+                t.waits++;
+            }
+        }
+        t.target = foe;
+        if (foe) t.fought[foe] = now;
+    }
+}
+void SkillEnd() {
+    if (!tally.empty()) SkillReport("at the end");
+    tally.clear();
+    hurt.clear();
+    skill_report = 0, unknown_damage = 0;
+}
+
 // --- driving them (the host)
 
 void FightSettings(uint32_t mech, int skill);  // how it moves in a fight (below)
-void Drive(X86Context& ctx, uint32_t session, uint32_t mech) {
+void Drive(X86Context& ctx, uint32_t session, uint32_t mech, uint16_t word) {
     const uint32_t id = R32(mech + 0x28);
     if (!g.base.count(id)) g.base[id] = {Float(mech + 0x18C), Float(mech + 0x1AC), Float(mech + 0x1B0)};
-    const Base& b = g.base[id];
-    const int s = std::clamp(g.o.skill, 0, 3);
-    kernel::G<float>(mech + 0x18C) = std::min(100.0f, b.aim * kAim[s]);
-    kernel::G<float>(mech + 0x1AC) = b.burst * kBurst[s];
-    kernel::G<float>(mech + 0x1B0) = b.pause * kPause[s];
+    ApplySkill(mech, word);
     kernel::G<float>(mech + 0x1A0) = kSight;
     kernel::G<float>(mech + 0x1A4) = kSight;
     FightSettings(mech, g.o.skill);
@@ -1442,7 +1623,7 @@ void Frame(X86Context& ctx) {
             BlameReport("at the end");
             LOGI("bots: blasts: %d walks away from a wreck, %d clear in time, %d still within 60 at the blast; %d frames held for heat",
                  blasts.dodges, blasts.clear, blasts.close_at_blast, blasts.hot);
-            PickupsEnd(), WatchEnd(), MoveEnd(), FightReport(""), LOGI("bots: %d steps over a wedge, %d ways struck off, %d holds for a teammate", hops, strikes, held);
+            SkillEnd(), PickupsEnd(), WatchEnd(), MoveEnd(), FightReport(""), LOGI("bots: %d steps over a wedge, %d ways struck off, %d holds for a teammate", hops, strikes, held);
         }
         LOGI("bots: the match is over");
         return;
@@ -1457,9 +1638,10 @@ void Frame(X86Context& ctx) {
             if (std::find(g.words.begin(), g.words.end(), Word(p)) == g.words.end()) continue;
             const uint32_t mech = Call(ctx, kMechOf, p, {});
             if (!Ok(mech, 0x8C8) || R32(mech) != kMechVt || !(R32(mech + 4) & 0x30000) || Down(mech) || Spectator(mech)) continue;
-            Drive(ctx, session, mech);
+            Drive(ctx, session, mech, Word(p));
         }
     if (g.ways && ++g.frames % 64 == 0) Unstick(ctx, players);
+    if (g.ways) SkillFrame(ctx, players);
     if (g.ways) PickTargets(ctx, players);
     if (g.ways) PickupsFrame(ctx, players);  // pick-ups (bots_pickups.cpp)
     if (g.ways) MoveFrame(ctx, players);  // errands and retreats (bots_move.cpp), after the targets and the unstick help
