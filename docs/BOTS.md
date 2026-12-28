@@ -80,6 +80,22 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
     caught within 20 units of the wreck rarely gets out in time: about a quarter of the walks still end within 50.
   - Tried and dropped: backing off when the target is within 40 units (to keep fights from ending point-blank). Over
     5 matches it made own goals and teammate hits worse (10 own goals, teammate damage 3 times higher).
+- **Moving in a fight.** The campaign AI's attack (0x1B64A0) already moves: each time it thinks it closes in, evades
+  (runs sideways out of the foe's line of fire), backs off, stands and shoots, or follows its way, and keeps the choice
+  at AI +0x1B4; while closing in or evading a 'Mech with jets may jump to dodge a hit or over its foe. What it does is
+  set by the 'Mech's own data: the evasion arc (+0x7A0), the preferred range (+0x1A8) and the jump chances
+  (+0x574..+0x584). In a match the foes rarely aim at a bot, so it stood and shot, and the campaign's preferred range
+  (90 units for some 'Mechs with 400-unit weapons) took it close. From Normal up a bot gets an evasion arc of 180
+  degrees (it keeps moving sideways while it shoots, which takes it round its foe), runs while it evades, and keeps at
+  least 55-60% of its weapon's range (at most 320 units, read again every half second, so a picked-up weapon counts);
+  from Hard up a 'Mech with jets dodges two to three times as often, from smaller hits, and jumps over foes more.
+  Easy keeps the 'Mech's own settings. No new steering: the game's own actions do the moving.
+  Six matches on Normal before and after (Colosseum, Frosty, Junkyard, River City; Destruction and Team Destruction):
+  standing still with a foe in sight 36% -> 28% of the time ("stand and shoot" was 12% of it, 86% standing; now
+  gone), HP lost 1411 -> 1269 per bot-minute, team and self kills 12 -> 7, watch stalls 2 -> 0; kills per 5 minutes
+  8.3 -> 7.9 (within the spread between matches). By skill (two Destruction matches each, Colosseum and Frosty):
+  Easy stands 35% of the time as before and has the foe within 60 units 31% of it, Expert 29% and 13%, with a third
+  more jumps. The host's log has the counts once a minute ("bots: fight").
 - **Getting unstuck.** Bots use Grinder+'s two helps (a wider search for the nearest way, and turning back from a
   step a 'Mech cannot climb). A bot that makes no headway (40 units) while it is not fighting asks for its way again
   after 3 s; after 5 s the steps it was wedged on are struck off the map for every bot (the map learns the arena's

@@ -508,6 +508,7 @@ void Ways(X86Context& ctx) {
 
 // --- driving them (the host)
 
+void FightSettings(uint32_t mech, int skill);  // how it moves in a fight (below)
 void Drive(X86Context& ctx, uint32_t session, uint32_t mech) {
     const uint32_t id = R32(mech + 0x28);
     if (!g.base.count(id)) g.base[id] = {Float(mech + 0x18C), Float(mech + 0x1AC), Float(mech + 0x1B0)};
@@ -518,6 +519,7 @@ void Drive(X86Context& ctx, uint32_t session, uint32_t mech) {
     kernel::G<float>(mech + 0x1B0) = b.pause * kPause[s];
     kernel::G<float>(mech + 0x1A0) = kSight;
     kernel::G<float>(mech + 0x1A4) = kSight;
+    FightSettings(mech, g.o.skill);
     W32(mech + 4, R32(mech + 4) & ~0x30000u);
     Call(ctx, R32(R32(session + 4) + 8), session + 4, {mech, 0});  // this PC sends it from now on
     const uint32_t ai = Call(ctx, R32(R32(mech) + 0xA8), mech, {});
@@ -1227,6 +1229,129 @@ void Dodge(X86Context& ctx, const std::vector<uint32_t>& players) {
     }
 }
 
+// --- moving in a fight (the host)
+//
+// The campaign AI already fights with its feet. Its attack behaviour (0x1B64A0, the "Mech Attack" think) picks one of
+// six actions each time it thinks, and keeps the last in AI +0x1B4:
+//   0 close in: the foe is out of sight or out of its preferred range ('Mech +0x1A8, or its weapon's range when 0)
+//   1 evade: it stands in the foe's line of fire (0x1247D0: within the 'Mech's evasion arc, +0x7A0 degrees, of where the
+//     foe aims): it runs sideways (0x125DC0 picks a place 32 to 65 units off), changing sides now and then (+0x1A9)
+//   2 back off: the foe is nearer than a third of the preferred range; at most once in 7 s (+0xB0)
+//   3 stand and shoot: in range, not too near and out of the foe's line of fire (or a 'Mech that slows to fire)
+//   4 follow its way to a foe it does not see
+// and while it closes in or evades, it may use its jump jets: to dodge a hit of at least +0x57C damage (+0x574 percent,
+// tested twice a second, +0x578 s apart) or to jump over its foe (+0x580 percent, once a second, +0x584 s apart), when
+// the jets are charged (+0x510 above 1). The 'Mechs' own data sets all of these: the evasion arc is 50 to 180 degrees,
+// the jump chances 15 and 5 percent for a 'Mech with jets and 0 for the others.
+//
+// In a match a foe is rarely aiming at a bot (it fights others), so the bot stood and shot (action 3, standing 86% of
+// the time it took it), and its preferred range, set for the campaign, took it close. From Normal up a bot gets the
+// evasion arc of 180 degrees (it always counts as being aimed at, so it keeps moving sideways while it shoots, which
+// takes it round its foe), runs while it does, and keeps a share of its weapon's range (FightRange); from Hard up a
+// 'Mech with jets dodges and jumps more often. Easy keeps its 'Mech's own settings. Nothing new steers it: the game's
+// own actions do, and a bot hands back nothing, as nothing was taken (what the AI does next is still its own choice).
+// Much of what still looks like standing is a 'Mech turning its legs: it walks only forwards, so going sideways or
+// back means turning first.
+constexpr float kFightArc[4] = {0, 180, 180, 180};          // the evasion arc at least this (0: the 'Mech's own)
+constexpr float kJetDodge[4] = {1.0f, 1.0f, 2.0f, 3.0f};    // jump jet dodge chance, times the 'Mech's own
+constexpr float kJetDodgeHit[4] = {1.0f, 1.0f, 0.5f, 0.35f};  // the least damage it dodges, times its own
+constexpr float kJetOver[4] = {1.0f, 1.0f, 2.0f, 3.0f};     // jump over a foe, times its own
+constexpr float kJetWait[4] = {1.0f, 1.0f, 0.7f, 0.5f};     // the wait between jumps, times its own
+constexpr float kRangeShare[4] = {0, 0.55f, 0.6f, 0.6f};    // preferred range at least this share of its weapon's (0: own)
+constexpr float kRangeMost = 320;                            // but no farther
+struct FightBase {
+    float arc, dodge, dodge_wait, dodge_hit, over, over_wait, range;
+    uint8_t only_shot, walk;
+};
+std::unordered_map<uint32_t, FightBase> fight_base;  // by 'Mech id, as Match::base
+void FightSettings(uint32_t mech, int skill) {
+    const uint32_t id = R32(mech + 0x28);
+    if (!fight_base.count(id))
+        fight_base[id] = {Float(mech + 0x7A0), Float(mech + 0x574), Float(mech + 0x578), Float(mech + 0x57C), Float(mech + 0x580),
+                          Float(mech + 0x584), Float(mech + 0x1A8), kernel::G<uint8_t>(mech + 0x7A4), kernel::G<uint8_t>(mech + 0x7A5)};
+    const FightBase& b = fight_base[id];
+    const int s = std::clamp(skill, 0, 3);
+    kernel::G<float>(mech + 0x7A0) = std::max(b.arc, kFightArc[s]);
+    kernel::G<uint8_t>(mech + 0x7A4) = s ? 0 : b.only_shot;  // evades whether shot or not
+    kernel::G<uint8_t>(mech + 0x7A5) = s ? 0 : b.walk;       // and runs
+    kernel::G<float>(mech + 0x574) = std::min(100.0f, b.dodge * kJetDodge[s]);
+    kernel::G<float>(mech + 0x57C) = b.dodge_hit * kJetDodgeHit[s];
+    kernel::G<float>(mech + 0x578) = b.dodge_wait * kJetWait[s];
+    kernel::G<float>(mech + 0x580) = std::min(100.0f, b.over * kJetOver[s]);
+    kernel::G<float>(mech + 0x584) = b.over_wait * kJetWait[s];
+}
+
+// what the bots do while a foe is in sight (within kSeeWithin), sampled every half second: standing still (under kStill
+// units in the half second), the action the AI took, how near the foe was, and the HP lost per minute; in the log once
+// a minute and at the match's end ("bots: fight")
+constexpr float kStill = 4;
+struct Fighter {
+    float at[3];
+    int hp = 0;
+    bool fresh = true;
+    float dodge = 0, over = 0;  // when it last jumped to dodge or over a foe (AI +0x1DC, +0x1E4)
+};
+struct FightCount {
+    std::unordered_map<uint16_t, Fighter> bots;
+    int seen = 0, still = 0, acts[8] = {}, still_acts[8] = {}, near = 0, jumps = 0, armed = 0;
+    double range = 0, hp_lost = 0, secs = 0, report = 0, reach = 0, wanted = 0;
+} fc;
+void FightReport(const char* when) {
+    LOGI("bots: fight%s: foe in sight %.0f%% of %.0f bot-s, standing %.0f%% of it; actions close/evade/back/stand/way %d/%d/%d/%d/%d "
+         "(standing %d/%d/%d/%d/%d); foe within 60 units %.0f%%, mean %.0f; HP lost %.0f per bot-minute; %d jumps; weapon range %.0f, "
+         "preferred %.0f",
+         when, fc.secs > 0 ? 50.0 * fc.seen / fc.secs : 0.0, fc.secs, fc.seen ? 100.0 * fc.still / fc.seen : 0.0, fc.acts[0], fc.acts[1],
+         fc.acts[2], fc.acts[3], fc.acts[4], fc.still_acts[0], fc.still_acts[1], fc.still_acts[2], fc.still_acts[3], fc.still_acts[4],
+         fc.seen ? 100.0 * fc.near / fc.seen : 0.0, fc.seen ? fc.range / fc.seen : 0.0, fc.secs > 0 ? fc.hp_lost * 60 / fc.secs : 0.0,
+         fc.jumps, fc.armed ? fc.reach / fc.armed : 0.0, fc.armed ? fc.wanted / fc.armed : 0.0);
+}
+// the range of the weapon a 'Mech has in hand (its weapon +0x10, the weapon's settings: +0xF8), 0 if none
+float WeaponRange(uint32_t mech) {
+    const uint32_t arms = R32(mech + 0xBC), w = Ok(arms, 0x9C) ? R32(arms + 0x98) : 0, data = Ok(w, 0x14) ? R32(w + 0x10) : 0;
+    return Ok(data, 0xFC) ? Float(data + 0xF8) : 0;
+}
+// how near a bot wants to be: its 'Mech's own preferred range (+0x1A8) is set for the campaign, where most foes are
+// tanks and turrets, and is 90 units for some 'Mechs whose weapons reach 400: they walked into their foes' faces. From
+// Normal up a bot keeps at least a share of the range of the weapon it has in hand (picked up weapons change it)
+void FightRange(uint32_t mech, int skill) {
+    const auto b = fight_base.find(R32(mech + 0x28));
+    const int s = std::clamp(skill, 0, 3);
+    const float reach = WeaponRange(mech);
+    if (b == fight_base.end() || !kRangeShare[s] || reach <= 0) return;
+    const float want = std::max(b->second.range, std::min(kRangeMost, reach * kRangeShare[s]));
+    kernel::G<float>(mech + 0x1A8) = want;
+}
+bool Sees(X86Context& ctx, uint32_t foe, uint32_t mech, float range);
+void FightLook(X86Context& ctx, const Body& me, uint32_t ai, const std::vector<Body>& up, double now) {
+    if (now >= fc.report) {
+        if (fc.report > 0) FightReport(" so far");
+        fc.report = now + 60;
+    }
+    FightRange(me.mech, g.o.skill);
+    if (const float reach = WeaponRange(me.mech); reach > 0) fc.armed++, fc.reach += reach, fc.wanted += Float(me.mech + 0x1A8);
+    Fighter& f = fc.bots[me.word];
+    const int hp = Health(me.mech);
+    const bool fresh = f.fresh || hp > f.hp;  // first seen, or back after a kill
+    const float moved = fresh ? 0 : std::hypot(Apart(me.at, f.at), me.at[1] - f.at[1]);
+    if (!fresh) fc.hp_lost += f.hp - hp, fc.secs += 0.5;
+    std::copy(me.at, me.at + 3, f.at), f.hp = hp, f.fresh = false;
+    const float dodge = kernel::G<float>(ai + 0x1DC), over = kernel::G<float>(ai + 0x1E4);
+    if (!fresh) fc.jumps += (dodge != f.dodge) + (over != f.over);
+    f.dodge = dodge, f.over = over;
+    if (fresh) return;
+    const uint32_t nation = R32(me.mech + 0x90);
+    float nearest = 1e9f;
+    for (const Body& foe : up) {
+        if (foe.mech == me.mech || R32(foe.mech + 0x90) == nation) continue;
+        const float d = std::hypot(Apart(me.at, foe.at), me.at[1] - foe.at[1]);
+        if (d < kSeeWithin && d < nearest && Sees(ctx, foe.mech, me.mech, kSeeWithin)) nearest = d;
+    }
+    if (nearest > kSeeWithin) return;
+    const uint32_t act = std::min<uint32_t>(R32(ai + 0x1B4), 7);
+    fc.seen++, fc.acts[act]++, fc.range += nearest, fc.near += nearest < 60;
+    if (moved < kStill) fc.still++, fc.still_acts[act]++;
+}
+
 void PickTargets(X86Context& ctx, const std::vector<uint32_t>& players) {
     const double now = Now();
     if (now < next_choice) return;
@@ -1283,12 +1408,15 @@ void PickTargets(X86Context& ctx, const std::vector<uint32_t>& players) {
         }
         if (now - mind.hurt > 4) W32(ai + 0xC8, best), W32(ai + 0xCC, best);  // 0: no foe it can reach or see, none favoured
         if (g.teams) HoldFire(ai, me, up, now);
+        FightLook(ctx, me, ai, up, now);
         Headway(ctx, me, ai, mind, anyone, reach, now);
     }
 }
 
 void Forget() {
     minds.clear();
+    fc = {};
+    fight_base.clear();
     nav = {};
     next_choice = 0;
     hops = 0;
@@ -1309,7 +1437,7 @@ void Frame(X86Context& ctx) {
             BlameReport("at the end");
             LOGI("bots: blasts: %d walks away from a wreck, %d clear in time, %d still within 60 at the blast; %d frames held for heat",
                  blasts.dodges, blasts.clear, blasts.close_at_blast, blasts.hot);
-            WatchEnd(), LOGI("bots: %d steps over a wedge, %d ways struck off, %d holds for a teammate", hops, strikes, held);
+            WatchEnd(), FightReport(""), LOGI("bots: %d steps over a wedge, %d ways struck off, %d holds for a teammate", hops, strikes, held);
         }
         LOGI("bots: the match is over");
         return;
