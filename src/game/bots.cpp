@@ -528,13 +528,13 @@ void Ways(X86Context& ctx) {
 //
 // Easy, Normal, Hard, Expert: shares of the 'Mech's own values (react in seconds)
 float kSkill[7][4] = {
-    {0.6f, 1.0f, 2.0f, 3.0f},     // aim: Base Accuracy (20 becomes 12, 20, 40, 60)
-    {0.5f, 0.75f, 2.0f, 3.5f},    // bonus: Per Shot Bonus
-    {3.5f, 1.6f, 0.8f, 0.5f},     // miss: Max Miss Radius (5 units becomes 17.5, 8, 4, 2.5: at 5 a miss still hits)
-    {0.5f, 1.0f, 2.5f, 5.0f},     // sure: Override Radius (20 units becomes 10, 20, 50, 100)
-    {0.7f, 1.0f, 1.25f, 1.4f},    // burst: Fire Time
-    {2.0f, 1.4f, 0.7f, 0.45f},    // pause: Fire Delay
-    {1.2f, 0.8f, 0.3f, 0.1f},     // react: seconds before the first shot at a new foe
+    {0.6f, 1.0f, 1.8f, 3.0f},     // aim: Base Accuracy (20 becomes 12, 20, 36, 60)
+    {0.5f, 0.75f, 1.6f, 3.5f},    // bonus: Per Shot Bonus
+    {3.5f, 1.6f, 0.9f, 0.5f},     // miss: Max Miss Radius (5 units becomes 17.5, 8, 4.5, 2.5: at 5 a miss still hits)
+    {0.5f, 1.0f, 2.0f, 5.0f},     // sure: Override Radius (20 units becomes 10, 20, 40, 100)
+    {0.7f, 1.0f, 1.2f, 1.4f},     // burst: Fire Time
+    {2.0f, 1.4f, 0.8f, 0.45f},    // pause: Fire Delay
+    {1.2f, 0.8f, 0.4f, 0.1f},     // react: seconds before the first shot at a new foe
 };
 enum { kAimRow, kBonusRow, kMissRow, kSureRow, kBurstRow, kPauseRow, kReactRow };
 constexpr double kFoughtWithin = 4;  // a foe fought this recently is no new foe
