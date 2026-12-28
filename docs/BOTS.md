@@ -60,6 +60,26 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   after a real hit, so a bot still turns on whoever shoots it.
 - **Team fire.** In the team types a bot holds its fire while a teammate is within 35 units of its target or in the
   line between them (the AI's may-fire check reads the pause and burst times at AI +0xE4/+0xE8/+0xEC).
+- **Own goals (self-kills and teammate kills).** The host's log names who hurt and killed whom ("bots: death",
+  "bots: own goal", "bots: untold hurt", counts once a minute in "bots: own goals so far"). Over 8 matches (7 bots,
+  Normal, Destruction, Team Destruction, LMS and Team LMS on six arenas) there were 6 self-kills and 6 teammate kills,
+  and 10 of the 12 were the blast of a 'Mech the killer had just destroyed. A destroyed 'Mech falls and about 2.2 s
+  later its reactor blows up, taking 1,000 to 3,000 hit points off every 'Mech within about 50 units. The game puts
+  that damage down to whoever made the kill (the dead 'Mech's +0x110, its killer's player number), so a bot that won
+  a fight up close (often 5 to 20 units) killed itself, and a teammate beside it became its teammate kill. Rounds
+  fired into teammates did little (13 hits, 999 hp in 8 matches, no kills), the bots' own splash 12 hits, 285 hp.
+  One bot burnt itself out with heat (past 75% of its most a 'Mech burns, put down to itself).
+  - For 3 s after any 'Mech goes down, each bot within 75 units of it walks to a place on its piece of the map of ways
+    at least 110 from the wreck, never towards it, and preferring one it need not turn far for (a 'Mech that has just
+    shot the wreck faces it, and turning right round takes about a second). This uses the AI's own "go to a place"
+    (mode 3: the place +0x150, its position +0x104), set again every frame because the AI's choice puts its own back
+    now and then; afterwards mode 4 gives the AI back its own choice.
+  - A bot holds its fire while its heat (+0x5A0, percent) is 70 or more.
+  - Measured on the same 8 matches: blast deaths (all, whoever was credited) 14 -> 7, own goals 12 -> 10 (self 6 -> 6,
+    teammates 6 -> 4), foe kills per 5 minutes 8.5 -> 8.7. A bot walks about 25 units a second once turned, so one
+    caught within 20 units of the wreck rarely gets out in time: about a quarter of the walks still end within 50.
+  - Tried and dropped: backing off when the target is within 40 units (to keep fights from ending point-blank). Over
+    5 matches it made own goals and teammate hits worse (10 own goals, teammate damage 3 times higher).
 - **Getting unstuck.** Bots use Grinder+'s two helps (a wider search for the nearest way, and turning back from a
   step a 'Mech cannot climb). A bot that makes no headway (40 units) while it is not fighting asks for its way again
   after 3 s; after 5 s the steps it was wedged on are struck off the map for every bot (the map learns the arena's

@@ -935,6 +935,298 @@ void HoldFire(uint32_t ai, const Body& me, const std::vector<Body>& up, double n
     held++;
 }
 
+// --- own goals (the host): who hurt and killed whom, to see why bots kill themselves and their teammates
+//
+// The game's AI is told of each hit on its 'Mech (0x1A45F0): the attacker's 'Mech id goes in AI +0xC8 (the one before
+// it to +0xCC) and the time in +0xD0. PickTargets writes +0xC8/+0xCC too, but never +0xD0, so a new +0xD0 means a real
+// hit and +0xC8 is then its attacker. A 'Mech that dies has its killer's player number in +0x110 (0x111109; -1 for
+// none), which 0xDDDC0 turns back into the player. For every hit a bot takes from itself or a teammate, and every
+// death, the log says where the shooter was, what it was shooting at, with what, and whether it saw it
+constexpr uint32_t kPlayerAt = 0xDDDC0;     // cdecl (player number, 0) -> the player
+constexpr uint32_t kWeaponGroup = 0xCC630;  // thiscall (loadout, 'Mech +0xBC; fire class, +0x104) -> group, its weapon +0x9C
+constexpr const char* kWeaponName[] = {"autocannon", "crossbow", "gauss", "javelin", "laser", "machine gun",
+                                       "PPC",        "pulse laser", "warhammer", "lava gun"};
+int WeaponOf(X86Context& ctx, uint32_t mech) {  // the weapon a 'Mech has chosen, -1 none
+    if (!Ok(mech, 0x8C8) || R32(mech) != kMechVt) return -1;
+    const uint32_t loadout = R32(mech + 0xBC), fire_class = R32(mech + 0x104);
+    if (!Ok(loadout, 0xAC) || fire_class > 3) return -1;
+    const uint32_t group = Call(ctx, kWeaponGroup, loadout, {fire_class});
+    const int k = Ok(group, 0xB4) ? int(R32(group + 0x9C)) : -1;
+    return k >= 0 && k < int(std::size(kWeaponName)) ? k : -1;
+}
+const char* WeaponName(int k) { return k >= 0 ? kWeaponName[k] : "none"; }
+struct Blamed {
+    uint32_t mech = 0;
+    int hp = 0;
+    float hit_at = 0;
+    bool dead = false;
+    double last_hit = -100;
+    int last_kind = -1;   // 0 itself, 1 a teammate, 2 a foe
+};
+struct Fall {
+    double t;
+    float at[3];
+    uint32_t id;
+};
+struct Blame {
+    std::unordered_map<uint32_t, Blamed> by_player;
+    std::vector<Fall> falls;      // deaths in the last few seconds
+    int hits[3] = {}, hurt[3] = {}, kills[4] = {};  // by kind: itself, a teammate, a foe (kills: and none)
+    int own_weapon[16] = {};      // hits and kills on itself or a teammate by the shooter's weapon (+1)
+    int untold = 0, untold_hp = 0, small_hp = 0;  // hp a bot lost with no hit told to its AI (small: under 50 at a time, burning)
+    int own_near = 0, own_blind = 0, own_line = 0, own_boom = 0, own_dead = 0;
+    double report = 0;
+} blame;
+const char* Kinds(int k) { return k == 0 ? "itself" : k == 1 ? "teammate" : k == 2 ? "foe" : "none"; }
+// what the shooter was doing: its target, how far, whether it saw it, its weapon, how far the victim was from the target
+// and from the line to it, and whether the victim was close to a 'Mech that had just died (its blast)
+std::string Shooter(X86Context& ctx, uint32_t shooter, uint32_t victim, bool own) {
+    char buf[320];
+    float s[3], v[3];
+    if (!Ok(shooter, 0x8C8) || R32(shooter) != kMechVt || !Place(shooter, s)) return "shooter gone";
+    const bool have_v = Ok(victim, 0xA8) && Place(victim, v);
+    const int weapon = WeaponOf(ctx, shooter);
+    const uint32_t ai = Down(shooter) ? 0 : Call(ctx, R32(R32(shooter) + 0xA8), shooter, {});
+    const uint32_t target = Ok(ai, 0x160) ? R32(ai + 0x88) : 0;
+    float t[3] = {};
+    const bool have_t = Ok(target, 0xA8) && R32(target) == kMechVt && Place(target, t);
+    const float st = have_t ? std::hypot(Apart(s, t), s[1] - t[1]) : -1;
+    const bool sees = have_t && Sees(ctx, target, shooter, std::max(st + 50, 100.0f));
+    const float firing = Ok(ai, 0x160) ? float(Now()) - kernel::G<float>(ai + 0xE4) : -1;
+    float vt = -1, off = -1, along = -1, sv = have_v ? std::hypot(Apart(s, v), s[1] - v[1]) : -1;
+    if (have_t && have_v) {
+        vt = std::hypot(Apart(v, t), v[1] - t[1]);
+        const float dx = t[0] - s[0], dz = t[2] - s[2], len = std::hypot(dx, dz);
+        if (len > 1) along = ((v[0] - s[0]) * dx + (v[2] - s[2]) * dz) / len, off = std::fabs((v[0] - s[0]) * dz - (v[2] - s[2]) * dx) / len;
+    }
+    float boom = -1;
+    double boom_age = -1;
+    if (have_v)
+        for (const Fall& f : blame.falls)
+            if (Now() - f.t < 3 && (boom < 0 || Apart(f.at, v) < boom)) boom = Apart(f.at, v), boom_age = Now() - f.t;
+    if (own) {
+        blame.own_weapon[weapon + 1]++;
+        if (have_t && st < 60) blame.own_near++;
+        if (have_t && !sees) blame.own_blind++;
+        if (vt >= 0 && vt < 40 && victim != shooter) blame.own_near++;
+        if (off >= 0 && off < 20 && along > 0 && along < st && victim != shooter) blame.own_line++;
+        if (boom >= 0 && boom < 60) blame.own_boom++;
+        if (Down(shooter)) blame.own_dead++;
+    }
+    std::snprintf(buf, sizeof buf,
+                  "shooter %u%s weapon %s, target %u at %.0f %s, last burst %.1f s ago; victim %.0f from shooter, %.0f from target, "
+                  "%.0f along / %.0f off the line; nearest death %.0f away %.1f s ago",
+                  R32(shooter + 0x28), Down(shooter) ? " (down)" : "", WeaponName(weapon), have_t ? R32(target + 0x28) : 0, st,
+                  sees ? "seen" : "not seen", firing, sv, vt, along, off, boom, boom_age);
+    return buf;
+}
+std::string BlastCounts();
+void BlameReport(const char* when) {
+    std::string w;
+    for (int k = 0; k < 11; k++)
+        if (blame.own_weapon[k]) w += std::string(" ") + WeaponName(k - 1) + " " + std::to_string(blame.own_weapon[k]);
+    LOGI("bots: own goals %s: hits on bots by itself %d (%d hp), a teammate %d (%d hp), a foe %d (%d hp); kills of itself %d, a teammate %d, "
+         "a foe %d, none %d; own goals: target within 60 or victim within 40 of it %d, not seen %d, in the line %d, near a death %d, "
+         "shooter down %d; hp lost with no hit told %d times (%d hp, %d of it under 50 at a time); weapons:%s; %s",
+         when, blame.hits[0], blame.hurt[0], blame.hits[1], blame.hurt[1], blame.hits[2], blame.hurt[2], blame.kills[0], blame.kills[1],
+         blame.kills[2], blame.kills[3], blame.own_near, blame.own_blind, blame.own_line, blame.own_boom, blame.own_dead, blame.untold, blame.untold_hp, blame.small_hp, w.c_str(), BlastCounts().c_str());
+}
+void Blames(X86Context& ctx, const std::vector<uint32_t>& players) {
+    const double now = Now();
+    if (now >= blame.report) {
+        if (blame.report > 0) BlameReport("so far");
+        blame.report = now + 60;
+    }
+    blame.falls.erase(std::remove_if(blame.falls.begin(), blame.falls.end(), [&](const Fall& f) { return now - f.t > 3 || now < f.t; }),
+                      blame.falls.end());
+    for (uint32_t p : players) {
+        const uint32_t m = Call(ctx, kMechOf, p, {});
+        if (!Ok(m, 0x8C8) || R32(m) != kMechVt || Spectator(m)) continue;
+        Blamed& b = blame.by_player[p];
+        const bool bot = std::find(g.words.begin(), g.words.end(), Word(p)) != g.words.end();
+        const uint32_t ai = bot && !(R32(m + 4) & 0x30000) ? Call(ctx, R32(R32(m) + 0xA8), m, {}) : 0;
+        const int hp = Health(m);
+        if (b.mech != m || (b.dead && !Down(m) && hp > 0)) {  // a new 'Mech (a respawn)
+            b = {};
+            b.mech = m, b.hp = hp;
+            if (Ok(ai, 0x160)) b.hit_at = kernel::G<float>(ai + 0xD0);
+            continue;
+        }
+        if (b.dead) continue;
+        const uint32_t side = R32(m + 0x90);
+        auto kind_of = [&](uint32_t other) { return other == m ? 0 : (Ok(other, 0x94) && R32(other + 0x90) == side) ? 1 : 2; };
+        if (Ok(ai, 0x160) && kernel::G<float>(ai + 0xD0) != b.hit_at) {
+            b.hit_at = kernel::G<float>(ai + 0xD0);
+            const uint32_t by = Find(R32(ai + 0xC8));
+            const int kind = by ? kind_of(by) : 2;
+            const int lost = std::max(0, b.hp - hp);
+            blame.hits[kind]++, blame.hurt[kind] += lost;
+            b.last_hit = now, b.last_kind = kind;
+            if (kind < 2)
+                LOG_FIRST(400, "bots: own goal: bot %04X ('Mech %u) hit by %s, -%d hp to %d; %s", Word(p), R32(m + 0x28), Kinds(kind), lost, hp,
+                          Shooter(ctx, by, m, true).c_str());
+        } else if (bot && hp < b.hp) {  // hurt with no hit told: say what was near
+            blame.untold++, blame.untold_hp += b.hp - hp;
+            if (b.hp - hp < 50) blame.small_hp += b.hp - hp;
+            float at[3], q[3], near_same = -1, near_other = -1;
+            if (b.hp - hp >= 50 && Place(m, at))  // the big ones (burning takes 2 at a time)
+                for (uint32_t o : players) {
+                    const uint32_t om = o == p ? 0 : Call(ctx, kMechOf, o, {});
+                    if (!Ok(om, 0x8C8) || R32(om) != kMechVt || Spectator(om) || !Place(om, q)) continue;
+                    float& n = R32(om + 0x90) == side ? near_same : near_other;
+                    if (n < 0 || Apart(at, q) < n) n = Apart(at, q);
+                }
+            if (b.hp - hp >= 50 || hp <= 0)
+                LOG_FIRST(400, "bots: untold hurt: bot %04X -%d hp to %d, heat %u%%, nearest same side %.0f, other %.0f; %s", Word(p), b.hp - hp, hp, R32(m + 0x5A0), near_same,
+                          near_other, Shooter(ctx, m, m, false).c_str());
+        }
+        b.hp = hp;
+        if (hp > 0 && !Down(m)) continue;
+        b.dead = true;
+        const int32_t k = int32_t(R32(m + 0x110));
+        const uint32_t kp = k >= 0 && k < 12 ? kernel::CallGuest(ctx, kPlayerAt, {uint32_t(k), 0}) : 0;
+        const uint32_t km = Ok(kp, 0x198) ? Call(ctx, kMechOf, kp, {}) : 0;
+        const int kind = !kp ? 3 : kp == p ? 0 : (g.teams && R32(kp + 0xD8) == R32(p + 0xD8)) ? 1 : 2;
+        const bool killer_bot = kp && std::find(g.words.begin(), g.words.end(), Word(kp)) != g.words.end();
+        blame.kills[kind]++;
+        float at[3] = {};
+        Place(m, at);
+        LOGI("bots: death: %s %04X ('Mech %u) killed by %s %04X (%s, player %d), last hit %.1f s ago by %s; %s", bot ? "bot" : "person", Word(p),
+             R32(m + 0x28), killer_bot ? "bot" : kp ? "person" : "nobody", kp ? Word(kp) : 0, Kinds(kind), k, now - b.last_hit,
+             Kinds(b.last_kind), km ? Shooter(ctx, km, m, kind < 2).c_str() : "");
+        blame.falls.push_back({now, {at[0], at[1], at[2]}, R32(m + 0x28)});
+    }
+}
+
+// --- blasts (the host): a bot walks away from a 'Mech that has just gone down
+//
+// A 'Mech that is destroyed falls, and about 2.2 s later its reactor blows up and hurts every 'Mech within about 50
+// units (1,000 to 3,000 hit points: enough to finish most). The game puts that damage down to whoever made the kill
+// (the dead 'Mech's +0x110), so the bot that made the kill up close died by its own hand, and a teammate fighting
+// beside it was its teammate kill: 10 of the 12 own goals in 8 test matches (docs/BOTS.md). So for 3 s after a
+// 'Mech goes down, every bot within kBlastNear of it is sent to a place on its piece of the map of ways farther off,
+// with the AI's own "go to a place" (mode 3: the place in +0x150, its position in +0x104, which the AI walks to; the
+// AI's own choice puts it back now and then, so it is set again every frame), and is given back its own choice (mode
+// 4, which asks the way again) once the blast is past
+constexpr double kBlastAfter = 3.0;     // the blast comes about 2.2 s after the 'Mech goes down
+constexpr float kBlastNear = 75;        // bots this close walk away
+constexpr float kBlastClear = 95;       // to a place at least this far from the wreck (the blast reaches about 50)
+constexpr float kBlastTurn = 90;        // a place behind it counts as this much farther
+// Heat: each shot adds to a 'Mech's heat (+0x59C, up to 1.2 times its most, +0x594); past 75% of its most (+0x5A0, the
+// percent) the 'Mech's setter (0xFABD0) gives it a rate of damage (+0x1C8) and it burns, a few hit points at a time,
+// which is put down to itself (one bot in the test matches burnt itself out firing its Gauss rifle). So a bot holds its
+// fire while its heat is at kHotAt percent or more, until it has cooled; the game's own AI does not look at the heat
+constexpr uint32_t kHotAt = 70;
+struct Wreck {
+    float at[3];
+    double t;
+};
+struct Dodging {
+    uint32_t mech = 0, node = 0;
+    double until = -100;
+    float to[3] = {};
+    float wreck[3] = {};
+    double wreck_t = 0;
+    bool told = false, clear = false;
+};
+struct Blasts {
+    std::unordered_map<uint32_t, bool> down;  // by 'Mech: down when last seen
+    std::vector<Wreck> wrecks;
+    std::unordered_map<uint16_t, Dodging> dodging;  // by bot
+    int dodges = 0, clear = 0, close_at_blast = 0, hot = 0;  // hot: frames a bot held its fire for its heat
+} blasts;
+std::string BlastCounts() {
+    char buf[160];
+    std::snprintf(buf, sizeof buf, "walks from a wreck %d (%d still within 60 at the blast), frames held for heat %d", blasts.dodges,
+                  blasts.close_at_blast, blasts.hot);
+    return buf;
+}
+// a place the bot's piece of the map reaches, at least `clear` from `from`, as near the bot as can be and never towards
+// `from` (the walk there must not pass nearer it than the bot is now), and one it need not turn far for: a 'Mech that
+// has just shot at `from` faces it, and turning its legs right round takes about a second (its legs' heading: frame
+// +0x74, degrees, as atan2(dx, dz)); -1 for none
+int AwayPlace(uint32_t m, const float* at, const float* from, float clear) {
+    const uint32_t frame = R32(m + 0xA0);
+    const float legs = Ok(frame, 0x78) ? Float(frame + 0x74) * 0.017453293f : 0;
+    const std::vector<char> reach = Reach(NearestWay(at));
+    int pick = -1;
+    float best = 1e30f;
+    const float wx = at[0] - from[0], wz = at[2] - from[2], len = std::hypot(wx, wz);
+    for (uint32_t i = 0; i < nav.ways.size(); i++) {
+        if (!reach.empty() && !reach[i]) continue;
+        const float p[3] = {nav.ways[i].x, nav.y[i], nav.ways[i].z};
+        const float from_it = Apart(p, from), from_me = Apart(p, at);
+        if (from_it < clear || from_me > 220 || from_me < 1 || std::fabs(p[1] - at[1]) > 40) continue;
+        if (len > 1 && ((p[0] - at[0]) * wx + (p[2] - at[2]) * wz) / (len * from_me) < 0.17f) continue;
+        const float turn = std::fabs(std::remainder(std::atan2(p[0] - at[0], p[2] - at[2]) - legs, 6.2831853f));  // 0 to pi
+        const float score = from_me + kBlastTurn * turn / 3.1415927f;
+        if (score < best) best = score, pick = int(i);
+    }
+    return pick;
+}
+void Dodge(X86Context& ctx, const std::vector<uint32_t>& players) {
+    const double now = Now();
+    blasts.wrecks.erase(std::remove_if(blasts.wrecks.begin(), blasts.wrecks.end(), [&](const Wreck& w) { return now - w.t > kBlastAfter || now < w.t; }),
+                        blasts.wrecks.end());
+    std::vector<std::pair<uint16_t, uint32_t>> bots;
+    for (uint32_t p : players) {
+        const uint32_t m = Call(ctx, kMechOf, p, {});
+        if (!Ok(m, 0x8C8) || R32(m) != kMechVt || Spectator(m)) continue;
+        const bool down = Down(m) || Health(m) <= 0;
+        auto [it, fresh] = blasts.down.try_emplace(m, down);
+        if (!fresh && down && !it->second) {
+            Wreck w{{}, now};
+            if (Place(m, w.at)) blasts.wrecks.push_back(w);
+        }
+        it->second = down;
+        if (!down && std::find(g.words.begin(), g.words.end(), Word(p)) != g.words.end() && !(R32(m + 4) & 0x30000)) bots.push_back({Word(p), m});
+    }
+    for (const auto& [word, m] : bots) {
+        const uint32_t ai = Call(ctx, R32(R32(m) + 0xA8), m, {});
+        if (!Ok(ai, 0x160)) continue;
+        float at[3];
+        if (!Place(m, at)) continue;
+        if (R32(m + 0x5A0) >= kHotAt) {  // too hot to fire (as HoldFire: the burst over, the pause not ended)
+            kernel::G<float>(ai + 0xE4) = 0;
+            kernel::G<float>(ai + 0xEC) = 0;
+            kernel::G<float>(ai + 0xE8) = std::max(kernel::G<float>(ai + 0xE8), float(now) + 0.3f);
+            blasts.hot++;
+        }
+        Dodging& d = blasts.dodging[word];
+        if (d.mech != m) d = {}, d.mech = m;
+        if (now < d.until) {
+            if (!d.told && now - d.wreck_t > 2.3) {
+                d.told = true;
+                blasts.close_at_blast += Apart(at, d.wreck) < 60;
+                LOG_FIRST(300, "bots: blast: bot %04X %.0f from the wreck at the blast", word, Apart(at, d.wreck));
+            }
+            if (!d.clear && Apart(at, d.wreck) > kBlastClear) d.clear = true, blasts.clear++;  // it stays there until the blast
+            for (uint32_t i = 0; i < 3; i++) kernel::G<float>(ai + 0x104 + 4 * i) = d.to[i];
+            W32(ai + 0x150, d.node), W32(ai + 0x100, 3);
+            continue;
+        }
+        if (d.until > -100) {  // the blast is past
+            d.until = -100;
+            W32(ai + 0x100, 4);
+        }
+        const Wreck* near = nullptr;
+        for (const Wreck& w : blasts.wrecks)
+            if (Apart(at, w.at) < kBlastNear && (!near || Apart(at, w.at) < Apart(at, near->at))) near = &w;
+        if (!near || nav.ways.empty()) continue;
+        const int pick = AwayPlace(m, at, near->at, kBlastClear + 15);
+        if (pick < 0) continue;
+        d.node = nav.ways[size_t(pick)].node;
+        d.to[0] = nav.ways[size_t(pick)].x, d.to[1] = nav.y[size_t(pick)], d.to[2] = nav.ways[size_t(pick)].z;
+        std::copy(near->at, near->at + 3, d.wreck);
+        d.until = near->t + kBlastAfter, d.wreck_t = near->t, d.told = false, d.clear = false;
+        blasts.dodges++;
+        for (uint32_t i = 0; i < 3; i++) kernel::G<float>(ai + 0x104 + 4 * i) = d.to[i];
+        W32(ai + 0x150, d.node), W32(ai + 0x100, 3);
+        LOG_FIRST(300, "bots: blast: bot %04X %.0f from a wreck %.1f s old walks to (%.0f, %.0f), %.0f from it", word, Apart(at, near->at),
+                  now - near->t, d.to[0], d.to[2], Apart(d.to, near->at));
+    }
+}
+
 void PickTargets(X86Context& ctx, const std::vector<uint32_t>& players) {
     const double now = Now();
     if (now < next_choice) return;
@@ -1003,6 +1295,8 @@ void Forget() {
     strikes = 0;
     picks = {};
     held = 0;
+    blame = {};
+    blasts = {};
 }
 
 void Frame(X86Context& ctx) {
@@ -1011,7 +1305,12 @@ void Frame(X86Context& ctx) {
     const std::vector<uint32_t> players = session && Db() ? Players() : std::vector<uint32_t>();
     if (players.empty()) {  // the level is over
         g.active = false;
-        if (g.host) WatchEnd(), LOGI("bots: %d steps over a wedge, %d ways struck off, %d holds for a teammate", hops, strikes, held);
+        if (g.host) {
+            BlameReport("at the end");
+            LOGI("bots: blasts: %d walks away from a wreck, %d clear in time, %d still within 60 at the blast; %d frames held for heat",
+                 blasts.dodges, blasts.clear, blasts.close_at_blast, blasts.hot);
+            WatchEnd(), LOGI("bots: %d steps over a wedge, %d ways struck off, %d holds for a teammate", hops, strikes, held);
+        }
         LOGI("bots: the match is over");
         return;
     }
@@ -1030,6 +1329,8 @@ void Frame(X86Context& ctx) {
     if (g.ways && ++g.frames % 64 == 0) Unstick(ctx, players);
     if (g.ways) PickTargets(ctx, players);
     if (g.ways) Look(ctx, players);
+    if (g.ways) Dodge(ctx, players);
+    if (g.ways) Blames(ctx, players);
     ctx.eax = regs[0], ctx.ecx = regs[1], ctx.edx = regs[2];
 }
 
