@@ -281,6 +281,7 @@ void FreeWays(X86Context& ctx) {
 
 void Forget();
 void SkillsMade();
+uint32_t TestMech(uint32_t mech);
 void Make(X86Context& ctx) {
     g = {};
     Forget();
@@ -366,7 +367,7 @@ void Make(X86Context& ctx) {
         W32(info + 0x04, 0xFFFFFFFFu);  // on no PC: a person leaving takes no bot with them
         W32(info + 0x08, uint32_t(slot));
         W32(info + 0x0C, 0);            // pad 0: its word is 1 | slot << 8
-        W32(info + 0x10, mechs[size_t(dice.Below(int(mechs.size())))]);
+        W32(info + 0x10, TestMech(mechs[size_t(dice.Below(int(mechs.size())))]));
         W32(info + 0x14, teams ? uint32_t(sides[size_t(i)]) : uint32_t(colour));  // the side, or the colour
         W32(info + 0x1C, uint32_t(people.size()) + uint32_t(i));                 // its place, which picks its nation
         kernel::CallGuest(ctx, kMakePlayer, {info, session});
@@ -527,13 +528,13 @@ void Ways(X86Context& ctx) {
 //
 // Easy, Normal, Hard, Expert: shares of the 'Mech's own values (react in seconds)
 float kSkill[7][4] = {
-    {0.5f, 1.0f, 2.0f, 3.0f},     // aim: Base Accuracy (20 becomes 10, 20, 40, 60)
-    {0.25f, 0.75f, 2.0f, 3.5f},   // bonus: Per Shot Bonus
-    {6.0f, 1.6f, 0.8f, 0.5f},     // miss: Max Miss Radius (5 units becomes 30, 8, 4, 2.5: at 5 a miss still hits)
-    {0.0f, 1.0f, 2.5f, 5.0f},     // sure: Override Radius (20 units becomes 0, 20, 50, 100)
-    {0.6f, 1.0f, 1.25f, 1.4f},    // burst: Fire Time
-    {2.4f, 1.4f, 0.7f, 0.45f},    // pause: Fire Delay
-    {1.5f, 0.8f, 0.3f, 0.1f},     // react: seconds before the first shot at a new foe
+    {0.6f, 1.0f, 2.0f, 3.0f},     // aim: Base Accuracy (20 becomes 12, 20, 40, 60)
+    {0.5f, 0.75f, 2.0f, 3.5f},    // bonus: Per Shot Bonus
+    {3.5f, 1.6f, 0.8f, 0.5f},     // miss: Max Miss Radius (5 units becomes 17.5, 8, 4, 2.5: at 5 a miss still hits)
+    {0.5f, 1.0f, 2.5f, 5.0f},     // sure: Override Radius (20 units becomes 10, 20, 50, 100)
+    {0.7f, 1.0f, 1.25f, 1.4f},    // burst: Fire Time
+    {2.0f, 1.4f, 0.7f, 0.45f},    // pause: Fire Delay
+    {1.2f, 0.8f, 0.3f, 0.1f},     // react: seconds before the first shot at a new foe
 };
 enum { kAimRow, kBonusRow, kMissRow, kSureRow, kBurstRow, kPauseRow, kReactRow };
 constexpr double kFoughtWithin = 4;  // a foe fought this recently is no new foe
@@ -572,6 +573,11 @@ void SkillsMade() {
         LOGI("bots: skill table from XBE_BOTS_TUNE");
     }
     if (each && *each) LOGI("bots: skills by bot from XBE_BOTS_SKILLS (%s)", each);
+}
+// Test only: XBE_BOTS_MECH puts every bot in this 'Mech (its template number), so a test compares skills, not 'Mechs
+uint32_t TestMech(uint32_t mech) {
+    const char* want = std::getenv("XBE_BOTS_MECH");
+    return want && *want ? uint32_t(std::strtoul(want, nullptr, 10)) : mech;
 }
 int SkillOf(uint16_t word) {
     const auto it = skill_of.find(word);
