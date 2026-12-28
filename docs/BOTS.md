@@ -73,7 +73,9 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   Six matches on Normal before and after (Colosseum, Frosty, Junkyard, River City; Destruction and Team Destruction):
   standing still with a foe in sight 36% -> 28% of the time ("stand and shoot" was 12% of it, 86% standing; now
   gone), HP lost 1411 -> 1269 per bot-minute, team and self kills 12 -> 7, watch stalls 2 -> 0; kills per 5 minutes
-  8.3 -> 7.9 (within the spread between matches). The host's log has the counts once a minute ("bots: fight").
+  8.3 -> 7.9 (within the spread between matches). By skill (two Destruction matches each, Colosseum and Frosty):
+  Easy stands 35% of the time as before and has the foe within 60 units 31% of it, Expert 29% and 13%, with a third
+  more jumps. The host's log has the counts once a minute ("bots: fight").
 - **Getting unstuck.** Bots use Grinder+'s two helps (a wider search for the nearest way, and turning back from a
   step a 'Mech cannot climb). A bot that makes no headway (40 units) while it is not fighting asks for its way again
   after 3 s; after 5 s the steps it was wedged on are struck off the map for every bot (the map learns the arena's
