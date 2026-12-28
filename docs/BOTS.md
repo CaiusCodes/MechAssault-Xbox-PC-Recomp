@@ -74,14 +74,20 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   it sees (that comes before). When the game or the unstick help puts it off the path, the path is asked again before
   the next update. It arrives within 40 units (or 30 of the map's place), gives up after 10 s without headway, and is
   then handed back in mode 4, so the AI asks its own way to its foe.
-- **Breaking off.** A bot under 30% of its hit points (Easy 20%, Expert 35%) that was just hit or has a foe near that
-  sees it walks to a place 150 to 550 units off, away from its foes (nearer none of them than it is now, not towards
-  them; Easy only minds the nearest), near a teammate in a team game, or to a goal another part gives
-  (`SetRetreatGoal`, for a repair). It fights again when safe (no hit for 3 s, no foe within 250 and none within 450
-  that sees it), cornered (a foe within 50, or no headway for 4 s), repaired, arrived, or after 10 s (Easy 6, Hard 12,
-  Expert 14). Not in the last two of a Last Man Standing type, nor (Normal and up) with a foe within 110 or against a
-  lone foe more hurt than itself; twice a life at most (Easy once), 12 s apart. The log counts them once a minute
-  ("bots: retreats so far").
+- **Breaking off.** A bot under 30% of its hit points (Easy 20%, Expert 35%) that was just hit or has a foe within 300
+  with a clear line to it walks away: to a repair it would take that no foe is nearer to (`bots_pickups.cpp`, through
+  `SetRetreatGoal`), else to a place 60 to 450 units off that none of the three nearest foes has a clear line to (the
+  game's sight test 0x124E40), not nearer any foe and not towards or past them, near a teammate in a team game (Easy
+  goes by distance from the nearest foe alone). It fights again when safe (no hit for 3 s, no foe within 250 and none
+  within 450 with a clear line to it), cornered (a foe within 50, or no headway for 4 s), repaired, arrived, or after
+  10 s (Easy 6, Hard 12, Expert 14). It does not break off (and stops breaking off) when the foe it fights is about as
+  hurt as itself (no more than 1.2 times its share) with no other foe in good shape within 250 (Easy: a lone foe more
+  hurt), in the last two of a Last Man Standing type, or with a foe within 110; twice a life at most (Easy once), 12 s
+  apart. The log counts them once a minute ("bots: retreats so far"); `XBE_BOTS_RETREAT=0` (tests) counts the bots
+  that would break off and lets them fight on. In 12 matches each way, hurt bots that broke off died within 10 s 17% of
+  the time (30% within 20 s), those that fought on 25% (43%).
+- **Going to a place without a foe.** The attack behaviour moves a 'Mech only while it has a foe (AI +0x88); on an
+  errand with none, the AI's own movement for the frame (0x1A56E0) is called from `MoveFrame`.
 
 - **The watch.**
  The host's log names any bot that makes no headway for more than 10 s while it is not fighting

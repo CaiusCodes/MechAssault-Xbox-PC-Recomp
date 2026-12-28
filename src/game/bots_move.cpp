@@ -23,6 +23,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <cstdlib>
 #include <cstring>
 #include <initializer_list>
 #include <unordered_map>
@@ -44,7 +45,8 @@ using kernel::W32;
 
 constexpr uint32_t kSession = 0x3B5770, kSessionVt = 0x337100;  // the network session: game type at +0x354
 constexpr uint32_t kMechOf = 0xDDED0, kMechVt = 0x31FCA0;       // thiscall (player) -> its 'Mech
-constexpr uint32_t kSees = 0x124610;                            // cdecl (entity, 'Mech, range, 0) -> in sight within range
+constexpr uint32_t kClear = 0x124E40;  // cdecl (from, to, entity, another, 3) -> nothing in the line between (both let through)
+constexpr uint32_t kMoveOn = 0x1A56E0;  // thiscall (AI; 1, 0, 0): its movement for this frame, by its mode
 constexpr uint32_t kMapOf = 0x142E60;                           // thiscall (ways object; 0 'Mechs, 1 the other) -> a map
 constexpr uint32_t kFindPath = 0x239400;                        // thiscall (path; from place, to place, radius) -> found
 constexpr uint32_t kSetMode = 0x1A55F0;                         // thiscall (AI; mode, 3)
@@ -80,8 +82,20 @@ uint32_t Ai(X86Context& ctx, uint32_t mech) {
     const uint32_t ai = Call(ctx, R32(R32(mech) + 0xA8), mech, {});
     return Ok(ai, 0x160) ? ai : 0;
 }
-bool Sees(X86Context& ctx, uint32_t foe, uint32_t mech, float range) {
-    return (kernel::CallGuest(ctx, kSees, {foe, mech, Bits(range), 0}) & 0xFF) != 0;
+// The line between two places is clear (the game's own sight test, as the attack behaviour asks it from a 'Mech's eye at
+// 8 units over its feet to its foe): `a` and `b` 12 units up, the two entities let through
+constexpr float kEye = 12;
+int rays = 0;
+bool Clear(X86Context& ctx, const float* a, const float* b, uint32_t ent, uint32_t other) {
+    const uint32_t esp = ctx.esp;
+    ctx.esp -= 0x40;
+    const uint32_t pa = ctx.esp + 0x10, pb = ctx.esp + 0x20;
+    for (uint32_t i = 0; i < 3; i++)
+        kernel::G<float>(pa + 4 * i) = a[i] + (i == 1 ? kEye : 0), kernel::G<float>(pb + 4 * i) = b[i] + (i == 1 ? kEye : 0);
+    const bool r = (kernel::CallGuest(ctx, kClear, {pa, pb, ent, other, 3}) & 0xFF) != 0;
+    ctx.esp = esp;
+    rays++;
+    return r;
 }
 // hit points and the most a 'Mech has (its damage object: +4 the most, +8 now)
 float Share(uint32_t mech) {
@@ -134,7 +148,7 @@ struct Errand {
 };
 std::unordered_map<uint32_t, Errand> errands;  // by 'Mech id
 struct MoveCounts {
-    int begun = 0, arrived = 0, failed = 0, asked = 0, held = 0;
+    int begun = 0, arrived = 0, failed = 0, asked = 0, held = 0, lone = 0;
 } mc;
 
 // the path to the errand's place, and mode 1 to follow it; false when there is none
@@ -217,21 +231,29 @@ void Errands(X86Context& ctx, const std::vector<Body>& up, double now) {
                 Release(ctx, me->mech);
             }
         }
+        // With no foe (AI +0x88 0) the attack behaviour returns before it moves the 'Mech at all, so nothing walks the
+        // path: its movement for the frame is called here, as that behaviour's walk-the-ways state calls it
+        if (!e.failed && !R32(ai + 0x88) && R32(ai + 0x100) == 1) {
+            Call(ctx, kMoveOn, ai, {1, 0, 0});
+            mc.lone++;
+        }
         ++it;
     }
 }
 
 // --- breaking off
 //
-// Every half second a bot under its share of hit points (kRetreatAt) that was just hit, or has a foe near that sees it,
-// picks a place to go: the goal given (SetRetreatGoal), or a place on its piece of the map of ways 150 to 550 units
-// off, away from its foes (nearer none of them than it is now, and not past them), the farther from the nearest the
-// better, near a teammate in a team game. Easy only looks at the nearest foe. It goes there by MoveTo, shooting back
-// at whom it sees, and fights again when it is safe (no hit for 3 s, no foe within 250 and none within 450 that sees
-// it), cornered (a foe within 50, or no headway for 4 s), back to health (a repair), arrived, or after kRetreatFor. Not
+// Every half second a bot under its share of hit points (kRetreatAt) that was just hit, or has a foe within 300 with a
+// clear line to it, picks a place to go: a repair it would take that no foe is nearer to (the goal given by
+// SetRetreatGoal: bots_pickups.cpp), else a place on its piece of the map of ways 60 to 450 units off, not nearer any
+// foe, not towards or past them, near a teammate in a team game, and of the best 24 one the three nearest foes have no
+// clear line to (the game's own sight test, 0x124E40; 0x124610, which bots.cpp calls Sees, measures distance only).
+// Easy goes by distance from the nearest foe alone. It goes there by MoveTo, shooting back at whom it sees, and fights
+// again when it is safe (no hit for 3 s, no foe within 250 and none within 450 with a clear line to it), cornered (a
+// foe within 50, or no headway for 4 s), its foe is as hurt (FightOn), repaired, arrived, or after kRetreatFor. Not
 // when it is the last two in a Last Man Standing type, nor (Normal and up) with a foe on top of it (within 110: turning
-// its back only takes the shots there) or against a lone foe more hurt than itself; at most kPerLife times a life, and
-// kCoolDown between.
+// its back only takes the shots there) or a foe it fights about as hurt as itself (FightOn); at most kPerLife times a
+// life, and kCoolDown between. XBE_BOTS_RETREAT=0 (tests) counts the bots that would break off and lets them fight on.
 
 constexpr float kRetreatAt[4] = {0.20f, 0.30f, 0.30f, 0.35f};  // share of hit points, by skill
 constexpr double kRetreatFor[4] = {6, 10, 12, 14};              // seconds at most
@@ -239,7 +261,8 @@ constexpr int kPerLife[4] = {1, 2, 2, 2};
 constexpr double kCoolDown = 12;
 constexpr float kThreatNear = 300, kThreatsWithin = 700, kSafeFar = 450, kSafeNear = 250, kCornered = 50, kTooClose = 110;
 constexpr double kStuckFor = 4;  // no headway (20 units) for this long, 3 s after it began: cornered
-constexpr float kRunMin = 150, kRunMax = 550, kGain = 80;
+constexpr float kRunMin = 150, kRunMinHide = 60, kRunMax = 450;
+constexpr size_t kLookAt = 24;  // places whose line of sight to the nearest 3 foes is tried
 
 RetreatGoal g_goal = nullptr;
 
@@ -254,26 +277,41 @@ struct Flight {
     double since = 0;
     float burst = 0;
     bool after = false;  // ended this life: a death soon after counts
+    double trig = -100;  // when it last met the rule to break off
+    uint32_t low = 0;    // a foe about as hurt as itself it fights on against (FightOn), and since when
+    double low_since = -100;
 };
 std::unordered_map<uint32_t, Flight> flights;  // by 'Mech id
 struct FlightCounts {
     int begun = 0, safe = 0, arrived = 0, cornered = 0, timeout = 0, noway = 0, healed = 0, duel = 0;
-    int died = 0, died_after = 0, shots = 0, no_place = 0;
+    int died = 0, died_after = 0, shots = 0, no_place = 0, hidden = 0, to_repair = 0;
+    int trig = 0, d10 = 0, d20 = 0;
+    int fought = 0, fight_on = 0, won = 0, lost = 0, neither = 0;  // kept fighting a foe as hurt; that foe went down first, it did, neither in 20 s  // a bot hurt and pressed enough to break off (retreating or not), and dying within 10, 20 s
     double secs = 0;
     double report = 0;
 } fc;
 double next_think = 0;
+
+bool RetreatOn() {  // XBE_BOTS_RETREAT=0 (tests): the rule is counted, no bot breaks off
+    static const bool on = [] {
+        const char* v = std::getenv("XBE_BOTS_RETREAT");
+        return !(v && v[0] == '0');
+    }();
+    return on;
+}
 
 bool LastMan() {
     const uint32_t t = GameType();
     return t == 9 || t == 1;
 }
 
-bool Choose(const Body& me, const std::vector<const Body*>& foes, const std::vector<const Body*>& mates, bool wise, float* out) {
+bool Choose(X86Context& ctx, const Body& me, const std::vector<const Body*>& foes, const std::vector<const Body*>& mates, bool wise,
+            float* out, bool& hidden) {
+    hidden = false;
     if (foes.empty()) return false;
-    const Body* near = foes[0];
-    for (const Body* f : foes)
-        if (Apart(f->at, me.at) < Apart(near->at, me.at)) near = f;
+    std::vector<const Body*> by_near(foes);
+    std::sort(by_near.begin(), by_near.end(), [&](const Body* x, const Body* y) { return Apart(x->at, me.at) < Apart(y->at, me.at); });
+    const Body* near = by_near[0];
     // where the foes are, the nearer weighing more
     float c[2] = {0, 0}, wsum = 0;
     for (const Body* f : foes) {
@@ -282,35 +320,75 @@ bool Choose(const Body& me, const std::vector<const Body*>& foes, const std::vec
     }
     c[0] /= wsum, c[1] /= wsum;
     const float to_c[2] = {c[0] - me.at[0], c[1] - me.at[2]};
-    float now_near = 1e9f;
-    for (const Body* f : foes) now_near = std::min(now_near, Apart(f->at, me.at));
+    const float now_near = Apart(near->at, me.at);
     const std::vector<WayPlace> ways = WaysReached(me.at);
-    float best = -1e30f;
-    bool found = false;
+    struct Cand {
+        const WayPlace* w;
+        float score;
+    };
+    std::vector<Cand> cands;
     for (const WayPlace& w : ways) {
         const float d = Apart(w.at, me.at);
-        if (d < kRunMin || d > kRunMax) continue;
+        if (d < (wise ? kRunMinHide : kRunMin) || d > kRunMax) continue;
         float score;
         if (!wise) {
             const float dn = Apart(w.at, near->at);
-            if (dn < Apart(me.at, near->at) + 60) continue;
+            if (dn < now_near + 60) continue;
             score = dn - 0.2f * d;
         } else {
             float nearest = 1e9f;
             for (const Body* f : foes) nearest = std::min(nearest, Apart(w.at, f->at));
-            if (nearest < now_near + kGain) continue;
+            if (nearest < std::min(now_near + 30, 250.0f)) continue;  // not nearer to any of them (unless far from all)
             const float dx = w.at[0] - me.at[0], dz = w.at[2] - me.at[2];
-            if (dx * to_c[0] + dz * to_c[1] > 0) continue;  // not towards them (past them, or through them)
-            score = std::min(nearest, 900.0f) - 0.3f * d;
+            if (dx * to_c[0] + dz * to_c[1] > 0) continue;  // not towards them, nor past them
+            score = std::min(nearest, 600.0f) - 0.6f * d;  // near and out of the way first: the line of sight decides below
             for (const Body* m : mates)
                 if (Apart(m->at, w.at) < 200) {
                     score += 120;
                     break;
                 }
         }
-        if (score > best) best = score, found = true, std::copy(w.at, w.at + 3, out);
+        cands.push_back({&w, score});
     }
-    return found;
+    if (cands.empty()) return false;
+    std::sort(cands.begin(), cands.end(), [](const Cand& x, const Cand& y) { return x.score > y.score; });
+    const Cand* best = &cands[0];
+    if (wise) {  // of the best few, one the nearest foes cannot see: behind a wall, a building, a bank
+        float top = -1e30f;
+        const size_t look = std::min<size_t>(cands.size(), kLookAt), against = std::min<size_t>(by_near.size(), 3);
+        for (size_t i = 0; i < look; i++) {
+            int seen = 0;
+            for (size_t k = 0; k < against; k++) seen += Clear(ctx, by_near[k]->at, cands[i].w->at, by_near[k]->mech, me.mech);
+            const float score = cands[i].score + (seen == 0 ? 400.0f : 150.0f * float(int(against) - seen) / float(against));
+            if (score > top) top = score, best = &cands[i], hidden = seen == 0;
+        }
+    }
+    std::copy(best->w->at, best->w->at + 3, out);
+    return true;
+}
+
+// The foe it is fighting (its target, AI +0x88, or the nearest within 250) is about as hurt as itself (hit points no
+// more than kAsHurt times its own share) and no other foe in good shape is within kSecondFoe: it fights on, as a
+// person would to finish it. Normal and up; Easy only for a lone foe more hurt than itself
+constexpr float kAsHurt = 1.2f, kSecondFoe = 250;
+constexpr double kDuelFor = 20;
+const Body* FightOn(const Body& me, uint32_t ai, const std::vector<const Body*>& foes, float share, int skill) {
+    const uint32_t target = R32(ai + 0x88);
+    const Body *low = nullptr, *nearest = nullptr;
+    for (const Body* b : foes) {
+        if (b->mech == target && Apart(b->at, me.at) < 450) low = b;
+        if (!nearest || Apart(b->at, me.at) < Apart(nearest->at, me.at)) nearest = b;
+    }
+    if (skill < 1) {
+        int close = 0;
+        for (const Body* b : foes) close += Apart(b->at, me.at) < 400;
+        return close == 1 && nearest && Apart(nearest->at, me.at) < 400 && Share(nearest->mech) + 0.05f < share ? nearest : nullptr;
+    }
+    if (!low || Share(low->mech) > kAsHurt * share + 0.02f) low = nearest && Apart(nearest->at, me.at) < kSecondFoe ? nearest : nullptr;
+    if (!low || Share(low->mech) > kAsHurt * share + 0.02f) return nullptr;
+    for (const Body* b : foes)
+        if (b != low && Apart(b->at, me.at) < kSecondFoe && Share(b->mech) > kAsHurt * share + 0.02f) return nullptr;
+    return low;
 }
 
 void End(X86Context& ctx, uint32_t mech, Flight& f, int& count, const char* why, double now) {
@@ -351,15 +429,21 @@ void Think(X86Context& ctx, const std::vector<Body>& up, double now) {
         int foes_up = 0;
         for (const Body& b : up) foes_up += b.mech != me.mech && R32(b.mech + 0x90) != side;
         const float dn = near ? Apart(near->at, me.at) : 1e9f;
+        if (f.low) {  // the foe it fought on against: down first (won), or 20 s without either
+            bool there = false;
+            for (const Body& b : up) there = there || Id(b.mech) == f.low;
+            if (!there) fc.won++, f.low = 0;
+            else if (now - f.low_since > kDuelFor) fc.neither++, f.low = 0;
+        }
 
         if (f.on) {
             const float burst = Float(ai + 0xE4);
             if (burst != f.burst) fc.shots++, f.burst = burst;
             if (Apart(me.at, f.at) > 20) std::copy(me.at, me.at + 3, f.at), f.since = now;
-            bool seen = false;  // a foe within kSafeFar that sees it
+            bool seen = false;  // a foe within kSafeFar with a clear line to it
             if (now - f.hurt > 3 && dn > kSafeNear)
                 for (const Body* b : foes)
-                    if (!seen && Apart(b->at, me.at) < kSafeFar) seen = Sees(ctx, b->mech, me.mech, kSafeFar);
+                    if (!seen && Apart(b->at, me.at) < kSafeFar) seen = Clear(ctx, b->at, me.at, b->mech, me.mech);
             if (Arrived(me.mech)) {
                 if (now - f.hurt > 2 && dn > 250) End(ctx, me.mech, f, fc.safe, "arrived, safe", now);
                 else End(ctx, me.mech, f, fc.arrived, "arrived, still pressed", now);
@@ -371,6 +455,9 @@ void Think(X86Context& ctx, const std::vector<Body>& up, double now) {
                 End(ctx, me.mech, f, fc.cornered, "cornered", now);
             } else if (share > kRetreatAt[s] + 0.2f) {
                 End(ctx, me.mech, f, fc.healed, "repaired", now);
+            } else if (const Body* low = FightOn(me, ai, foes, share, s); low && Apart(low->at, me.at) < 300) {
+                End(ctx, me.mech, f, fc.fought, "its foe is as hurt: fights on", now);
+                if (!f.low) fc.fight_on++, f.low = Id(low->mech), f.low_since = now;
             } else if (last_man && foes_up <= 1) {
                 End(ctx, me.mech, f, fc.duel, "the last two", now);
             } else if (now > f.until) {
@@ -380,19 +467,24 @@ void Think(X86Context& ctx, const std::vector<Body>& up, double now) {
         }
         if (f.after && now - f.ended > 10) f.after = false;
         if (share >= kRetreatAt[s] || share <= 0 || now < f.cool || f.used >= kPerLife[s] || !near) continue;
-        const bool pressed = now - f.hurt < 3 || (dn < kThreatNear && Sees(ctx, near->mech, me.mech, kThreatNear));
+        const bool pressed = now - f.hurt < 3 || (dn < kThreatNear && Clear(ctx, near->at, me.at, near->mech, me.mech));
         if (!pressed || foes.empty()) continue;
         if (s >= 1 && dn < kTooClose) continue;  // on top of it: turning its back only takes the shots there
 
         if (last_man && foes_up <= 1) continue;  // the last two: getting away decides nothing
-        if (s >= 1) {  // a lone foe worse off than itself: finish it
-            int close = 0;
-            for (const Body* b : foes) close += Apart(b->at, me.at) < 400;
-            if (close == 1 && dn < 400 && Share(near->mech) + 0.05f < share) continue;
+        if (const Body* low = FightOn(me, ai, foes, share, s)) {  // its foe is as hurt: finish it
+            if (!f.low) fc.fight_on++, f.low = Id(low->mech), f.low_since = now;
+            continue;
+        }
+        fc.trig++;
+        f.trig = now;
+        if (!RetreatOn()) {  // the control (XBE_BOTS_RETREAT=0): counted as if it had broken off, and fights on
+            f.cool = now + kCoolDown, f.used++;
+            continue;
         }
         float goal[3];
-        bool has = g_goal && g_goal(ctx, me.mech, me.at, goal);
-        if (!has) has = Choose(me, foes, mates, s >= 1, goal);
+        bool hidden = false, repair = g_goal && g_goal(ctx, me.mech, me.at, goal), has = repair;
+        if (!has) has = Choose(ctx, me, foes, mates, s >= 1, goal, hidden);
         if (!has) {
             fc.no_place++;
             f.cool = now + 3;  // cornered already: look again in a while
@@ -412,18 +504,23 @@ void Think(X86Context& ctx, const std::vector<Body>& up, double now) {
         f.since = now;
         f.burst = Float(ai + 0xE4);
         fc.begun++;
-        LOG_FIRST(300, "bots: retreat: 'Mech %u at %.0f%% with %zu foes near (nearest %.0f) goes from (%.0f, %.0f) to (%.0f, %.0f)", Id(me.mech),
-                  share * 100, foes.size(), dn, me.at[0], me.at[2], goal[0], goal[2]);
+        fc.hidden += hidden;
+        fc.to_repair += repair;
+        LOG_FIRST(300, "bots: retreat: 'Mech %u at %.0f%% with %zu foes near (nearest %.0f) goes from (%.0f, %.0f) to (%.0f, %.0f)%s", Id(me.mech),
+                  share * 100, foes.size(), dn, me.at[0], me.at[2], goal[0], goal[2], repair ? ", a repair" : hidden ? ", out of their sight" : "");
     }
 }
 
 void Report(const char* when) {
-    LOGI("bots: retreats %s: %d begun (%d times no place or way to go); ended %d safe, %d arrived still pressed, %d cornered, %d out of time, %d no "
-         "way, %d repaired, %d last two; %d died retreating, %d within 10 s after; %.1f s each, %d bursts fired retreating; moves %d, "
-         "%d arrived, %d given up, %d paths asked, %d steps held",
-         when, fc.begun, fc.no_place, fc.safe, fc.arrived, fc.cornered, fc.timeout, fc.noway, fc.healed, fc.duel, fc.died, fc.died_after,
-         fc.secs / std::max(1, fc.safe + fc.arrived + fc.cornered + fc.timeout + fc.noway + fc.healed + fc.duel + fc.died), fc.shots,
- mc.begun, mc.arrived, mc.failed, mc.asked, mc.held);
+    LOGI("bots: retreats %s: %d hurt and pressed (%s), %d of them dead within 10 s, %d within 20 s; %d begun (%d to a repair, %d out of "
+         "sight, %d times no place or way to go); ended %d safe, %d arrived still pressed, %d cornered, %d out of time, %d no way, %d "
+         "repaired, %d last two, %d foe as hurt; %d died retreating, %d within 10 s after; %.1f s each, %d bursts fired retreating; %d sight lines; moves "
+         "%d, %d arrived, %d given up, %d paths asked, %d steps held, %d frames walked with no foe; fought on against a foe as hurt %d "
+         "times: that foe down first %d, the bot first %d, neither in 20 s %d",
+         when, fc.trig, RetreatOn() ? "retreat on" : "retreat off", fc.d10, fc.d20, fc.begun, fc.to_repair, fc.hidden, fc.no_place, fc.safe,
+         fc.arrived, fc.cornered, fc.timeout, fc.noway, fc.healed, fc.duel, fc.fought, fc.died, fc.died_after,
+         fc.secs / std::max(1, fc.safe + fc.arrived + fc.cornered + fc.timeout + fc.noway + fc.healed + fc.duel + fc.fought + fc.died), fc.shots, rays,
+         mc.begun, mc.arrived, mc.failed, mc.asked, mc.held, mc.lone, fc.fight_on, fc.won, fc.lost, fc.neither);
 }
 
 }  // namespace
@@ -480,6 +577,9 @@ void MoveFrame(X86Context& ctx, const std::vector<uint32_t>& players) {
             ++it;
             continue;
         }
+        if (it->second.low) fc.lost++;
+        if (now - it->second.trig <= 10) fc.d10++;
+        if (now - it->second.trig <= 20) fc.d20++;
         if (it->second.on) fc.died++, fc.secs += now - it->second.began;
         else if (it->second.after && now - it->second.ended <= 10) fc.died_after++;
         if (it->second.on) LOG_FIRST(300, "bots: retreat: 'Mech %u died retreating after %.1f s", it->first, now - it->second.began);
@@ -513,6 +613,7 @@ void MoveForget() {
     flights.clear();
     mc = {};
     fc = {};
+    rays = 0;
     next_think = 0;
 }
 
