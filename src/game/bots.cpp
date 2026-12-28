@@ -42,6 +42,7 @@
 #include "core/log.h"
 #include "cpu/x86_context.h"
 #include "game/bots.h"
+#include "game/bots_move.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -1003,6 +1004,7 @@ void Forget() {
     strikes = 0;
     picks = {};
     held = 0;
+    MoveForget();
 }
 
 void Frame(X86Context& ctx) {
@@ -1011,7 +1013,7 @@ void Frame(X86Context& ctx) {
     const std::vector<uint32_t> players = session && Db() ? Players() : std::vector<uint32_t>();
     if (players.empty()) {  // the level is over
         g.active = false;
-        if (g.host) WatchEnd(), LOGI("bots: %d steps over a wedge, %d ways struck off, %d holds for a teammate", hops, strikes, held);
+        if (g.host) WatchEnd(), MoveEnd(), LOGI("bots: %d steps over a wedge, %d ways struck off, %d holds for a teammate", hops, strikes, held);
         LOGI("bots: the match is over");
         return;
     }
@@ -1029,6 +1031,7 @@ void Frame(X86Context& ctx) {
         }
     if (g.ways && ++g.frames % 64 == 0) Unstick(ctx, players);
     if (g.ways) PickTargets(ctx, players);
+    if (g.ways) MoveFrame(ctx, players);  // errands and retreats (bots_move.cpp), after the targets and the unstick help
     if (g.ways) Look(ctx, players);
     ctx.eax = regs[0], ctx.ecx = regs[1], ctx.edx = regs[2];
 }
@@ -1036,6 +1039,18 @@ void Frame(X86Context& ctx) {
 }  // namespace
 
 bool Active() { return g.active; }
+int Skill() { return g.o.skill; }
+// every place on the piece of the map of ways `from` is on, for bots_move.cpp
+std::vector<WayPlace> WaysReached(const float from[3]) {
+    std::vector<WayPlace> out;
+    if (!g.active || !g.host) return out;
+    ReadNav(Now());
+    if (nav.ways.empty()) return out;
+    const std::vector<char> seen = Reach(NearestWay(from));
+    for (uint32_t i = 0; i < nav.ways.size(); i++)
+        if (seen[i]) out.push_back({nav.ways[i].node, {nav.ways[i].x, nav.y[i], nav.ways[i].z}});
+    return out;
+}
 bool Drives(uint32_t obj) {
     return g.active && g.host && Ok(obj, 0x2C) && R32(obj) == kMechVt && g.base.count(R32(obj + 0x28)) != 0;
 }
@@ -1092,4 +1107,13 @@ void MechAssaultBotsSides(X86Context& ctx, uint8_t*) {
 }
 
 // an AI 'Mech's step asks the no-go bitmap (0x1A19BC): in an arena whose map was made without it, a bot steps anywhere
-bool MechAssaultBotsStep(X86Context&, uint8_t*) { return g.active && g.open; }
+// A bot on an errand (bots_move.cpp) gets "no good" from the attack behaviour's check: it keeps walking its path (the
+// check then falls through to "test esi, eax", which with both 1 returns 0)
+bool MechAssaultBotsStep(X86Context& ctx, uint8_t*) {
+    if (g.active && g.host && MoveHoldsStep(ctx)) {
+        ctx.esi = 1, ctx.eax = 1;
+        return false;
+    }
+    return g.active && g.open;
+}
+

@@ -66,7 +66,25 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   tight spots) and it leaves its target be for 25 s; after 7 s it steps to a place on the map a little way on. A bot
   that has got nowhere for 40 s with nobody within 250 units is still put at the start place farthest from every
   'Mech.
-- **The watch.** The host's log names any bot that makes no headway for more than 10 s while it is not fighting
+- **Going to a place** (`src/game/bots_move.cpp`, `bots_move.h`: `MoveTo`, `Moving`, `Arrived`, `StopMove`). The bot
+  walks a path the game's own pathfinder (0x239400 on AI +0x120) finds from the place on the map of ways nearest it to
+  the place nearest the goal, in the AI's path mode (AI +0x100 = 1, through 0x1A55F0). While the errand lasts, the step
+  check the attack behaviour asks (0x1A1960 from 0x1B6AA1, the existing hook 0x1A19BC) says "no good", so the behaviour
+  keeps to its "walk the map of ways" state and walks our path instead of closing in, but still aims and fires at a foe
+  it sees (that comes before). When the game or the unstick help puts it off the path, the path is asked again before
+  the next update. It arrives within 40 units (or 30 of the map's place), gives up after 10 s without headway, and is
+  then handed back in mode 4, so the AI asks its own way to its foe.
+- **Breaking off.** A bot under 30% of its hit points (Easy 20%, Expert 35%) that was just hit or has a foe near that
+  sees it walks to a place 150 to 550 units off, away from its foes (nearer none of them than it is now, not towards
+  them; Easy only minds the nearest), near a teammate in a team game, or to a goal another part gives
+  (`SetRetreatGoal`, for a repair). It fights again when safe (no hit for 3 s, no foe within 250 and none within 450
+  that sees it), cornered (a foe within 50, or no headway for 4 s), repaired, arrived, or after 10 s (Easy 6, Hard 12,
+  Expert 14). Not in the last two of a Last Man Standing type, nor (Normal and up) with a foe within 110 or against a
+  lone foe more hurt than itself; twice a life at most (Easy once), 12 s apart. The log counts them once a minute
+  ("bots: retreats so far").
+
+- **The watch.**
+ The host's log names any bot that makes no headway for more than 10 s while it is not fighting
   ("bots: watch"), with the counts once a minute.
 - **Only our bots.** Every hook and frame step returns at once when the match has no bots, and the AI changes act
   only on a 'Mech the host drives as a bot (`bots::Drives`): the campaign, Grinder, Grinder+ and matches without
@@ -78,5 +96,4 @@ Code: `src/game/bots.cpp` (the match), `src/game/bots_menu.cpp` (New Game), `src
   need rules of its own (where to go, what to carry or hold, when), beyond walking to the nearest enemy. The AI 'MECHS
   row does not appear for them.
 - Staging lists only people; the bots first show in the match.
-- Bots do not retreat or look for salvage (the AI has no way to send a 'Mech to a pick-up without new movement
-  code); they walk to the nearest foe they can reach and shoot.
+- Bots do not look for salvage yet (a pick-up can now be reached with `MoveTo`, see above; choosing one is another part).
