@@ -11,14 +11,21 @@
 // goes back to the Multiplayer menu. The profile is remembered beside the settings (lan_profile.txt), whenever the
 // profile screen sends player 1 alone on pad 0 to the games list.
 //
-// The games list (MAMenuNetLanList): each game's ping after its players ("2/8  12 ms", the time from this PC's search
-// to the host's answer: xdk/lan_ping.h); X searches again at once, the list cleared first (the game searches once a
+// The games list (MAMenuNetLanList): Game, Map, Mode, Players, Ping (MechAssaultGamesListBuilt; the ping is the time
+// from this PC's search to the host's answer: xdk/lan_ping.h), best ping first, full games greyed; X searches again at once, the list cleared first (the game searches once a
 // second by itself and drops a game not heard from for 2 seconds); a plainer line while no game is found.
 // Staging (MAMenuNetLanLobby): its free line shows how many players are in ("3 / 8 players"), and on the host's own
 // screen that it is the host; each other PC's players show their ping in the last column ("12 ms"), the game's own
 // measure (StagingPings). Each is a [[hook]] in config/mechassault.toml or runs from one in online_menu.cpp.
+//
+// 2026-12-28 (j: "Green when ping is good yellow when medium and red when bad"): both lists draw a ping in green up to
+// 80 ms, yellow up to 150 ms and red above (MechAssaultListCell, the list's cell drawing). Where the ping shares its
+// cell (the games list's "1/6", a team's name in Staging) the rest keeps the list's colour and the ping sits at the
+// cell's right edge. And the profile screen shows Player 2's box only when a second controller is connected (or player
+// 2 already joined): one person on LAN / Virtual LAN sees one box (ProfileOnePlayer).
 #include <cstdint>
 #include <cstdio>
+#include <cstring>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -73,6 +80,15 @@ constexpr uint32_t kNetPeerPings = 0x2C8;                // 64 round trips: ms (
 constexpr uint32_t kBackWord = 16;
 
 bool g_armed = false;  // the Multiplayer menu was up: the next profile screen may be skipped
+uint32_t g_games_list = 0, g_staging_list = 0;  // the two lists whose pings are coloured (their screens set them)
+
+// the list widget (vtable 0x317398): a row's cell is drawn by 0xAFA80 (thiscall; x, y, width, cell, colour, selected;
+// ret 0x14); a cell is 0x14 bytes (+0 a picture, +4 / +8 its wide text's start and end, +0x10 flags: 1 a box behind
+// it, 2 dimmed); the colour is 4 floats (alpha, red, green, blue); the list's font at +0xAC lines text up by its +0x38
+// (0 left, 1 centred, 2 right)
+constexpr uint32_t kDrawCell = 0xAFA80;
+constexpr uint32_t kListFont = 0xAC, kFontAlign = 0x38;
+constexpr int kPingGreen = 80, kPingYellow = 150;  // ms: green up to 80, yellow up to 150, red above
 
 std::string Say(const char* en, const char* de, const char* fr) {
     const uint32_t lang = app::Get().language;
@@ -193,6 +209,7 @@ bool LanStatusText(X86Context& ctx) {
 // the games list, each frame before its update (0x93130): B reads PROFILE; X searches again at once
 void LanGamesListFrame(X86Context& ctx, uint32_t self) {
     if (!Lan()) return;
+    g_games_list = R32(self + 0x128);
     const bool joining = R32(self + 0x124) == 1;
     static uint32_t labelled = 0;
     static bool labelled_joining = false;
@@ -234,14 +251,90 @@ void LanGamesListFrame(X86Context& ctx, uint32_t self) {
 
 // the profile screen's update (0x95170, thiscall, plain ret: the next screen's hash, 0 to stay): coming from the
 // Multiplayer menu to LAN / Virtual LAN with a profile remembered, straight on to the games list with it
+namespace {
+
+bool g_profile_inside = false;  // the profile screen's update runs from ProfileOnePlayer: the hook lets it be
+
+// a second person can play on this PC: a controller on port 2 to 4 (the keyboard and the first controller are port 1)
+bool SecondPad() {
+    for (int p = 1; p < 4; p++)
+        if (input::LastTitleRead(p).connected) return true;
+    return false;
+}
+
+
+// the profile screen's widgets: +0x14 the parent, +0x18 the next sibling, +0x1C the first child, +0x58 the place (x, y,
+// width, height in the screen's 640 x 480), +0x70 flags (2 shown). Each player's box is a group of its own: Player 1's
+// holds widgets 1, 3, 10, 20, 22 (and 30 under 20), Player 2's the same plus one (0x94880 shows and hides them by
+// slot each frame); the boxes sit at x 64 and 344, 232 wide
+constexpr uint32_t kWParent = 0x14, kWNext = 0x18, kWChild = 0x1C, kWPlace = 0x58, kWFlags = 0x70;
+constexpr int32_t kBoxShift = 140;  // Player 1's box from x 64 to the middle, 204
+
+void ShiftTree(uint32_t w, int32_t dx, int depth) {
+    for (int guard = 0; w && depth < 8 && guard < 64 && mem::IsCommitted(w + kWFlags + 4); guard++, w = R32(w + kWNext)) {
+        W32(w + kWPlace, uint32_t(int32_t(R32(w + kWPlace)) + dx));
+        ShiftTree(R32(w + kWChild), dx, depth + 1);
+    }
+}
+
+// one box or two on the profile screen, after each of its updates: one when this PC has a single controller and
+// nobody took the second slot (Player 2's group hidden, Player 1's moved to the middle), else the game's own two
+void ProfileBoxes(X86Context& ctx, uint32_t self, bool one) {
+    static uint32_t moved_tree = 0;  // the screen whose Player 1 box sits in the middle
+    const uint32_t tree = R32(self + 0x50);
+    if (!tree) return;
+    const uint32_t p1 = CallThis(ctx, tree, kFindWidget, {1}), p2 = CallThis(ctx, tree, kFindWidget, {2});
+    if (!p1 || !p2 || !mem::IsCommitted(p1 + kWFlags + 4) || !mem::IsCommitted(p2 + kWFlags + 4)) return;
+    const uint32_t g1 = R32(p1 + kWParent), g2 = R32(p2 + kWParent);
+    if (!g1 || !g2 || g1 == g2 || !mem::IsCommitted(g1 + kWFlags + 4) || !mem::IsCommitted(g2 + kWFlags + 4)) return;
+    if (one) {
+        W32(g2 + kWFlags, R32(g2 + kWFlags) & ~2u);
+        for (uint32_t id : {2u, 4u, 11u, 21u, 23u, 31u}) {
+            const uint32_t w = CallThis(ctx, tree, kFindWidget, {id});
+            if (w && mem::IsCommitted(w + kWFlags + 4)) W32(w + kWFlags, R32(w + kWFlags) & ~2u);
+        }
+        if (moved_tree != tree && int32_t(R32(p1 + kWPlace)) < 120) {
+            W32(g1 + kWPlace, uint32_t(int32_t(R32(g1 + kWPlace)) + kBoxShift));
+            ShiftTree(R32(g1 + kWChild), kBoxShift, 0);
+            moved_tree = tree;
+            LOGI("lan menu: one controller: the profile screen shows Player 1's box alone, in the middle");
+        }
+    } else {
+        W32(g2 + kWFlags, R32(g2 + kWFlags) | 2u);
+        if (moved_tree == tree) {
+            W32(g1 + kWPlace, uint32_t(int32_t(R32(g1 + kWPlace)) - kBoxShift));
+            ShiftTree(R32(g1 + kWChild), -kBoxShift, 0);
+            moved_tree = 0;
+            LOGI("lan menu: a second controller: the profile screen shows both boxes");
+        }
+    }
+}
+
+// the profile screen on LAN / Virtual LAN: its update as always, then one box or two (ProfileBoxes)
+bool ProfileOnePlayer(X86Context& ctx) {
+    if (!Lan() || kernel::G<uint8_t>(kLocalChosen)) return false;
+    const uint32_t self = ctx.ecx;
+    if (!self || !mem::IsCommitted(self + 0x160)) return false;
+    g_profile_inside = true;
+    const uint32_t next = CallThis(ctx, self, 0x95170, {});
+    g_profile_inside = false;
+    const bool joined2 = int32_t(R32(self + 0x15C)) >= 0;  // the second slot's port (-1: nobody)
+    if (next == 0) ProfileBoxes(ctx, self, !joined2 && !SecondPad());
+    ctx.eax = next;
+    return true;
+}
+
+}  // namespace
+
 bool MechAssaultLanProfileFrame(X86Context& ctx, uint8_t*) {
-    if (!g_armed) return false;
+    if (g_profile_inside) return false;
+    if (!g_armed) return ProfileOnePlayer(ctx);
     g_armed = false;
     if (!Lan() || kernel::G<uint8_t>(kLocalChosen)) return false;
     const std::u16string name = Remembered();
     if (name.empty()) {
         LOGI("lan menu: no profile used yet for LAN / Virtual LAN: the profile screen");
-        return false;
+        return ProfileOnePlayer(ctx);
     }
     const uint32_t text = WideOf(2, name);
     if (!text) return false;
@@ -250,7 +343,7 @@ bool MechAssaultLanProfileFrame(X86Context& ctx, uint8_t*) {
     if ((kernel::CallGuest(ctx, kLoadProfile, {kProfilePath, text, 0}) & 0xFF) == 0) {
         LOGI("lan menu: the remembered profile '%s' would not load: the profile screen", ToUtf8(name).c_str());
         Remember({});
-        return false;
+        return ProfileOnePlayer(ctx);
     }
     for (size_t i = 0; i <= name.size(); i++)
         kernel::W16(kPlayer1Name + 2 * uint32_t(i), i < name.size() ? uint16_t(name[i]) : 0);
@@ -261,21 +354,116 @@ bool MechAssaultLanProfileFrame(X86Context& ctx, uint8_t*) {
     return true;
 }
 
-// a games list row's players were just set (0x92E53, after 0x92E4E: edi the row, [esp+0x14] the lobby slot, the
-// players' text at [esp+0x58], esi the menu): the game's ping after them
-void MechAssaultGamesListRow(X86Context& ctx, uint8_t*) {
+namespace {
+
+constexpr uint32_t kNew = 0x13380;          // cdecl (bytes): the game's operator new
+constexpr uint32_t kSetRowCell = 0xB0E60;   // stdcall (row, column, wide text): a row's cell, the header's too
+constexpr uint32_t kSelectRow = 0xAFD70;    // thiscall (list; row): selects it and scrolls to it
+constexpr uint32_t kMissionOf = 0x1C74A0;   // thiscall (session; session key*, wide out): a listed game's mission
+constexpr uint32_t kListWidths = 0x130, kListHeader = 0xA0, kListSelected = 0x144;
+constexpr uint32_t kRowGame = 0xC, kRowFlags = 0x14;  // the row's lobby slot (the filler's i); flags: 1 greyed
+// layout A (j 2026-12-28): Game, Map, Mode, Players, Ping in the list's 512 px (the game's own three: 200, 200, 100)
+constexpr uint32_t kWidths[5] = {120, 110, 110, 85, 75};
+
+std::u16string CellOf(uint32_t row, uint32_t col) {
+    const uint32_t cells = R32(row), end = R32(row + 4);
+    if (!cells || end < cells + 0x14 * (col + 1)) return {};
+    const uint32_t t = R32(cells + 0x14 * col + 4);
+    return t ? ReadWide(t, 64) : std::u16string();
+}
+
+void SetRowCell(X86Context& ctx, uint32_t row, uint32_t col, const std::u16string& text, int slot) {
+    if (CellOf(row, col) == text) return;
+    kernel::CallGuest(ctx, kSetRowCell, {row, col, WideOf(slot, text)});
+}
+
+// five columns: the widths the list draws its cells by (a new vector from the game's own heap, which frees it with the
+// list; the old one is left) and the header's words, the game's own Type and Players moved along
+void FiveColumns(X86Context& ctx, uint32_t list) {
+    const uint32_t b = R32(list + kListWidths), e = R32(list + kListWidths + 4);
+    if (b && e == b + 20) return;
+    const uint32_t v = kernel::CallGuest(ctx, kNew, {20});
+    if (!v) return;
+    for (uint32_t k = 0; k < 5; k++) W32(v + 4 * k, kWidths[k]);
+    W32(list + kListWidths, v);
+    W32(list + kListWidths + 4, v + 20);
+    W32(list + kListWidths + 8, v + 20);
+    const uint32_t header = list + kListHeader;
+    const std::u16string type = CellOf(header, 1), players = CellOf(header, 2);
+    SetRowCell(ctx, header, 1, FromUtf8(Say("Map", "Karte", "Carte")), 0);
+    SetRowCell(ctx, header, 2, type, 1);
+    SetRowCell(ctx, header, 3, players, 2);
+    SetRowCell(ctx, header, 4, u"Ping", 3);
+    LOGI("lan menu: games list in five columns (Game, Map, Mode, Players, Ping)");
+}
+
+std::u16string MissionOf(X86Context& ctx, uint32_t key) {
+    static uint32_t out = 0;
+    if (!out) out = mem::AllocSystem(512);
+    if (!out) return {};
+    kernel::W16(out, 0);
+    const uint32_t session = kernel::CallGuest(ctx, kSession, {});
+    if (!session || (CallThis(ctx, session, kMissionOf, {key, out}) & 0xFF) == 0) return {};
+    std::u16string m = ReadWide(out, 200);
+    if (const size_t c = m.rfind(u": "); c != std::u16string::npos) m = m.substr(c + 2);  // "Mission: X" -> "X"
+    return m;
+}
+
+}  // namespace
+
+// the games list's rows are all in (0x92EE0, the end of the filler 0x92CD0; esi the screen). Each row came as Game,
+// Type, "players/most"; it becomes Game, Map, Mode, Players, Ping (the ping alone, coloured by MechAssaultListCell), a
+// full game greyed (the list's own dimmed row), and the rows go best ping first (in 10 ms steps, so two close pings do
+// not keep swapping; no ping yet last; else as the game listed them). Whole rows move (their cells, slot, key and join
+// data with them), and the game picked before stays picked.
+void MechAssaultGamesListBuilt(X86Context& ctx, uint8_t*) {
     if (!Lan()) return;
-    const uint32_t i = R32(ctx.esp + 0x14);
-    if (i >= kSlotCount) return;
-    const uint32_t key = kSlots + i * kSlotSize + kSlotKey;
-    if (!mem::IsCommitted(key + 8)) return;
-    const int ms = xnet::LanPingMs(static_cast<const uint8_t*>(kernel::HostPtr(key)));
-    if (ms < 0) return;
-    std::u16string text = ReadWide(ctx.esp + 0x58, 16);
-    char tail[24];
-    std::snprintf(tail, sizeof(tail), "  %d ms", ms > 999 ? 999 : ms);
-    text += FromUtf8(tail);
-    CallThis(ctx, R32(ctx.esi + 0x128), kSetCell, {ctx.edi, 2, WideOf(3 + int(i % 3), text)});
+    const uint32_t list = R32(ctx.esi + 0x128);
+    if (!list || !mem::IsCommitted(list + kListSelected + 4)) return;
+    FiveColumns(ctx, list);
+    const uint32_t b = R32(list + 0x94), e = R32(list + 0x98);
+    if (!b || e <= b || (e - b) % 32 || (e - b) / 32 > kSlotCount) return;
+    const uint32_t n = (e - b) / 32;
+    std::vector<std::pair<int, uint32_t>> order;  // (sort key, row)
+    for (uint32_t k = 0; k < n; k++) {
+        const uint32_t row = b + 32 * k;
+        const uint32_t i = R32(row + kRowGame);
+        if (i >= kSlotCount) {
+            order.push_back({1 << 20, k});
+            continue;
+        }
+        const uint32_t key = kSlots + i * kSlotSize + kSlotKey;
+        const std::u16string type = CellOf(row, 1), players = CellOf(row, 2);
+        // the filler makes every row afresh each frame (cells 0 to 2): Map, Mode, Players
+        SetRowCell(ctx, row, 1, MissionOf(ctx, key), 0);
+        SetRowCell(ctx, row, 2, type, 1);
+        SetRowCell(ctx, row, 3, players, 2);
+        const int ms = mem::IsCommitted(key + 8) ? xnet::LanPingMs(static_cast<const uint8_t*>(kernel::HostPtr(key))) : -1;
+        char text[24] = "";
+        if (ms >= 0) std::snprintf(text, sizeof(text), "%d ms", ms > 999 ? 999 : ms);
+        SetRowCell(ctx, row, 4, FromUtf8(text), 3);
+        int in = 0, most = 0;
+        const std::string p = ToUtf8(CellOf(row, 3));
+        if (std::sscanf(p.c_str(), "%d/%d", &in, &most) == 2 && most > 0 && in >= most)
+            W32(row + kRowFlags, R32(row + kRowFlags) | 1);
+        order.push_back({ms < 0 ? (1 << 19) : (ms + 5) / 10, k});
+    }
+    std::stable_sort(order.begin(), order.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
+    bool moved = false;
+    for (uint32_t k = 0; k < n; k++) moved = moved || order[k].second != k;
+    if (!moved) return;
+    const int32_t sel = int32_t(R32(list + kListSelected));
+    const uint32_t picked = sel >= 0 && uint32_t(sel) < n ? R32(b + 32 * uint32_t(sel) + kRowGame) : 0xFFFFFFFFu;
+    std::vector<uint32_t> raw(n * 8);
+    for (uint32_t k = 0; k < n * 8; k++) raw[k] = R32(b + 4 * k);
+    for (uint32_t k = 0; k < n; k++)
+        for (uint32_t w = 0; w < 8; w++) W32(b + 32 * k + 4 * w, raw[order[k].second * 8 + w]);
+    if (picked != 0xFFFFFFFFu)
+        for (uint32_t k = 0; k < n; k++)
+            if (R32(b + 32 * k + kRowGame) == picked) {
+                if (int32_t(k) != sel) CallThis(ctx, list, kSelectRow, {k});
+                break;
+            }
 }
 
 namespace {
@@ -395,6 +583,7 @@ namespace mechassault {
 // Staging, after its update ran (from MechAssaultStagingFrame): the free line shows the players, while the screen is
 // neither leaving nor counting down (its panel 1000 shows then)
 void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next) {
+    if (Lan()) g_staging_list = R32(self + 0x164);
     static uint32_t shown_on = 0;
     static std::string shown;  // the line as last set (the game sets its own words on it while leaving or counting)
     const uint32_t tree = R32(self + 0x50);
@@ -426,3 +615,94 @@ void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next) {
 }
 
 }  // namespace mechassault
+
+namespace {
+
+// the colour of a ping, as guest memory the cell drawing reads (alpha, red, green, blue)
+uint32_t PingColour(int ms) {
+    static uint32_t base = 0;
+    if (!base) {
+        base = mem::AllocSystem(64);
+        if (!base) return 0;
+        const float colours[3][4] = {{1.0f, 0.36f, 0.92f, 0.30f},   // green
+                                     {1.0f, 1.00f, 0.84f, 0.26f},   // yellow
+                                     {1.0f, 1.00f, 0.36f, 0.30f}};  // red
+        for (int c = 0; c < 3; c++)
+            for (int k = 0; k < 4; k++) {
+                uint32_t bits;
+                std::memcpy(&bits, &colours[c][k], 4);
+                W32(base + 16 * uint32_t(c) + 4 * uint32_t(k), bits);
+            }
+    }
+    return base + 16 * uint32_t(ms <= kPingGreen ? 0 : ms <= kPingYellow ? 1 : 2);
+}
+
+// two wide strings of our own for a split cell
+uint32_t CellText(int slot, const std::u16string& s) {
+    static uint32_t base = 0;
+    if (!base) base = mem::AllocSystem(2 * 160);
+    if (!base) return 0;
+    const uint32_t out = base + 160 * uint32_t(slot & 1);
+    size_t i = 0;
+    for (; i < s.size() && i < 78; i++) kernel::W16(out + 2 * uint32_t(i), uint16_t(s[i]));
+    kernel::W16(out + 2 * uint32_t(i), 0);
+    return out;
+}
+
+}  // namespace
+
+// a list's cell is drawn (0xAFA80, thiscall; x, y, width, cell, colour, selected; ret 0x14): in the games list and
+// Staging a cell ending in a ping ("12 ms") draws the ping in its colour. A cell that is only the ping takes the colour
+// as it is drawn; one with more before it ("1/6  12 ms") is drawn twice, the rest in the list's colour where it always
+// was and then the ping alone at the cell's right edge, the cell put back as it was after.
+bool MechAssaultListCell(X86Context& ctx, uint8_t*) {
+    static bool inside = false;
+    if (inside || !Lan()) return false;
+    const uint32_t list = ctx.ecx;
+    if (!list || (list != g_games_list && list != g_staging_list)) return false;
+    const uint32_t cell = R32(ctx.esp + 0x10);
+    if (!cell || !mem::IsCommitted(cell + 0x14)) return false;
+    const uint32_t text = R32(cell + 4), end = R32(cell + 8);
+    if (!text || end <= text) return false;
+    const std::u16string s = ReadWide(text, 64);
+    if (s.size() < 4 || s.compare(s.size() - 3, 3, u" ms") != 0) return false;
+    const size_t digits_end = s.size() - 3;
+    size_t i = digits_end;
+    while (i > 0 && s[i - 1] >= u'0' && s[i - 1] <= u'9') i--;
+    if (i == digits_end || digits_end - i > 4) return false;
+    int ms = 0;
+    for (size_t k = i; k < digits_end; k++) ms = ms * 10 + int(s[k] - u'0');
+    const uint32_t colour = PingColour(ms);
+    if (!colour) return false;
+    size_t cut = i;
+    while (cut > 0 && s[cut - 1] == u' ') cut--;
+    if (cut == 0) {
+        W32(ctx.esp + 0x14, colour);  // the ping alone: drawn as always, in its colour
+        return false;
+    }
+    const uint32_t font = R32(list + kListFont);
+    const std::u16string before = s.substr(0, cut), ping = s.substr(i);
+    const uint32_t a = CellText(0, before), b = CellText(1, ping);
+    if (!font || !mem::IsCommitted(font + kFontAlign + 4) || !a || !b) return false;
+    const uint32_t x = R32(ctx.esp + 4), y = R32(ctx.esp + 8), width = R32(ctx.esp + 0xC);
+    const uint32_t own = R32(ctx.esp + 0x14), selected = R32(ctx.esp + 0x18);
+    const uint32_t picture = R32(cell), flags = R32(cell + 0x10);
+    inside = true;
+    W32(cell + 4, a);
+    W32(cell + 8, a + 2 * uint32_t(before.size()));
+    CallThis(ctx, list, kDrawCell, {x, y, width, cell, own, selected});
+    W32(cell, 0);
+    W32(cell + 0x10, flags & ~1u);  // its box drawn once
+    W32(cell + 4, b);
+    W32(cell + 8, b + 2 * uint32_t(ping.size()));
+    const uint32_t align = R32(font + kFontAlign);
+    W32(font + kFontAlign, 2);
+    CallThis(ctx, list, kDrawCell, {x, y, width, cell, colour, selected});
+    W32(font + kFontAlign, align);
+    W32(cell, picture);
+    W32(cell + 0x10, flags);
+    W32(cell + 4, text);
+    W32(cell + 8, end);
+    inside = false;
+    return true;
+}

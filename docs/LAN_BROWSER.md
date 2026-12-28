@@ -6,7 +6,7 @@ read from the code and seen in a test; "likely" means read from the code only.
 
 Code: `src/game/lan_menu.cpp` (the additions), `src/game/online_menu.cpp` (the hooks that call it),
 `sdk/runtime/xdk/lan_ping.h` (ping and most players, tested by `tests/lan_ping_test.cpp`), hooks in
-`config/mechassault.toml` (0x95170, 0x92E53). Tests: `scripts/lan_tests.py` (`profile`, `browser`).
+`config/mechassault.toml` (0x95170, 0x92EE0, 0xAFA80). Tests: `scripts/lan_tests.py` (`profile`, `browser`).
 
 ## What a player sees now
 
@@ -14,7 +14,11 @@ Code: `src/game/lan_menu.cpp` (the additions), `src/game/online_menu.cpp` (the h
 |---|---|---|
 | Multiplayer > LAN / Virtual LAN | the profile screen every time | the profile screen the first time only; after that straight to the games list with the last profile used (per copy: `lan_profile.txt`, `lan_profile-N.txt` for `--instance N`, next to `settings.toml`) |
 | Games list, B | back to the Multiplayer menu | back to the profile screen ("Profile" / "Profil" / "Profil" on the B hint), where B again leaves for the Multiplayer menu: this is the native Change Profile |
-| Games list, Players column | `1/6` | `1/6  4 ms`: the game's ping, the round trip from this PC's last search to the host's answer |
+| Games list, columns | Game, Type, Players | Game, Map, Mode (the game's Type), Players, Ping (2026-12-28, j's layout A): the map on each row, the game's ping in a column of its own |
+| Games list, order | as the lobby's slots | best ping first, in 10 ms steps (no ping yet: last); the highlighted game stays highlighted as rows move |
+| Games list, a full game | as any other | greyed (the list's own dimmed row) |
+| Pings (games list and Staging) | white | green up to 80 ms, yellow up to 150 ms, red above |
+| Profile screen, one controller | Player 1 and Player 2 boxes | Player 1's box alone, in the middle; both boxes again once a second controller is connected or player 2 has joined |
 | Games list, X | nothing | searches again at once and clears the list (games come back as they answer) |
 | Games list, nothing found | "No games currently available." | "No games found yet. Still searching your networks. . ." (DE, FR too) |
 | Staging, the free line under Time Limit | blank | `2 / 6 players`, and for the host `2 / 6 players - you are the host` (DE, FR too) |
@@ -29,8 +33,16 @@ checks the game's own settings (lobby +0x5254 = 1000 ms, +0x5258 = 2000 ms) befo
   Players (32290, `%d/%d` = players in the game / field 6, the game's most players). Widths 200 + 200 + 100 of the
   list's 512 px, so there is no room for a fourth column: the ping goes after the players' figure in the same cell.
 - Rows are rebuilt every frame (0x92CD0) from the lobby's 30 game slots (lobby 0x3B5F88, slots at 0x3B5FC0, 0x268
-  bytes each, session key at +0x2C). The ping hook (0x92E53, right after the Players cell is set) looks the slot's key
-  up in `LanPing` and rewrites the cell. Confirmed.
+  bytes each, session key at +0x2C; the row's +0xC is the slot). A hook at the filler's end (0x92EE0) lays every row
+  out again as five cells: the map from 0x1C74A0 (the session's mission text of a game key, as the Mission line below
+  uses), the game's Type and Players moved along, the ping from `LanPing`. The list draws its cells by the widths
+  vector at its +0x130: the hook gives it a five-entry vector from the game's own operator new (0x13380) once, widths
+  120, 110, 110, 85, 75, and the header row (the list's +0xA0) Map and Ping. Then whole 32-byte rows are reordered by
+  ping and the selection put back on its slot (0xAFD70). A full game sets the row's +0x14 bit 1 (the list dims it).
+- Ping colour: the list's cell drawing (0xAFA80, thiscall (x, y, width, cell, colour, selected), ret 0x14) is hooked
+  for the games list and Staging; a cell ending in "N ms" gets a colour of its own (4 floats: alpha, red, green, blue).
+  A cell with text before the ping (a team's name in Staging) is drawn twice: the text in the list's colour, then the
+  ping at the cell's right edge (the list's font +0x38 = 2, right aligned).
 - Status line (widget 700): "Joining. . ." while joining, the missing-DLC text, or the no-games text. The recomp
   replaces only the no-games text, and only on LAN when not joining.
 - Buttons: A / Start join, Y New Game, B back. The game reads no X, Black or White here and the layout has no X
@@ -103,6 +115,15 @@ session +0x368 / +0x36C are the pads (-1 none). The recomp's hook at the screen'
 the remembered name on the first frame after LAN / Virtual LAN is chosen, then returns the games list's screen. It
 remembers only a one-player choice made on pad 1; a two-player choice (pad 2 joined) is not remembered, so the screen
 shows again next time. Local (splitscreen) never skips it.
+
+## One box on the profile screen (2026-12-28)
+
+Each player's box is a widget group (Player 1's holds widgets 1, 3, 10, 20, 22 and 30; Player 2's 2, 4, 11, 21, 23,
+31); widgets keep their parent at +0x14, next sibling at +0x18, first child at +0x1C and place at +0x58 (x, y, width,
+height in 640 x 480). After each update of the screen on LAN with no controller on ports 2 to 4 and nobody in the
+second slot, Player 2's group is hidden (+0x70 bit 2 cleared) and Player 1's group and everything under it moved 140
+to the right, to the middle; it all goes back once a second controller is connected. Local (split screen) is left
+alone. Tested with the PC's controllers hidden from the copy (SDL's ignore list) and with two controllers connected.
 
 ## Not determined
 
