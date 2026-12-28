@@ -42,6 +42,7 @@
 #include "core/log.h"
 #include "cpu/x86_context.h"
 #include "game/bots.h"
+#include "game/bots_pickups.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
@@ -1003,6 +1004,7 @@ void Forget() {
     strikes = 0;
     picks = {};
     held = 0;
+    PickupsForget();
 }
 
 void Frame(X86Context& ctx) {
@@ -1011,7 +1013,7 @@ void Frame(X86Context& ctx) {
     const std::vector<uint32_t> players = session && Db() ? Players() : std::vector<uint32_t>();
     if (players.empty()) {  // the level is over
         g.active = false;
-        if (g.host) WatchEnd(), LOGI("bots: %d steps over a wedge, %d ways struck off, %d holds for a teammate", hops, strikes, held);
+        if (g.host) PickupsEnd(), WatchEnd(), LOGI("bots: %d steps over a wedge, %d ways struck off, %d holds for a teammate", hops, strikes, held);
         LOGI("bots: the match is over");
         return;
     }
@@ -1029,6 +1031,7 @@ void Frame(X86Context& ctx) {
         }
     if (g.ways && ++g.frames % 64 == 0) Unstick(ctx, players);
     if (g.ways) PickTargets(ctx, players);
+    if (g.ways) PickupsFrame(ctx, players);  // pick-ups (bots_pickups.cpp)
     if (g.ways) Look(ctx, players);
     ctx.eax = regs[0], ctx.ecx = regs[1], ctx.edx = regs[2];
 }
