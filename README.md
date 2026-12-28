@@ -23,6 +23,7 @@ Free and open-source.
 - **Smarter bots:** they dodge sideways in a fight, keep to their weapons' range, take pick-ups, break off to a repair or out of sight when badly hurt (and fight on against a foe as hurt as they are), and walk away from a wreck before it blows up, which was most of their self-kills and teammate kills
 - **Skill levels that play apart:** Easy, Normal, Hard and Expert now differ in aim, how far their misses land, bursts, pauses and how fast they react; Expert deals about 6 times what Easy does
 - **F1 menu in 6 pages:** Game, Display, Graphics, Camera & HUD, Controls (controller and keyboard in one page, with a switch) and Extras
+- **'Mech shadows reach the ground:** on low ground, like Mission 1's valley, the shadow used to fade out (the original game does this too); F1 > Graphics > Shadow length keeps it on the ground, with an Original setting ([#21](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/21))
 - **LAN games list:** Game, Map, Mode, Players and Ping columns, best ping first, pings in green, yellow or red; with one controller the profile screen shows one box in the middle
 - **Known issue:** if the host quits in the middle of a LAN match, a player who rejoined by themselves can sometimes not get Ready to work: press B and join again from the games list
 
