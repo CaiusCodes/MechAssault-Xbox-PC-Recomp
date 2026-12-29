@@ -653,6 +653,11 @@ call = "MechAssaultBotsMake"
 at = 0x1CC8F9
 call = "MechAssaultBotsAnnounce"
 
+# a player's name for the game's messages (0x1CCD80) knows only people: at its return a bot's word gets the bot's name
+[[hook]]
+at = 0x1CCDCA
+call = "MechAssaultBotsName"
+
 # Staging's launch: the number of sides with someone on them (eax, from 0x1C7B10) counts the bots' sides too
 [[hook]]
 at = 0xA4471
