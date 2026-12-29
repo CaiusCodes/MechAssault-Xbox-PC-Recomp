@@ -174,19 +174,34 @@ bool LookState(const char* why) {
 struct Target {
     uint32_t mech = 0, control = 0;
 };
+// the pilot's 'Mech and its controller, or a layer in front of it (Mission 4 has one, vtable 0x32A640 in Rev 1) whose
+// +0xC leads on; 0 when the 'Mech isn't driven from this PC (another PC's player has no controller here)
+uint32_t ControlOf(uint32_t pilot, uint32_t mech) {
+    uint32_t control = kernel::R32(mech + kControlOfMech);
+    for (int hop = 0; hop < 4 && control && kernel::R32(control) != kControlVtable; hop++)
+        control = kernel::R32(control + kControlOfMech);
+    return control && kernel::R32(control) == kControlVtable && kernel::R32(control + 8) == pilot ? control : 0;
+}
+
 bool Find(Target& t) {
     if (!InPlay()) return LookState("not in play, the mouse drives the right stick");
     uint32_t pilot = kernel::R32(kPilot);
     if (!pilot || kernel::R32(pilot) != kPilotVtable) return LookState("no pilot, the mouse drives the right stick");
     uint32_t mech = kernel::R32(pilot + kMechOfPilot);
     if (!mech || kernel::R32(mech) != kMechVtable) return LookState("pilot not in a 'Mech, the mouse drives the right stick");
-    // the controller, or a layer in front of it (Mission 4 has one, vtable 0x32A640 in Rev 1) whose +0xC leads on
-    uint32_t control = kernel::R32(mech + kControlOfMech);
-    for (int hop = 0; hop < 4 && control && kernel::R32(control) != kControlVtable; hop++)
-        control = kernel::R32(control + kControlOfMech);
-    if (!control || kernel::R32(control) != kControlVtable || kernel::R32(control + 8) != pilot)
-        return LookState("'Mech without its controller, the mouse drives the right stick");
-    LookState("direct look");
+    uint32_t control = ControlOf(pilot, mech);
+    // The pilot pointer is the match's first player, the host's in a System Link match: on a guest's PC that 'Mech has
+    // no controller (v0.8.8 logs: a guest never got direct look). The match's players follow it every 8 bytes, in the
+    // order they were made (people first, bots after): this PC's player is the first one with a controller here.
+    for (uint32_t i = 1; !control && i < 8; i++) {
+        const uint32_t p = kernel::R32(kPilot + 8 * i);
+        if (!p || kernel::R32(p) != kPilotVtable) continue;
+        const uint32_t m = kernel::R32(p + kMechOfPilot);
+        if (!m || kernel::R32(m) != kMechVtable) continue;
+        if (const uint32_t c = ControlOf(p, m)) pilot = p, mech = m, control = c;
+    }
+    if (!control) return LookState("'Mech without its controller, the mouse drives the right stick");
+    LookState(pilot == kernel::R32(kPilot) ? "direct look" : "direct look (this PC's player is not the match's first)");
     t.mech = mech;
     t.control = control;
     return true;
