@@ -231,6 +231,18 @@ on_true = "ret"
 at = 0xAFA80
 call = "MechAssaultListCell"
 on_true = "ret"
+# the match's scoreboard (White, Tab): a Ping column in a System Link match (src/game/lan_menu.cpp). The board's columns
+# are laid out by 0x85300, for the HUD's board at 0x86B7A and for the match's end at 0x894C0; 0x87297 is the end of each
+# player's row
+[[hook]]
+at = 0x86B7F
+call = "MechAssaultScoreColumnsHud"
+[[hook]]
+at = 0x894C5
+call = "MechAssaultScoreColumnsEnd"
+[[hook]]
+at = 0x87297
+call = "MechAssaultScoreRowPing"
 
 # The game's debug output (its OutputDebugString, 0x28D40), its failed Verify reports, goes to the log before the game
 # stops at the kernel debug service's int3 as before (src/game/debug_output.cpp). 2002: not looked for.
@@ -688,3 +700,4 @@ call = "MechAssaultBotsNewGameRead"
 [[hook]]
 at = 0x944F4
 call = "MechAssaultBotsHelp"
+
