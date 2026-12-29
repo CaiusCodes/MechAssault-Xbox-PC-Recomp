@@ -43,6 +43,9 @@ namespace mechassault {
 void LanProfileChosen(X86Context& ctx);
 void LanGamesListFrame(X86Context& ctx, uint32_t self);
 bool LanStatusText(X86Context& ctx);
+bool LanVersionStatus(X86Context& ctx, uint32_t screen);  // a game from another version (lan_menu.cpp)
+bool LanVersionBlocked(X86Context& ctx, uint32_t screen);
+bool LanPickedOtherVersion(uint32_t screen);
 void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next);
 void RememberNewGame(X86Context& ctx, uint32_t self);                 // src/game/remember.cpp
 void RememberStaging(X86Context& ctx, uint32_t self, uint32_t next);
@@ -1046,6 +1049,10 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
             }
         }
         mechassault::LanGamesListFrame(ctx, self);
+        if (mechassault::LanVersionBlocked(ctx, self)) {  // Start or A on a game from another version: why, not a join
+            ctx.eax = 0;
+            return true;
+        }
         const uint32_t list = R32(self + 0x128);
         if (list && R32(self + 0x124) != 1) {
             const int32_t at = int32_t(R32(list + 0x144));
@@ -1104,6 +1111,10 @@ bool MechAssaultGamesListJoin(X86Context& ctx, uint8_t*) {
     if (g_lan_join_now && !Coding()) {
         g_lan_join_now = false;
         g_lan_rejoin = false;
+        if (mechassault::LanPickedOtherVersion(ctx.esi)) {
+            LOGI("online menu: the LAN host's game is listed again, from another version now: not joined");
+            return false;
+        }
         LOGI("online menu: the LAN host's game is listed again: joining it");
         return true;
     }
@@ -1127,6 +1138,7 @@ void MechAssaultGamesListStatus(X86Context& ctx, uint8_t*) {
     if (!Coding() && R32(ctx.esi + 0x124) != 1 && ListCount(R32(ctx.esi + 0x128)) == 0 &&
         mechassault::LanStatusText(ctx))
         return;
+    if (!Coding() && mechassault::LanVersionStatus(ctx, ctx.esi)) return;
     if (!Coding() || R32(ctx.esi + 0x124) == 1) return;
     if (ListCount(R32(ctx.esi + 0x128)) == 0)
         W32(ctx.esp, Rejoining() ? Wide(3, WaitingHostText()) : GameText(ctx, kAnswering));

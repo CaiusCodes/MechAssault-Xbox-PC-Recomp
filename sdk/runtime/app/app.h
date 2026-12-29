@@ -342,6 +342,10 @@ struct GameInfo {
     // mechassault-recomp patch (7-page menu, j 2026-12-27): F1's Reset page on one of the pages (its name in
     // capitals, as on its tab): the game's own settings there back to their defaults, then saved. Null: none
     void (*reset)(const char* page) = nullptr;
+    // mechassault-recomp patch (j, 2026-12-29): this copy's version on the LAN / Virtual LAN games list: each game this
+    // PC announces carries it, and a game from another version (or from a copy too old to say) is listed as one to
+    // update for, and can't be joined (xdk/lan_ping.h). Null: announcements go out and come in as the title made them
+    const char* lan_version = nullptr;
 };
 extern const GameInfo kGame;
 

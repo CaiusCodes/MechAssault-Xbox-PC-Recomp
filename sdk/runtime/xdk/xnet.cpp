@@ -33,6 +33,7 @@
 #include <array>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <mutex>
@@ -670,12 +671,23 @@ void LogDrop(const sockaddr_in& src, uint16_t port, int n, const char* why) {
              count);
 }
 
+// mechassault-recomp patch (j, 2026-12-29): this copy's version on the games list (GameInfo::lan_version), null for
+// none; XBE_TEST_LAN_VERSION stands in for it (developers' test of two versions on one PC)
+const char* LanVersion() {
+    static const char* const v = [] {
+        const char* t = std::getenv("XBE_TEST_LAN_VERSION");
+        return t && *t && app::kGame.lan_version ? t : app::kGame.lan_version;
+    }();
+    return v;
+}
+
 // one datagram into guest buffers: bytes, or -1 with err; with g_lock held
 int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from, uint32_t fromlen, int& err) {
     thread_local std::vector<uint8_t> buf(65536);
     sockaddr_in src{};
     int n = 0;
     bool from_online = false;
+    std::string lan_version;  // mechassault-recomp patch (j, 2026-12-29): the version an announcement carried
     // mechassault-recomp patch (j, 2026-12-09): the title's own number for the port, and each datagram checked before
     // any of it reaches guest memory; one dropped is as if it never came, and the next is read
     uint16_t port = 0;
@@ -714,6 +726,11 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
             }
             from_online = false;
         }
+        // mechassault-recomp patch (j, 2026-12-29): a games list announcement's version (lan_ping.h) comes off before
+        // the checks and the title, which see the announcement as the game sent it
+        lan_version.clear();
+        if (port == 1001 && !from_online && LanVersion())
+            if (const int bare = xnet::LanPing::StripVersion(buf.data(), n, lan_version); bare >= 0) n = bare;
         // mechassault-recomp patch (j, 2026-12-18): a sender over its generous limit (sender_cap.h) is dropped unread
         const char* why = nullptr;
         if (!from_online && !g_cap.Allow(src.sin_addr.s_addr, size_t(n), SteadyMs())) why = "over the per-sender cap";
@@ -725,6 +742,7 @@ int Recv(uint32_t sock, SOCKET s, const std::vector<Span>& spans, uint32_t from,
     if (port == 1001 && !from_online) {  // mechassault-recomp patch: lan_ping.h
         g_ping.Answered(buf.data(), n, SteadyMs());
         g_ping.Noted(buf.data(), n, SteadyMs());
+        if (LanVersion()) g_ping.Versioned(buf.data(), n, lan_version, SteadyMs());
     }
     // mechassault-recomp patch (j, 2026-12-11): this PC's other addresses, as players on those networks know it (a
     // host's player list), made the title's own again, which is how the title finds itself in a list (xnaddr_swap.h)
@@ -838,7 +856,13 @@ int Send(uint32_t sock, SOCKET s, const uint8_t* data, int len, const sockaddr_i
         if (NetLog()) LOGR("xnet: %X sent %d to %s (Online Play)", sock, len, Addr(d).c_str());
         return len;
     }
-    int n = SendOnce(s, data, len, to, k.peer.sin_addr.s_addr);
+    // mechassault-recomp patch (j, 2026-12-29): a games list announcement carries this copy's version (lan_ping.h)
+    std::vector<uint8_t> versioned;
+    if (LanVersion() && k.udp && ntohs(GuestPort(k.port)) == 1001 && xnet::LanPing::IsAnnouncement(data, len))
+        versioned = xnet::LanPing::WithVersion(data, len, LanVersion());
+    int n = versioned.empty() ? SendOnce(s, data, len, to, k.peer.sin_addr.s_addr)
+                              : SendOnce(s, versioned.data(), int(versioned.size()), to, k.peer.sin_addr.s_addr);
+    if (n > len) n = len;  // the title sent its own bytes
     if (NetLog()) LOGR("xnet: %X sent %d of %d to %s", sock, n, len, to ? Addr(*to).c_str() : "its peer");
     // mechassault-recomp patch (j, 2026-12-18): when the games list's search went out, for its games' pings
     if (n > 0 && k.udp && ntohs(GuestPort(k.port)) == 1001) {
@@ -995,6 +1019,25 @@ int LanPingMs(const uint8_t* key) {
     std::lock_guard<std::mutex> lock(g_lock);
     return g_ping.Ms(key, SteadyMs());
 }
+
+// mechassault-recomp patch (j, 2026-12-29): a listed game's version by its session key (8 bytes): 1 the same as this
+// copy's, 2 another (into version), 0 a copy too old to say one, -1 not heard or no version check; the games list
+// greys out and won't join the others (src/game/lan_menu.cpp)
+int LanGameVersion(const uint8_t* key, char* version, size_t size) {
+    if (!LanVersion()) return -1;
+    std::string v;
+    int r;
+    {
+        std::lock_guard<std::mutex> lock(g_lock);
+        r = g_ping.VersionOf(key, v);
+    }
+    if (version && size) std::snprintf(version, size, "%s", v.c_str());
+    if (r == 1 && v == LanVersion()) return 1;
+    return r == 1 ? 2 : r;
+}
+
+// this copy's version as the games list compares it, empty with no version check
+const char* LanOwnVersion() { return LanVersion() ? LanVersion() : ""; }
 
 // mechassault-recomp patch (j, 2026-12-18): the most players of the game this PC hosts or joined (its session key:
 // XNetCreateKey's, else XNetRegisterKey's), from its announcements; -1 if none was seen

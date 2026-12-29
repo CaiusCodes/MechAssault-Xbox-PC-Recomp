@@ -46,6 +46,8 @@
 namespace xnet {
 int LanPingMs(const uint8_t* key);  // xdk/xnet.cpp
 int LanGameMaxPlayers();
+int LanGameVersion(const uint8_t* key, char* version, size_t size);
+const char* LanOwnVersion();
 }
 
 namespace {
@@ -398,6 +400,16 @@ void FiveColumns(X86Context& ctx, uint32_t list) {
     LOGI("lan menu: games list in five columns (Game, Map, Mode, Players, Ping)");
 }
 
+// a listed game's version against this copy's (xnet::LanGameVersion): 1 the same, 2 another (version set), 0 a copy too
+// old to say, -1 not known (its game is listed as always)
+int KeyVersion(uint32_t key, std::string& version) {
+    if (!mem::IsCommitted(key + 8)) return -1;
+    char v[48] = "";
+    const int r = xnet::LanGameVersion(static_cast<const uint8_t*>(kernel::HostPtr(key)), v, sizeof(v));
+    version = v;
+    return r;
+}
+
 std::u16string MissionOf(X86Context& ctx, uint32_t key) {
     static uint32_t out = 0;
     if (!out) out = mem::AllocSystem(512);
@@ -442,12 +454,21 @@ void MechAssaultGamesListBuilt(X86Context& ctx, uint8_t*) {
         const int ms = mem::IsCommitted(key + 8) ? xnet::LanPingMs(static_cast<const uint8_t*>(kernel::HostPtr(key))) : -1;
         char text[24] = "";
         if (ms >= 0) std::snprintf(text, sizeof(text), "%d ms", ms > 999 ? 999 : ms);
+        // (j 2026-12-29) a game from another version: greyed, its version where the ping goes, listed after the rest;
+        // A on it says why rather than joining (LanVersionBlocked)
+        std::string version;
+        const int same = KeyVersion(key, version);
+        if (same == 0 || same == 2) {
+            const std::string shown = same == 2 ? version.substr(0, version.find(' '))
+                                                : Say("Older", "Älter", "Ancienne");
+            std::snprintf(text, sizeof(text), "%s", shown.c_str());
+        }
         SetRowCell(ctx, row, 4, FromUtf8(text), 3);
         int in = 0, most = 0;
         const std::string p = ToUtf8(CellOf(row, 3));
-        if (std::sscanf(p.c_str(), "%d/%d", &in, &most) == 2 && most > 0 && in >= most)
+        if ((std::sscanf(p.c_str(), "%d/%d", &in, &most) == 2 && most > 0 && in >= most) || same == 0 || same == 2)
             W32(row + kRowFlags, R32(row + kRowFlags) | 1);
-        order.push_back({ms < 0 ? (1 << 19) : (ms + 5) / 10, k});
+        order.push_back({same == 0 || same == 2 ? (1 << 20) - 1 : ms < 0 ? (1 << 19) : (ms + 5) / 10, k});
     }
     std::stable_sort(order.begin(), order.end(), [](const auto& x, const auto& y) { return x.first < y.first; });
     bool moved = false;
@@ -775,3 +796,109 @@ bool MechAssaultListCell(X86Context& ctx, uint8_t*) {
     inside = false;
     return true;
 }
+
+namespace {
+
+// (j 2026-12-29: "he could join my LAN match despite being on a different version of the game to me") the games
+// list's picked game, when it is from another version: 0 or 2 as KeyVersion says, and that version; else -1
+int PickedOtherVersion(uint32_t screen, std::string& version) {
+    const uint32_t list = R32(screen + 0x128);
+    if (!list || !mem::IsCommitted(list + kListSelected + 4)) return -1;
+    const int32_t sel = int32_t(R32(list + kListSelected));
+    const uint32_t b = R32(list + 0x94), e = R32(list + 0x98);
+    if (sel < 0 || !b || e <= b || uint32_t(sel) >= (e - b) / 32) return -1;
+    const uint32_t i = R32(b + 32 * uint32_t(sel) + kRowGame);
+    if (i >= kSlotCount) return -1;
+    const int r = KeyVersion(kSlots + i * kSlotSize + kSlotKey, version);
+    return r == 0 || r == 2 ? r : -1;
+}
+
+std::string OtherVersionText(int which, const std::string& version) {
+    const std::string own = xnet::LanOwnVersion();
+    if (which == 0)
+        return Say("This game's host has an older version of the game (v0.8.8 or earlier). Everyone needs the same "
+                   "version to play together: the host needs to update.",
+                   "Der Host dieses Spiels hat eine ältere Version des Spiels (v0.8.8 oder früher). Alle "
+                   "brauchen dieselbe Version, um zusammen zu spielen: Der Host muss aktualisieren.",
+                   "L'hôte de cette partie a une version plus ancienne du jeu (v0.8.8 ou avant). Tout le monde "
+                   "doit avoir la même version pour jouer ensemble : l'hôte doit mettre le jeu à jour.");
+    char text[512];
+    std::snprintf(text, sizeof(text),
+                  Say("This game's host has %s and you have %s. Everyone needs the same version to play together: "
+                      "whoever has the older one needs to update.",
+                      "Der Host dieses Spiels hat %s, du hast %s. Alle brauchen dieselbe Version, um zusammen zu "
+                      "spielen: Wer die ältere hat, muss aktualisieren.",
+                      "L'hôte de cette partie a %s et vous avez %s. Tout le monde doit avoir la même version "
+                      "pour jouer ensemble : celui qui a la plus ancienne doit mettre le jeu à jour.")
+                      .c_str(),
+                  version.c_str(), own.c_str());
+    return text;
+}
+
+// guest memory for a text longer than a scratch slot holds
+uint32_t LongWide(int slot, const std::string& s) {
+    static uint32_t base = 0;
+    if (!base) base = mem::AllocSystem(2 * 1024);
+    if (!base) return 0;
+    const uint32_t out = base + 1024 * uint32_t(slot & 1);
+    const std::u16string w = FromUtf8(s);
+    size_t i = 0;
+    for (; i < w.size() && i < 510; i++) kernel::W16(out + 2 * uint32_t(i), uint16_t(w[i]));
+    kernel::W16(out + 2 * uint32_t(i), 0);
+    return out;
+}
+
+constexpr uint32_t kButton = 0x1D3B0;       // cdecl (button, 0) -> its state: +8 the time it last went up
+constexpr uint32_t kMenuTime = 0x37F66C;    // the menus' time of the frame before
+constexpr uint32_t kMessageBox = 0x88B60;   // cdecl (menu, text, title, flags, &style, redraw, menu, 0, 0)
+constexpr uint32_t kBoxRedraw = 0x9BD70;
+constexpr uint32_t kButtonStart = 4, kButtonA = 8;
+
+}  // namespace
+
+namespace mechassault {
+
+// the games list's line under the list (0x93792, its text at [esp]) while the picked game is from another version
+bool LanVersionStatus(X86Context& ctx, uint32_t screen) {
+    if (!Lan() || R32(screen + 0x124) == 1) return false;
+    std::string version;
+    const int which = PickedOtherVersion(screen, version);
+    if (which < 0) return false;
+    W32(ctx.esp, LongWide(0, OtherVersionText(which, version)));
+    return true;
+}
+
+// the games list, each frame before its update (0x93130): Start or A, as the game's own join takes them (0x93394: the
+// button's release this frame), on a game from another version shows why in the game's own box, as it does for a game
+// that needs content this copy lacks, and the update does not run this frame (true: return 0, its "stay here")
+bool LanVersionBlocked(X86Context& ctx, uint32_t screen) {
+    if (!Lan() || R32(screen + 0x124) == 1) return false;
+    std::string version;
+    const int which = PickedOtherVersion(screen, version);
+    if (which < 0) return false;
+    const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;
+    bool pressed = false;
+    for (uint32_t b : {kButtonStart, kButtonA}) {
+        const uint32_t st = kernel::CallGuest(ctx, kButton, {b, 0});
+        if (st && mem::IsCommitted(st + 0xC) && R32(st + 8) > R32(kMenuTime)) pressed = true;
+    }
+    if (!pressed) {
+        ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx;
+        return false;
+    }
+    LOGI("lan menu: the picked game is from another version ('%s', this copy '%s'): not joined", version.c_str(),
+         xnet::LanOwnVersion());
+    const uint32_t text = LongWide(1, OtherVersionText(which, version));
+    const uint32_t title = kernel::CallGuest(ctx, kGameText, {R32(screen + 0xB8)});
+    kernel::CallGuest(ctx, kMessageBox, {screen, text, title, 1, screen + 0x7C, kBoxRedraw, screen, 0, 0});
+    ctx.ecx = ecx, ctx.edx = edx;
+    return true;
+}
+
+// a join the port makes itself (back to the host's game after a match) only to a game of this version
+bool LanPickedOtherVersion(uint32_t screen) {
+    std::string version;
+    return Lan() && PickedOtherVersion(screen, version) >= 0;
+}
+
+}  // namespace mechassault

@@ -506,4 +506,7 @@ const app::GameInfo app::kGame = {
     .file_hidden = FileHidden,  // F1 > Game > Skip intro: the intro movie
     .held = mechassault::OriginalHeld,  // Original mode greys out the runtime's rows it holds
     .reset = ResetPage,                 // F1's Reset page on the game's pages
+    // (j 2026-12-29) LAN / Virtual LAN games list: only copies of the same version play together (git describe as
+    // the corner shows it: a release's tag, or a test build's commit)
+    .lan_version = sizeof(MECHASSAULT_DESCRIBE) > 1 ? MECHASSAULT_DESCRIBE : "v" MECHASSAULT_VERSION,
 };

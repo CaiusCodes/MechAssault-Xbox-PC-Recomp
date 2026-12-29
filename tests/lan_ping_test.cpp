@@ -4,6 +4,7 @@
 
 #include <cstdio>
 #include <cstring>
+#include <string>
 #include <vector>
 
 static int g_failed = 0;
@@ -95,6 +96,45 @@ int main() {
     g.assign(f.begin(), f.begin() + 112);
     CHECK(xnet::LanPing::MaxPlayersOf(g.data(), int(g.size())) == -1);
     CHECK(p.MaxPlayers(k1) == -1);
+    // (2026-12-29) the port's version after an announcement: it comes off whole, and is kept by the game's key
+    {
+        xnet::LanPing v;
+        const auto bare = Answer(0x40, 1, 0x30);
+        std::string got = "x";
+        CHECK(xnet::LanPing::StripVersion(bare.data(), int(bare.size()), got) == -1 && got.empty());
+        const auto tagged = xnet::LanPing::WithVersion(bare.data(), int(bare.size()), "v0.8.8+12 (abc1234)");
+        CHECK(tagged.size() == bare.size() + 4 + 19 + 1);
+        CHECK(xnet::LanPing::StripVersion(tagged.data(), int(tagged.size()), got) == int(bare.size()));
+        CHECK(got == "v0.8.8+12 (abc1234)");
+        // a byte count past the datagram, a broken magic, a control character, none: no version
+        auto bad = tagged;
+        bad.back() = 200;
+        CHECK(xnet::LanPing::StripVersion(bad.data(), int(bad.size()), got) == -1);
+        bad = tagged;
+        bad[bare.size()] = 'X';
+        CHECK(xnet::LanPing::StripVersion(bad.data(), int(bad.size()), got) == -1);
+        bad = tagged;
+        bad[bare.size() + 5] = '\n';
+        CHECK(xnet::LanPing::StripVersion(bad.data(), int(bad.size()), got) == -1);
+        bad = tagged;
+        bad.back() = 0;
+        CHECK(xnet::LanPing::StripVersion(bad.data(), int(bad.size()), got) == -1);
+        // a long version is cut to kMaxVersion
+        const std::string longv(60, 'v');
+        const auto cut = xnet::LanPing::WithVersion(bare.data(), int(bare.size()), longv.c_str());
+        CHECK(xnet::LanPing::StripVersion(cut.data(), int(cut.size()), got) == int(bare.size()) &&
+              got.size() == xnet::LanPing::kMaxVersion);
+        // by key: not heard, heard without one, heard with one
+        const uint8_t key[8] = {0x30, 0x31, 0x32, 0x33, 0x34, 0x35, 0x36, 0x37};
+        std::string ver;
+        CHECK(v.VersionOf(key, ver) == -1);
+        v.Versioned(bare.data(), int(bare.size()), "", 10);
+        CHECK(v.VersionOf(key, ver) == 0 && ver.empty());
+        v.Versioned(bare.data(), int(bare.size()), "v0.8.9", 20);
+        CHECK(v.VersionOf(key, ver) == 1 && ver == "v0.8.9");
+        v.Versioned(shortone.data(), int(shortone.size()), "v1", 30);  // not an announcement: ignored
+        CHECK(v.VersionOf(key, ver) == 1 && ver == "v0.8.9");
+    }
     if (g_failed) {
         std::printf("%d failed\n", g_failed);
         return 1;

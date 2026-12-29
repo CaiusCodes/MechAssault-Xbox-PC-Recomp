@@ -9,9 +9,11 @@
 // it hears, for Staging's "2 / 6 players" (MaxPlayers).
 #pragma once
 
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <cstring>
+#include <string>
 #include <vector>
 
 namespace xnet {
@@ -107,6 +109,52 @@ public:
         return -1;
     }
 
+    // mechassault-recomp patch (j, 2026-12-29: a friend joined j's LAN game from another version): the port's version
+    // after each announcement this PC sends, kVersionMagic, the version's text (ASCII, 1 to kMaxVersion bytes) and its
+    // byte count, read from the end. A copy without this (v0.8.8 and before) checks an announcement field by field
+    // (datagram_check.cpp) and, after the game's twelve fields, takes "MA" for a field tag above any it allows: it drops
+    // the announcement, so an older copy never lists a newer copy's game. A newer copy lists an older one's (no
+    // version), and another version's, as a game to update for, which it does not join (src/game/lan_menu.cpp).
+    static constexpr uint8_t kVersionMagic[4] = {'M', 'A', 'P', 'V'};
+    static constexpr size_t kMaxVersion = 40;
+    static std::vector<uint8_t> WithVersion(const uint8_t* d, int n, const char* version) {
+        std::vector<uint8_t> out(d, d + n);
+        const size_t len = std::min(std::strlen(version), kMaxVersion);
+        out.insert(out.end(), kVersionMagic, kVersionMagic + 4);
+        out.insert(out.end(), version, version + len);
+        out.push_back(uint8_t(len));
+        return out;
+    }
+    // an announcement ending in a version: its size without it, and the version; -1 (version empty) if it has none
+    static int StripVersion(const uint8_t* d, int n, std::string& version) {
+        version.clear();
+        if (!IsAnnouncement(d, n) || n < kKeyAt + 8 + 6) return -1;
+        const size_t len = d[n - 1];
+        if (len < 1 || len > kMaxVersion || size_t(n) < kKeyAt + 8 + 5 + len) return -1;
+        const int at = n - 1 - int(len);
+        if (std::memcmp(d + at - 4, kVersionMagic, 4) != 0) return -1;
+        for (size_t i = 0; i < len; i++)
+            if (d[at + int(i)] < 0x20 || d[at + int(i)] > 0x7E) return -1;
+        version.assign(reinterpret_cast<const char*>(d + at), len);
+        return at - 4;
+    }
+    // an announcement heard (after its checks), by its session key: the version it carried, empty for none
+    void Versioned(const uint8_t* d, int n, const std::string& version, uint64_t now_ms) {
+        if (!IsAnnouncement(d, n)) return;
+        Game& g = Find(d + kKeyAt, now_ms);
+        g.version = version;
+        g.version_heard = true;
+    }
+    // a listed game's version: 1 and the version when it said one, 0 for a copy too old to say, -1 when not heard
+    int VersionOf(const uint8_t* key, std::string& version) const {
+        for (const Game& g : games_)
+            if (std::memcmp(g.key.data(), key, 8) == 0 && g.version_heard) {
+                version = g.version;
+                return version.empty() ? 0 : 1;
+            }
+        return -1;
+    }
+
     // the game's ping in milliseconds (rounded), or -1 if not known
     int Ms(const uint8_t* key, uint64_t now_ms) const {
         for (const Game& g : games_)
@@ -130,6 +178,8 @@ private:
         double ms = -1;
         uint64_t heard_ms = 0;
         int most = -1;
+        std::string version;
+        bool version_heard = false;
     };
     Game& Find(const uint8_t* key, uint64_t now_ms) {
         for (Game& g : games_)

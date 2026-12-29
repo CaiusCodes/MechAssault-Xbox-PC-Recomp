@@ -122,6 +122,16 @@ int main() {
     CHECK(Ok(Announcement(u"Pilot", u"\\Maps\\Arena.map", std::u16string(63, u'x'))));  // a 128-byte map title
     CHECK(Announcement().size() != Announcement(u"Somebody Else").size());
 
+    // (2026-12-29) a newer copy's announcement ends in its version (sdk/runtime/xdk/lan_ping.h: "MAPV", the text, its
+    // byte count). This check is v0.8.8's own, so v0.8.8 and older copies drop it and never list a newer copy's game
+    for (const char* version : {"v0.8.9", "v", "v0.8.8+12 (abc1234)*", "v10.10.10+999 (0123456789ab)*"}) {
+        Bytes tagged = good;
+        tagged.insert(tagged.end(), {'M', 'A', 'P', 'V'});
+        tagged.insert(tagged.end(), version, version + std::strlen(version));
+        tagged.push_back(uint8_t(std::strlen(version)));
+        CHECK(!Ok(tagged));
+    }
+
     // header
     Bytes b = good;
     b[0] = 0;
