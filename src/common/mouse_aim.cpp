@@ -54,6 +54,7 @@
 
 namespace mechassault {
 bool InPlay();  // src/game/campaign.cpp
+bool MenuOverPlay();  // src/game/first_person.cpp: a menu is up over a game that goes on (a multiplayer pause menu)
 bool TakeTurnEnd(uint32_t mech, float& view);  // src/game/twist_snap.cpp
 }
 
@@ -185,6 +186,7 @@ uint32_t ControlOf(uint32_t pilot, uint32_t mech) {
 
 bool Find(Target& t) {
     if (!InPlay()) return LookState("not in play, the mouse drives the right stick");
+    if (MenuOverPlay()) return LookState("a menu over the game, the mouse is the menu's");
     uint32_t pilot = kernel::R32(kPilot);
     if (!pilot || kernel::R32(pilot) != kPilotVtable) return LookState("no pilot, the mouse drives the right stick");
     uint32_t mech = kernel::R32(pilot + kMechOfPilot);
@@ -474,7 +476,7 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
             // not drag never comes as a message, so it is read from the button state.
             if (g_nc_down && !(GetAsyncKeyState(VK_LBUTTON) & 0x8000) && !(GetAsyncKeyState(VK_RBUTTON) & 0x8000))
                 g_nc_down = false;
-            bool want = g_mouse_aim && !app::MenuOpen() && InPlay() && GetForegroundWindow() == hwnd && !IsIconic(hwnd) &&
+            bool want = g_mouse_aim && !app::MenuOpen() && InPlay() && !MenuOverPlay() && GetForegroundWindow() == hwnd && !IsIconic(hwnd) &&
                         !g_moving && !g_nc_down && (g_captured || CursorInClient(hwnd));
             if (!want) {
                 Release();
@@ -537,7 +539,7 @@ bool MouseMessage(void* hwnd_, uint32_t msg, uintptr_t wp, intptr_t lp, intptr_t
     SDL_Window* w = static_cast<SDL_Window*>(hwnd_);
     switch (msg) {
         case WM_INPUT: {
-            bool want = g_mouse_aim && !app::MenuOpen() && InPlay() && SDL_GetKeyboardFocus() == w;
+            bool want = g_mouse_aim && !app::MenuOpen() && InPlay() && !MenuOverPlay() && SDL_GetKeyboardFocus() == w;
             if (!want) {
                 Release();
                 break;
