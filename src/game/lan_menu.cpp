@@ -81,6 +81,7 @@ constexpr uint32_t kBackWord = 16;
 
 bool g_armed = false;  // the Multiplayer menu was up: the next profile screen may be skipped
 uint32_t g_games_list = 0, g_staging_list = 0;  // the two lists whose pings are coloured (their screens set them)
+uint32_t g_score_list = 0, g_score_ping_col = 0;  // and the match's scoreboard (White / Tab), its Ping column
 
 // the list widget (vtable 0x317398): a row's cell is drawn by 0xAFA80 (thiscall; x, y, width, cell, colour, selected;
 // ret 0x14); a cell is 0x14 bytes (+0 a picture, +4 / +8 its wide text's start and end, +0x10 flags: 1 a box behind
@@ -651,6 +652,74 @@ uint32_t CellText(int slot, const std::u16string& s) {
 
 }  // namespace
 
+namespace {
+
+// The match's scoreboard (White, Tab on the keyboard) with each player's ping (j 2026-12-28: "it'll be good to also see
+// player ping in the tab menu while in a multiplayer game"), in a System Link match only. The board is a list the
+// game lays out with 0x85300 (list, game type, ...): Player 235 and two or three columns of numbers, 511 of the list's
+// 512. Right after that (0x86B7F, the HUD's board, the list at its +0x78; 0x894C5, the match's end, at +0x58) the
+// Player column gives 72 to a last one, Ping. Each row is filled by 0x87100 for a player (esi, the MAPlayer; edi the
+// row, ebp the list) and done at 0x87297: its ping goes in the new column, as in Staging (the round trip the game
+// measures to that player's PC: StagingPings). This PC's own players and the bots (whose slots no PC has) show none.
+void ScoreColumns(X86Context& ctx, uint32_t list) {
+    const uint32_t session = kernel::CallGuest(ctx, kSession, {});
+    if (!Lan() || !list || !session || R32(session + 0x35C) == 2 || !mem::IsCommitted(list + kListWidths + 8)) return;
+    const uint32_t b = R32(list + kListWidths), e = R32(list + kListWidths + 4);
+    if (!b || e < b + 12 || e > b + 16 || (e - b) % 4) return;  // three or four columns, as the game made them
+    const uint32_t n = (e - b) / 4;
+    const uint32_t v = kernel::CallGuest(ctx, kNew, {4 * (n + 1)});
+    if (!v) return;
+    constexpr uint32_t kPingWidth = 72;
+    for (uint32_t k = 0; k < n; k++) W32(v + 4 * k, R32(b + 4 * k));
+    W32(v, R32(b) > kPingWidth + 120 ? R32(b) - kPingWidth : R32(b));
+    W32(v + 4 * n, kPingWidth);
+    W32(list + kListWidths, v);
+    W32(list + kListWidths + 4, v + 4 * (n + 1));
+    W32(list + kListWidths + 8, v + 4 * (n + 1));
+    SetRowCell(ctx, list + kListHeader, n, u"Ping", 5);
+    g_score_list = list;
+    g_score_ping_col = n;
+    LOG_FIRST(8, "lan menu: the scoreboard gets a Ping column (%u)", n);
+}
+
+// the ping to the PC that has the player in network slot `slot`, or -1 (this PC's, a bot's, none measured yet)
+int PingOfSlot(X86Context& ctx, uint32_t slot) {
+    const uint32_t count = R32(kLobbyPeerCount);
+    for (uint32_t i = 0; i < count && i < 64; i++) {
+        if ((CallThis(ctx, kLobby, kLobbyPeerIn, {i}) & 0xFF) == 0) continue;
+        const uint32_t rec = CallThis(ctx, kLobby, kLobbyPeer, {i});
+        if (!rec || !mem::IsCommitted(rec + 0x24) || !kernel::G<uint8_t>(rec + 5)) continue;
+        if (kernel::G<uint8_t>(rec + 6) == slot) return PingOf(NetPeerOf(i));
+    }
+    return -1;
+}
+
+}  // namespace
+
+void MechAssaultScoreColumnsHud(X86Context& ctx, uint8_t*) {
+    const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;
+    ScoreColumns(ctx, R32(ctx.esi + 0x78));
+    ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx;
+}
+void MechAssaultScoreColumnsEnd(X86Context& ctx, uint8_t*) {
+    const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;
+    ScoreColumns(ctx, R32(ctx.esi + 0x58));
+    ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx;
+}
+void MechAssaultScoreRowPing(X86Context& ctx, uint8_t*) {
+    const uint32_t list = ctx.ebp, player = ctx.esi, row = ctx.edi;
+    if (!Lan() || !list || list != g_score_list || !player || !mem::IsCommitted(player + 0xB8)) return;
+    const uint32_t b = R32(list + 0x94), e = R32(list + 0x98);
+    if (e < b || row >= (e - b) / 32) return;
+    const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;
+    const int ms = PingOfSlot(ctx, (kernel::G<uint16_t>(player + 0xB4) >> 8) & 7);
+    char text[24] = "";
+    if (ms >= 0) std::snprintf(text, sizeof(text), "%d ms", ms > 999 ? 999 : ms);
+    SetRowCell(ctx, b + 32 * row, g_score_ping_col, FromUtf8(text), 5);
+    LOG_FIRST(4, "lan menu: scoreboard row %u (slot %u): %d ms", row, (kernel::G<uint16_t>(player + 0xB4) >> 8) & 7, ms);
+    ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx;
+}
+
 // a list's cell is drawn (0xAFA80, thiscall; x, y, width, cell, colour, selected; ret 0x14): in the games list and
 // Staging a cell ending in a ping ("12 ms") draws the ping in its colour. A cell that is only the ping takes the colour
 // as it is drawn; one with more before it ("1/6  12 ms") is drawn twice, the rest in the list's colour where it always
@@ -659,7 +728,7 @@ bool MechAssaultListCell(X86Context& ctx, uint8_t*) {
     static bool inside = false;
     if (inside || !Lan()) return false;
     const uint32_t list = ctx.ecx;
-    if (!list || (list != g_games_list && list != g_staging_list)) return false;
+    if (!list || (list != g_games_list && list != g_staging_list && list != g_score_list)) return false;
     const uint32_t cell = R32(ctx.esp + 0x10);
     if (!cell || !mem::IsCommitted(cell + 0x14)) return false;
     const uint32_t text = R32(cell + 4), end = R32(cell + 8);
