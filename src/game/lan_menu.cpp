@@ -813,6 +813,23 @@ int PickedOtherVersion(uint32_t screen, std::string& version) {
     return r == 0 || r == 2 ? r : -1;
 }
 
+// the line under the list: three lines at most
+std::string OtherVersionLine(int which, const std::string& version) {
+    if (which == 0)
+        return Say("The host has an older version (v0.8.8 or earlier): it needs to update to play with you.",
+                   "Der Host hat eine ältere Version (v0.8.8 oder früher): Er muss aktualisieren, um mit dir zu spielen.",
+                   "L'hôte a une version plus ancienne (v0.8.8 ou avant) : il doit mettre le jeu à jour pour jouer avec vous.");
+    char text[256];
+    std::snprintf(text, sizeof(text),
+                  Say("Another version: the host has %s, you have %s. Both need the same one.",
+                      "Andere Version: Der Host hat %s, du hast %s. Beide brauchen dieselbe.",
+                      "Autre version : l'hôte a %s, vous avez %s. Il faut la même des deux côtés.")
+                      .c_str(),
+                  version.c_str(), xnet::LanOwnVersion());
+    return text;
+}
+
+// the box on Start or A
 std::string OtherVersionText(int which, const std::string& version) {
     const std::string own = xnet::LanOwnVersion();
     if (which == 0)
@@ -838,9 +855,9 @@ std::string OtherVersionText(int which, const std::string& version) {
 // guest memory for a text longer than a scratch slot holds
 uint32_t LongWide(int slot, const std::string& s) {
     static uint32_t base = 0;
-    if (!base) base = mem::AllocSystem(2 * 1024);
+    if (!base) base = mem::AllocSystem(4 * 1024);
     if (!base) return 0;
-    const uint32_t out = base + 1024 * uint32_t(slot & 1);
+    const uint32_t out = base + 1024 * uint32_t(slot & 3);
     const std::u16string w = FromUtf8(s);
     size_t i = 0;
     for (; i < w.size() && i < 510; i++) kernel::W16(out + 2 * uint32_t(i), uint16_t(w[i]));
@@ -864,7 +881,7 @@ bool LanVersionStatus(X86Context& ctx, uint32_t screen) {
     std::string version;
     const int which = PickedOtherVersion(screen, version);
     if (which < 0) return false;
-    W32(ctx.esp, LongWide(0, OtherVersionText(which, version)));
+    W32(ctx.esp, LongWide(0, OtherVersionLine(which, version)));
     return true;
 }
 
@@ -889,7 +906,7 @@ bool LanVersionBlocked(X86Context& ctx, uint32_t screen) {
     LOGI("lan menu: the picked game is from another version ('%s', this copy '%s'): not joined", version.c_str(),
          xnet::LanOwnVersion());
     const uint32_t text = LongWide(1, OtherVersionText(which, version));
-    const uint32_t title = kernel::CallGuest(ctx, kGameText, {R32(screen + 0xB8)});
+    const uint32_t title = LongWide(2, Say("UPDATE NEEDED", "UPDATE NÖTIG", "MISE À JOUR REQUISE"));
     kernel::CallGuest(ctx, kMessageBox, {screen, text, title, 1, screen + 0x7C, kBoxRedraw, screen, 0, 0});
     ctx.ecx = ecx, ctx.edx = edx;
     return true;
