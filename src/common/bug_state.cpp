@@ -66,7 +66,7 @@ std::vector<std::string> BugState() {
     out.push_back(line);
     out.push_back(std::string("In a mission: ") + (InPlay() ? "yes" : "no (menus, a movie or paused)"));
     out.push_back("Campaign node: " + Text(r.progress + 0x14, 64) + " (" + Text(r.progress + 0x54, 64) + ")");
-    uint32_t pilot = kernel::R32(r.pilot);
+    uint32_t pilot = LocalPilot(0);  // this PC's player, a LAN guest's too
     uint32_t mech = pilot && kernel::R32(pilot) == r.pilot_vtable ? kernel::R32(pilot + 0x10) : 0;
     if (mech && kernel::R32(mech) == r.mech_vtable) {
         uint32_t control = kernel::R32(mech + 0xC);

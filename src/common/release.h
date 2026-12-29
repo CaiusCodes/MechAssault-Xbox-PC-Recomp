@@ -36,6 +36,9 @@ const GameRelease& Current();
 bool Rev1();
 // an address the host code uses that only one feature needs: Rev 1's, or the original 2002 release's (each placed by
 // code matching, scripts/rev1/to2002.py, and checked against Rev 1's code)
+// this PC's player n (0, or 1 for split screen's second)'s pilot: in a System Link match on a guest's PC that is not
+// the pilot pointer above, which is the match's first player (src/common/mouse_aim.cpp)
+uint32_t LocalPilot(int n);
 inline uint32_t ByRelease(uint32_t rev1, uint32_t original) { return Rev1() ? rev1 : original; }
 
 }  // namespace mechassault

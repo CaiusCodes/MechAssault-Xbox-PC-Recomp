@@ -184,26 +184,47 @@ uint32_t ControlOf(uint32_t pilot, uint32_t mech) {
     return control && kernel::R32(control) == kControlVtable && kernel::R32(control + 8) == pilot ? control : 0;
 }
 
+}  // namespace
+
+// This PC's player n (0; 1 is split screen's second): the n-th of the match's players driven from this PC. The pilot
+// pointer (Current().pilot) is the match's first player, the host's in a System Link match, and the players follow it
+// every 8 bytes in the order they were made (people first, bots after); on a guest's PC the host's 'Mech has no
+// controller (v0.8.8 logs: a guest got no direct look, no views and the camera settings of split screen's second
+// player). While none is driven from here (an ejected pilot), the last one found while it is still one of the match's
+// pilots; else the match's first, as before, for player 1.
+uint32_t LocalPilot(int n) {
+    static std::atomic<uint32_t> last[2] = {};
+    if (n < 0 || n > 1) return 0;
+    int seen = 0;
+    bool last_there = false;
+    for (uint32_t i = 0; i < 8; i++) {
+        const uint32_t p = kernel::R32(kPilot + 8 * i);
+        if (!p || kernel::R32(p) != kPilotVtable) continue;
+        if (p == last[n].load()) last_there = true;
+        const uint32_t m = kernel::R32(p + kMechOfPilot);
+        if (!m || kernel::R32(m) != kMechVtable || !ControlOf(p, m)) continue;
+        if (seen++ == n) {
+            last[n] = p;
+            return p;
+        }
+    }
+    if (last_there) return last[n];
+    return n == 0 ? kernel::R32(kPilot) : 0;
+}
+
+namespace {
+
 bool Find(Target& t) {
     if (!InPlay()) return LookState("not in play, the mouse drives the right stick");
     if (MenuOverPlay()) return LookState("a menu over the game, the mouse is the menu's");
-    uint32_t pilot = kernel::R32(kPilot);
-    if (!pilot || kernel::R32(pilot) != kPilotVtable) return LookState("no pilot, the mouse drives the right stick");
-    uint32_t mech = kernel::R32(pilot + kMechOfPilot);
+    const uint32_t first = kernel::R32(kPilot);
+    if (!first || kernel::R32(first) != kPilotVtable) return LookState("no pilot, the mouse drives the right stick");
+    const uint32_t pilot = LocalPilot(0);  // the guest's own player in a System Link match, not the host's
+    const uint32_t mech = kernel::R32(pilot + kMechOfPilot);
     if (!mech || kernel::R32(mech) != kMechVtable) return LookState("pilot not in a 'Mech, the mouse drives the right stick");
-    uint32_t control = ControlOf(pilot, mech);
-    // The pilot pointer is the match's first player, the host's in a System Link match: on a guest's PC that 'Mech has
-    // no controller (v0.8.8 logs: a guest never got direct look). The match's players follow it every 8 bytes, in the
-    // order they were made (people first, bots after): this PC's player is the first one with a controller here.
-    for (uint32_t i = 1; !control && i < 8; i++) {
-        const uint32_t p = kernel::R32(kPilot + 8 * i);
-        if (!p || kernel::R32(p) != kPilotVtable) continue;
-        const uint32_t m = kernel::R32(p + kMechOfPilot);
-        if (!m || kernel::R32(m) != kMechVtable) continue;
-        if (const uint32_t c = ControlOf(p, m)) pilot = p, mech = m, control = c;
-    }
+    const uint32_t control = ControlOf(pilot, mech);
     if (!control) return LookState("'Mech without its controller, the mouse drives the right stick");
-    LookState(pilot == kernel::R32(kPilot) ? "direct look" : "direct look (this PC's player is not the match's first)");
+    LookState(pilot == first ? "direct look" : "direct look (this PC's player is not the match's first)");
     t.mech = mech;
     t.control = control;
     return true;

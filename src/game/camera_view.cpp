@@ -101,7 +101,7 @@ void MechAssaultCameraBegin(X86Context& ctx, uint8_t*) {
     using namespace mechassault;
     g_saved.camera = 0;
     const uint32_t cam = ctx.ecx;
-    const bool second = kernel::R32(cam + 8) != kernel::R32(Current().pilot);
+    const bool second = kernel::R32(cam + 8) != LocalPilot(0);  // a LAN guest's own player is not the match's first
     auto percent = [](uint32_t v, uint32_t most) { return float(std::clamp(v, 50u, most)) / 100.0f; };
     const float d = percent(second ? g_camera_distance_2 : g_camera_distance, 200);
     const float over_d = percent(second ? g_shoulder_distance_2 : g_shoulder_distance, 200);

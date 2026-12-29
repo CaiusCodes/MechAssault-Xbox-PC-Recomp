@@ -172,7 +172,7 @@ uint32_t ShoulderMech(uint32_t cam, bool second) { return ViewNow(second) == 2 ?
 
 // the end of a MACameraThird's update (src/game/camera_view.cpp)
 void FirstPersonCamera(X86Context& ctx, uint32_t cam) {
-    const bool second = R32(cam + 8) != R32(Current().pilot);
+    const bool second = R32(cam + 8) != LocalPilot(0);  // a LAN guest's own player is not the match's first
     if (second && Since(g_moved[1]) > 1000) g_first_pad = int(R32(kernel::CallGuest(ctx, kSession, {}) + kSessionPad) & 3);
     g_moved[second] = Clock::now();
     View& v = g_views[second];
