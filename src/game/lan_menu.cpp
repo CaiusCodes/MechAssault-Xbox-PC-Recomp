@@ -759,6 +759,22 @@ bool MechAssaultListCell(X86Context& ctx, uint8_t*) {
     // header's cell put back as it was after
     if (list == g_staging_list) {
         const uint32_t hb = R32(list + kListHeader), he = R32(list + kListHeader + 4);
+        // (j 2026-12-29: "usually the tick is if a player is ready") the header's first cell, left of Player, is
+        // the game's gold tick picture: it read as a ready mark, so it is drawn without its picture (the white
+        // ticks on the player rows still show who is ready)
+        if (hb && he >= hb + 0x14 * 5 && cell == hb) {
+            const uint32_t picture = R32(cell);
+            if (!picture) return false;
+            W32(cell, 0);
+            inside = true;
+            CallThis(ctx, list, kDrawCell,
+                     {R32(ctx.esp + 4), R32(ctx.esp + 8), R32(ctx.esp + 0xC), cell, R32(ctx.esp + 0x14),
+                      R32(ctx.esp + 0x18)});
+            inside = false;
+            W32(cell, picture);
+            LOG_FIRST(1, "lan menu: Staging's header tick left out");
+            return true;
+        }
         if (hb && he >= hb + 0x14 * 5 && cell == hb + 0x14 * 4) {
             const uint32_t word = CellText(2, u"Ping");
             if (!word) return false;
