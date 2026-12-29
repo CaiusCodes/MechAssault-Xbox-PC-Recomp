@@ -3339,6 +3339,16 @@ ID3D12Resource* D3D12Backend::BindGuestTexture(const State& s, int stage, const 
     // mechassault-recomp patch: the menus' highlight bar, a 512x64 DXT1 glow behind the chosen item (RecordPrompt)
     if (stage == 0) bound0_bar_ = d.width == 512 && d.height == 64 && d.format == 0xC;
     FillTextureView(drawn, d, stages.sv[stage]);
+    // mechassault-recomp patch (j, 2026-12-30): an image drawn in the texture's place (AI textures, a pack's) draws
+    // only the levels the console's texture has, plus its larger ones. AI images carry a whole mip chain, but most
+    // of the game's effect textures (fire, flashes, shots, smoke: 770 of its 1955) have one level, and the console
+    // draws those sharp at any size; the chain's small levels drew a shot far away or seen edge on as a blurred
+    // square of colour
+    if (tx.swap && !d.cube && d.depth == 1) {
+        uint32_t extra = 0;
+        while (extra < 4 && (d.width << (extra + 1)) <= drawn.d.width) extra++;
+        stages.sv[stage].Texture2D.MipLevels = std::min(drawn.levels, d.levels + extra);
+    }
     if (fi.depth) info.shadow = ShadowDepthKind(d.format);
     if (ext_) ext_->Sampled(d, nullptr, tx.flags, info);
     return drawn.res.Get();
@@ -3385,6 +3395,8 @@ void D3D12Backend::LatchPackImage(Tex& tx) {
 void D3D12Backend::CreatePackTexture(Tex& r, const texturedumper::Image& img) {
     r.fmt = img.format;
     r.levels = uint32_t(img.levels.size());
+    r.d.width = img.width;  // mechassault-recomp patch: the levels it draws (BindGuestTexture)
+    r.d.height = img.height;
     D3D12_HEAP_PROPERTIES hp{D3D12_HEAP_TYPE_DEFAULT};
     D3D12_RESOURCE_DESC td = Texture2DDesc(r.fmt, img.width, img.height);
     td.MipLevels = UINT16(r.levels);
