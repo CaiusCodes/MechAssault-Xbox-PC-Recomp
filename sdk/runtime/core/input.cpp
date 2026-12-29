@@ -3,6 +3,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <cwchar>
@@ -263,26 +264,59 @@ void ApplyTaps(Pad& p) {
 // mechassault-recomp patch: the game restarts itself at once on the press that closes "the host left" after a match
 // (kernel::Relaunch, --relaunched): that button, still down as the new run starts, is kept from it until let go, or
 // the screen it lands on takes it for a press of its own (the LAN games list: "Select a game before attempting to join")
+// Only what was down before: the old run says which buttons those were (KeepHeldForRestart), and what is down at a
+// port's first report was pressed in between. Every press of the first 2.5 s used to count as from before, and was lost:
+// a player back in the LAN lobby about a second after the restart who pressed X (Ready) at once was not made ready.
+constexpr const char* kHeldEnv = "MECHASSAULT_HELD";  // a port's buttons, then its A B X Y black white; 6 hex digits each
+static uint32_t g_down[4] = {};                       // the same, as last read (g_tap_lock)
+static uint32_t DownBits(const Pad& p) {
+    uint32_t down = uint32_t(p.buttons) << 8;
+    for (int i = 0; i < 6; i++)
+        if (p.analog[i] > 0x20) down |= 1u << i;
+    return down;
+}
+void KeepHeldForRestart() {
+    char text[25] = {};
+    {
+        std::lock_guard lock(g_tap_lock);
+        std::snprintf(text, sizeof(text), "%06X%06X%06X%06X", g_down[0], g_down[1], g_down[2], g_down[3]);
+    }
+#ifdef _WIN32
+    SetEnvironmentVariableA(kHeldEnv, text);
+#else
+    setenv(kHeldEnv, text, 1);
+#endif
+}
 void HoldBackFromBeforeRestart(int port, Pad& p) {
-    static const bool relaunched = app::Relaunched();  // mechassault-recomp patch: Linux too
-    if (!relaunched || port < 0 || port > 3) return;
-    static const auto start = std::chrono::steady_clock::now();
-    static uint16_t buttons[4] = {};
-    static uint8_t analog[4] = {};  // A B X Y black white, a bit each
+    if (port < 0 || port > 3) return;
     std::lock_guard lock(g_tap_lock);
-    // anything down in the run's first moments (the press may reach the new run a little late) is from before
-    if (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(2500)) {
-        buttons[port] |= p.buttons;
-        for (int i = 0; i < 6; i++)
-            if (p.analog[i] > 0x20) analog[port] |= uint8_t(1 << i);
+    const uint32_t down = DownBits(p);
+    g_down[port] = down;
+    static const bool relaunched = app::Relaunched();  // mechassault-recomp patch: Linux too
+    if (!relaunched) return;
+    static const auto start = std::chrono::steady_clock::now();
+    static uint32_t before[4] = {};  // down as the old run ended, not seen here yet
+    static uint32_t held[4] = {};    // kept from the game until let go
+    static bool reported[4] = {};
+    static const bool read = [] {
+        const char* e = std::getenv(kHeldEnv);
+        if (e && std::strlen(e) == 24)
+            for (int i = 0; i < 4; i++) before[i] = uint32_t(std::strtoul(std::string(e + 6 * i, 6).c_str(), nullptr, 16));
+        return true;
+    }();
+    (void)read;
+    if (p.connected && !reported[port]) {
+        reported[port] = true;
+        held[port] = down;
     }
-    buttons[port] &= p.buttons;  // let go: no longer held back
-    p.buttons &= uint16_t(~buttons[port]);
-    for (int i = 0; i < 6; i++) {
-        if (!(analog[port] & (1 << i))) continue;
-        if (p.analog[i] <= 0x20) analog[port] &= uint8_t(~(1 << i));
-        else p.analog[i] = 0;
-    }
+    // a button that was down may reach the new run a little late
+    if (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(2500)) held[port] |= down & before[port];
+    before[port] &= ~down;  // seen: once let go, its next press is the player's
+    held[port] &= down;     // let go: no longer held back
+    if (held[port]) LOG_FIRST(4, "input: port %d: %06X down since before the restart, kept from the game until let go", port, held[port]);
+    p.buttons &= uint16_t(~(held[port] >> 8));
+    for (int i = 0; i < 6; i++)
+        if (held[port] & (1u << i)) p.analog[i] = 0;
 }
 void QueueTaps(const std::string& taps) {
     std::lock_guard lock(g_tap_lock);

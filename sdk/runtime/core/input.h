@@ -25,6 +25,9 @@ Pad LastTitleRead(int port);
 // again (src/game/online_menu.cpp)
 void QueueTaps(const std::string& taps);
 bool Tapping();
+// mechassault-recomp patch: just before the game restarts itself: the buttons now down, for the new run to keep from the
+// game until they are let go (input.cpp, HoldBackFromBeforeRestart)
+void KeepHeldForRestart();
 bool AnyController();  // mechassault-recomp patch: a real controller is connected
 // mechassault-recomp patch (from Breakdown): the kind of the controller on a port, for the button prompts (SDL's gamepad
 // type and USB ids)
