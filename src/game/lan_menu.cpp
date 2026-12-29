@@ -76,6 +76,7 @@ constexpr uint32_t kLobbyPeerCount = 0x3C9BF0;           // how many peer slots 
 constexpr uint32_t kLobbyPeerIn = 0x1DF690;              // thiscall (lobby; i) -> a peer is in slot i
 constexpr uint32_t kLobbyPeer = 0x1DF6D0;                // thiscall (lobby; i) -> its record
 constexpr uint32_t kPeerLayer = 0x3C9BE8;                // the lobby's peer layer: how many slots at +8, peers at +0x24
+constexpr uint32_t kLobbyPeers = 0x24;                   // in the lobby: the peer layer, or 0 without a network game
 constexpr uint32_t kNet = 0x3B5948;                      // the network layer: its peers at +0x128, how many at +0x124
 constexpr uint32_t kNetPeers = 0x128, kNetPeerCount = 0x124, kNetPeerSize = 0x7C8, kNetPeerAddress = 0x28;
 constexpr uint32_t kNetPeerPings = 0x2C8;                // 64 round trips: ms (u16) at +0xD0 + 16 i, the next i at +0x4C8
@@ -515,6 +516,11 @@ uint32_t NetPeerOf(uint32_t i) {
     return R32(v + kNetPeerAddress) ? v : 0;
 }
 
+// how many peer slots to walk: none without a network game. Leaving a LAN lobby puts the lobby's pointer to its peer
+// layer back to 0 but leaves the layer's count, and 0x1DF690 (kLobbyPeerIn) reads through that pointer: a Local game's
+// Staging after a LAN lobby crashed at guest 0x24 (GitHub #23, Nikguy321's find and fix)
+uint32_t LobbyPeerCount() { return R32(kLobby + kLobbyPeers) ? R32(kLobbyPeerCount) : 0; }
+
 // a network peer's ping: the mean of its last 3 round trips (one a second), or -1 before the first
 int PingOf(uint32_t peer) {
     if (!peer || !mem::IsCommitted(peer + kNetPeerPings + 0x4CC)) return -1;
@@ -544,7 +550,7 @@ void StagingPings(X86Context& ctx, uint32_t list) {
         last = now;
         last_list = list;
         rows.clear();
-        const uint32_t count = R32(kLobbyPeerCount);  // the peer layer's +8
+        const uint32_t count = LobbyPeerCount();  // the peer layer's +8
         for (uint32_t i = 0; i < count && i < 64; i++) {
             if ((CallThis(ctx, kLobby, kLobbyPeerIn, {i}) & 0xFF) == 0) continue;
             const uint32_t rec = CallThis(ctx, kLobby, kLobbyPeer, {i});
@@ -701,7 +707,7 @@ void ScoreColumns(X86Context& ctx, uint32_t list) {
 
 // the ping to the PC that has the player in network slot `slot`, or -1 (this PC's, a bot's, none measured yet)
 int PingOfSlot(X86Context& ctx, uint32_t slot) {
-    const uint32_t count = R32(kLobbyPeerCount);
+    const uint32_t count = LobbyPeerCount();
     for (uint32_t i = 0; i < count && i < 64; i++) {
         if ((CallThis(ctx, kLobby, kLobbyPeerIn, {i}) & 0xFF) == 0) continue;
         const uint32_t rec = CallThis(ctx, kLobby, kLobbyPeer, {i});
