@@ -133,15 +133,35 @@ uint32_t StartPicture(X86Context& ctx) {
     return R32(scratch + 4);
 }
 
-// the prompt's picture: Start's with a controller, A's (drawn as Enter) with the keyboard and mouse
+// a texture's references (its count at +8): slot 0x24 adds one, 0x28 lets one go and frees it at none (0x3D850 and
+// 0x3F7C0, to 0x2EAD0 and 0x2EAE0). An image widget holds one on the picture at its +0xA4 and lets it go when it goes
+// (0x91390).
+void TextureRef(X86Context& ctx, uint32_t texture, uint32_t slot) {
+    if (Ok(texture, 0xC) && Ok(R32(texture), 0x2C)) CallThis(ctx, texture, R32(R32(texture) + slot), {});
+}
+
+// the prompt's picture: Start's with a controller, A's (drawn as Enter) with the keyboard and mouse. The picture the
+// widget holds is swapped with its reference (one added to the new one before one goes from the old), and this keeps
+// one of its own on both, so neither is ever freed under it. Without that, the first Staging's widget freed the Start
+// picture as it went, and the next Staging (Local or LAN, hosted) drew a freed texture and crashed (0x91690).
 void Picture(X86Context& ctx, uint32_t icon) {
     static uint32_t widget = 0, own = 0, start = 0;
     static bool tried = false;
+    static int64_t seen = -100000;
     if (!Ok(icon, 0xA8)) return;
-    if (icon != widget) {
+    const uint32_t cur = R32(icon + 0xA4);
+    const int64_t now = NowMs();
+    const bool away = now - seen > 250;  // Staging was gone (or not updated) for a while: take nothing kept for given
+    seen = now;
+    if (icon != widget || away || (cur != own && cur != start)) {
+        // the same widget after a pause, still showing the Start picture: A's is the one kept before
+        const bool kept = icon == widget && cur && cur == start && own;
         widget = icon;
-        own = R32(icon + 0xA4);
-        start = 0;
+        if (!kept) {
+            own = cur;
+            TextureRef(ctx, own, 0x24);
+        }
+        start = 0;  // loaded again: the load hands this one reference
         tried = false;
     }
     const bool keys = mechassault::PromptsForKeyboard();
@@ -151,7 +171,11 @@ void Picture(X86Context& ctx, uint32_t icon) {
         LOGI("staging: the Start button's picture %s", start ? "loaded" : "not found: the prompt keeps A's");
     }
     const uint32_t want = !keys && start ? start : own;
-    if (want && R32(icon + 0xA4) != want) W32(icon + 0xA4, want);
+    if (want && cur != want) {
+        TextureRef(ctx, want, 0x24);
+        W32(icon + 0xA4, want);
+        TextureRef(ctx, cur, 0x28);
+    }
 }
 
 // the prompt's look: dim while the host may not launch, as the game drew it otherwise
