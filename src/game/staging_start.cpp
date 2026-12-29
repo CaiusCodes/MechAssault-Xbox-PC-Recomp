@@ -4,15 +4,23 @@
 //
 // Staging (MAMenuNetLanLobby, vtable 0x315298) gives the host the prompt A Launch (layout names "Button A" and
 // "select text"); a guest readies with X. The host's A or Start (its update 0xA6360, at 0xA67D2: no box up over it,
-// this PC hosts, button 4 or 8 pressed) goes on to the launch at 0xA67F6, where the game's own checks follow (fewer
+// this PC hosts, Start (button 4) or A (8) pressed) goes on to the launch at 0xA67F6, where the game's own checks follow (fewer
 // than two ready players: a box, "You need at least two players to start the game.").
 //   - The prompt reads A Start Game, drawn dim (the icon's tint at +0xB8, the word's colour for its state at
 //     +0xDE + 4 * state, ARGB) while a player in the list has not readied, and A and Start do nothing then (the hook
 //     at 0xA67F6 goes on where the update goes with no button). A player is ready when his row's first cell (the tick)
 //     has its picture (the cell's +0, the list's rows at +0x94, 32 bytes, their cells from +0 at 0x14 bytes each).
+//   - Start Game is Start (j 2026-12-29), not A: the update's A test (0xA67E2) is passed over on the host's PC, and the
+//     prompt shows the Start button's picture with a controller (the widget's texture at +0xA4, loaded by name as the
+//     image widget's own load does, 0x915E3: the textures' keeper from 0x34940, its slot 0x40 (name, out)). With the
+//     keyboard and mouse the prompt keeps A's picture, drawn as Enter, and Enter and a click on the prompt press Start
+//     there (src/common/keyboard_pad.cpp, StagingHostStart); a click anywhere else in the host's Staging does nothing.
 //   - Once the game launches, the line the game sets to "Waiting for other players. . ." (text 0x7DC9 on widget 306 at
 //     0xA64B8) reads "Now loading. . ." instead.
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <cstring>
 #include <initializer_list>
 #include <string>
 
@@ -22,6 +30,10 @@
 #include "game/bots.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
+
+namespace mechassault {
+bool PromptsForKeyboard();  // src/common/keyboard_pad.cpp: the prompts are drawn for the keyboard and mouse
+}
 
 namespace {
 
@@ -34,7 +46,8 @@ constexpr uint32_t kSession = 0x1CB280;      // cdecl () -> the network session
 constexpr uint32_t kSessionHost = 0x1C3F50;  // thiscall (session) -> this PC hosts
 constexpr uint32_t kFindWidget = 0x6A230;    // thiscall (tree; id)
 constexpr uint32_t kSetText = 0x8F520;       // thiscall (text widget; wide text): the widget keeps a copy at +0xAC
-constexpr uint32_t kLine = 0x132;            // Staging's free line
+constexpr uint32_t kLine = 0x132;
+constexpr uint32_t kBoxUp = 0x847C0;         // thiscall (screen) -> a message box is up over it            // Staging's free line
 constexpr uint32_t kIconTint = 0xB8, kTextColours = 0xDE, kState = 0x48, kText = 0xAC;
 constexpr uint32_t kDimTint = 0x80404040;
 
@@ -97,6 +110,49 @@ bool AllReady(uint32_t self) {
 }
 
 uint32_t g_blocked_on = 0;  // the Staging whose host may not launch yet (as of its last update)
+uint32_t g_host_on = 0;     // the Staging this PC hosts (as of its last update)
+std::atomic<int64_t> g_host_at{-100000};  // when, in ms
+int64_t NowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+// the Start button's picture, as the image widgets load theirs (0x915E3)
+constexpr uint32_t kTextures = 0x34940;  // cdecl (out the textures' keeper)
+constexpr const char* kStartPicture = "\\sprites\\Controls\\button_start.tif";
+uint32_t StartPicture(X86Context& ctx) {
+    static uint32_t scratch = 0;
+    if (!scratch && !(scratch = mem::AllocSystem(64))) return 0;
+    std::memcpy(kernel::HostPtr(scratch + 16), kStartPicture, std::strlen(kStartPicture) + 1);
+    W32(scratch, 0);
+    W32(scratch + 4, 0);
+    kernel::CallGuest(ctx, kTextures, {scratch});
+    const uint32_t keeper = R32(scratch);
+    if (!Ok(keeper, 4) || !Ok(R32(keeper), 0x44)) return 0;
+    CallThis(ctx, keeper, R32(R32(keeper) + 0x40), {scratch + 16, scratch + 4});
+    return R32(scratch + 4);
+}
+
+// the prompt's picture: Start's with a controller, A's (drawn as Enter) with the keyboard and mouse
+void Picture(X86Context& ctx, uint32_t icon) {
+    static uint32_t widget = 0, own = 0, start = 0;
+    static bool tried = false;
+    if (!Ok(icon, 0xA8)) return;
+    if (icon != widget) {
+        widget = icon;
+        own = R32(icon + 0xA4);
+        start = 0;
+        tried = false;
+    }
+    const bool keys = mechassault::PromptsForKeyboard();
+    if (!keys && !start && !tried) {
+        tried = true;
+        start = StartPicture(ctx);
+        LOGI("staging: the Start button's picture %s", start ? "loaded" : "not found: the prompt keeps A's");
+    }
+    const uint32_t want = !keys && start ? start : own;
+    if (want && R32(icon + 0xA4) != want) W32(icon + 0xA4, want);
+}
 
 // the prompt's look: dim while the host may not launch, as the game drew it otherwise
 struct Dim {
@@ -136,23 +192,57 @@ void StagingStart(X86Context& ctx, uint32_t self, uint32_t next) {
     const bool host = session && (CallThis(ctx, session, kSessionHost, {}) & 0xFF);
     const bool ready = AllReady(self);
     g_blocked_on = host && !ready ? self : 0;
+    g_host_on = host ? self : 0;
     if (!host) return;
+    // Enter and a click press Start only with no box up over the screen (they answer it as A)
+    if (!(CallThis(ctx, self, kBoxUp, {}) & 0xFF)) g_host_at.store(NowMs());
     const uint32_t tree = R32(self + kTree);
     const uint32_t icon = Named(tree, "Button A"), word = Named(tree, "select text");
     if (!word) return;
     SetTextIfNot(ctx, word, bots::Say("Start Game", "Spiel starten", "Lancer"));
+    Picture(ctx, icon);
     Look(icon, word, !ready);
     static int logged = -1;
     if (logged != int(ready)) LOGI("staging: Start Game %s", ready ? "on (every player is ready)" : "greyed out (a player is not ready)");
     logged = int(ready);
 }
 
+namespace {
+// a button's press is taken (as the game's own handlers do): a press held back stays pending until it is, and would
+// start the game the moment every player is ready (12 bytes a button, its let-go time at +8, 20 buttons a pad: Start
+// 4, A 8)
+constexpr uint32_t kButtons = 0x37ED08, kClock = 0x37F66C;
+bool Take(uint32_t button) {
+    bool took = false;
+    for (uint32_t pad = 0; pad < 5; pad++) {
+        const uint32_t at = kButtons + 12 * (button + 20 * pad) + 8;
+        if (R32(at) > R32(kClock)) W32(at, 0), took = true;
+    }
+    return took;
+}
+}  // namespace
+
+// the host's Staging is up (keyboard_pad.cpp: Enter and a click on the prompt press Start)
+bool StagingHostStart() { return NowMs() - g_host_at.load() < 200; }
+
 }  // namespace mechassault
+
+// the host's A in Staging (0xA67E2, its test once Start's found none; esi the screen): passed over, Start Game is
+// Start (on_true 0xA6445, on as with no button)
+bool MechAssaultStagingSkipA(X86Context& ctx, uint8_t*) {
+    if (!g_host_on || ctx.esi != g_host_on) return false;
+    if (mechassault::Take(8)) LOG_FIRST(4, "staging: A passed over (Start Game is Start)");
+    return true;
+}
 
 // the host's A or Start in Staging (0xA67F6, esi the screen): true while a player has not readied, and the update
 // goes on as with no button (on_true 0xA6445)
 bool MechAssaultStagingLaunch(X86Context& ctx, uint8_t*) {
-    return g_blocked_on && ctx.esi == g_blocked_on;
+    if (!g_blocked_on || ctx.esi != g_blocked_on) return false;
+    mechassault::Take(4);
+    mechassault::Take(8);
+    LOG_FIRST(4, "staging: Start held back (a player is not ready)");
+    return true;
 }
 
 // the game launches: Staging's line reads "Waiting for other players. . ." (just set, 0xA64DA, esi the screen); it

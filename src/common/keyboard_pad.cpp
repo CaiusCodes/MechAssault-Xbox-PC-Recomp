@@ -42,7 +42,8 @@ bool StickUpLooksUp(int port);  // src/game/invert_y.cpp: the game's Invert Y Ax
 // and a click on it, which cycles it
 int StagingCellUnderCursor();
 bool TestMenuClickDown();  // src/game/prompts.cpp: XBE_MENU_CLICK (test aid)
-int NewGameClick();  // src/game/bots_menu.cpp: on New Game a click is A (-1), nothing (0) or the row's >> (1)
+int NewGameClick();
+bool StagingHostStart();  // src/game/staging_start.cpp: the host's Staging (Start Game is Start; Enter and a click on it too)  // src/game/bots_menu.cpp: on New Game a click is A (-1), nothing (0) or the row's >> (1)
 void StagingCellClicked(int cell);
 void FirstPersonPad(int port, const input::Pad& pad);  // src/game/first_person.cpp: its D-pad switches the view
 void SwitchView(int port);
@@ -522,6 +523,7 @@ void KeyboardPad(int port, input::Pad& pad) {
     FirstPersonPad(port, pad);
 #ifdef MECHASSAULT_APP
     if (port != 0) return;
+    const uint8_t pad_a = pad.analog[kA];  // the controller's own A, not the keyboard's or the mouse's
     // menus: left click selects (A), right click goes back (B); in play they keep their bindings (fire, cycle weapons).
     // A change counts once it has held for 0.1 s: the word flickers for a frame as one screen gives way to the next
     {
@@ -596,6 +598,7 @@ void KeyboardPad(int port, input::Pad& pad) {
                 clicked = arrow == -1 ? kDLeft : arrow == 1 ? kDRight : arrow < 0 ? kDUp : kDDown;
         if (clicked == -1)  // New Game: A starts the game (its prompt says Start Game), a click on a row steps it
             if (int ng = NewGameClick(); ng >= 0) clicked = ng ? kDRight : kClickTaken;
+        if (clicked == -1 && StagingHostStart()) clicked = kClickTaken;  // the host's Staging: only the prompt starts
     }
     if (!down) clicked = -1;
     was_down = down;
@@ -620,6 +623,12 @@ void KeyboardPad(int port, input::Pad& pad) {
     if (int16_t v = axis(kLookLeft, kLookRight)) pad.rx = v;
     // the look keys keep their direction (K down, I up) when the game's Invert Y Axis is Off (src/game/invert_y.cpp)
     if (int16_t v = axis(kLookDown, kLookUp)) pad.ry = StickUpLooksUp(port) ? int16_t(-v) : v;
+    // the host's Staging starts the game with Start (j 2026-12-29: "it should be enter I guess or clickable"): Enter and
+    // a click on the Start Game prompt are the keyboard's and the mouse's A there, so they press Start instead
+    if (g_menu && StagingHostStart() && pad.analog[kA] && !pad_a) {
+        pad.analog[kA] = 0;
+        pad.buttons |= uint16_t(1u << 4);
+    }
 #else
     (void)port;
     (void)pad;
