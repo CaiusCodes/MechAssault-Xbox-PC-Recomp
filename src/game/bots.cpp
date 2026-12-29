@@ -244,6 +244,7 @@ struct Match {
     bool local = false;    // one console
     Options o;
     std::vector<uint16_t> words;  // the bots' network words
+    std::vector<std::string> names;  // and their names, in the same order
     bool ways = false;     // the map of ways was seen to
     bool open = false;     // built without the no-go bitmap: bots step anywhere
     bool teams = false;    // a team game
@@ -374,6 +375,7 @@ void Make(X86Context& ctx) {
         W32(info + 0x1C, uint32_t(people.size()) + uint32_t(i));                 // its place, which picks its nation
         kernel::CallGuest(ctx, kMakePlayer, {info, session});
         g.words.push_back(uint16_t(1 | slot << 8));
+        g.names.push_back(name);
         LOGI("bots: %s, slot %d, 'Mech %u, %s %u", name.c_str(), slot, R32(info + 0x10), teams ? "side" : "colour", R32(info + 0x14));
     }
     ctx.eax = regs[0], ctx.ecx = regs[1], ctx.edx = regs[2];
@@ -1719,6 +1721,27 @@ void MechAssaultBotsSides(X86Context& ctx, uint8_t*) {
     ctx.ecx = ecx, ctx.edx = edx;
     if (o.count > 0 && people < kMostPlayers) ctx.eax = 2;
     else ctx.eax = eax;
+}
+
+// A player's name for the game's messages (0x1CCD80, thiscall (session; network word) -> wide text) comes from the
+// session's list of people only, so a bot's is empty: "%s destroyed %s." (0x1D0A7F) read " destroyed ." when a bot
+// destroyed another and "destroyed <name>." when a bot destroyed a person. At its return (0x1CCDCA, the word at
+// [esp+4], eax the name) an empty name for a bot's word becomes the bot's own. The bots are made alike on every PC, so
+// every PC finds the same names.
+void MechAssaultBotsName(X86Context& ctx, uint8_t*) {
+    if (!g.active || !ctx.eax || kernel::R16(ctx.eax) != 0) return;
+    const uint16_t word = kernel::R16(ctx.esp + 4);
+    const auto it = std::find(g.words.begin(), g.words.end(), word);
+    if (it == g.words.end()) return;
+    const size_t i = size_t(it - g.words.begin());
+    if (i >= g.names.size()) return;
+    static uint32_t buf = 0;  // one name at a time: each caller copies it before asking again
+    if (!buf && !(buf = mem::AllocSystem(128))) return;
+    const std::string& n = g.names[i];
+    const size_t len = std::min<size_t>(n.size(), 31);
+    for (size_t k = 0; k < len; k++) kernel::W16(buf + 2 * uint32_t(k), uint16_t(uint8_t(n[k])));
+    kernel::W16(buf + 2 * uint32_t(len), 0);
+    ctx.eax = buf;
 }
 
 // an AI 'Mech's step asks the no-go bitmap (0x1A19BC): in an arena whose map was made without it, a bot steps anywhere
