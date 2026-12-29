@@ -5,6 +5,7 @@
 #include <fstream>
 
 #include "app/app.h"
+#include "core/input.h"
 #include "kernel/kernel.h"
 
 #ifdef _WIN32
@@ -183,6 +184,7 @@ std::wstring HandoverEvent(unsigned long process) {
 
 void Relaunch(const char* exe) {
     logx::Flush();
+    input::KeepHeldForRestart();  // mechassault-recomp patch
     // mechassault-recomp patch (restart review): what the game wrote to files it still holds open reaches the disk
     // first; _Exit and exec drop what the C library still buffers
     std::fflush(nullptr);
