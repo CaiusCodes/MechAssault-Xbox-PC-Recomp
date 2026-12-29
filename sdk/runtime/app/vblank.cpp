@@ -114,6 +114,12 @@ void Check(clock::time_point now) {
 void Decide() {
     int every = int(std::lround(kConsoleMs / g_period_ms));
     bool ok = every >= 1 && every <= 4 && std::fabs(every * g_period_ms - kConsoleMs) <= kConsoleMs * kTolerance;
+    // mechassault-recomp patch (LAN logs, 2026-12-29): the measured rate must also be the mode's own (Windows lists
+    // 59.94 Hz as 59). A variable refresh (G-Sync, FreeSync) display's blanks follow the game's own presents, so it
+    // measured 51, 58.96, 63 or 81 Hz on a 120 Hz mode on a player's PC: the timer then, not a lock to a wrong rate
+    const double measured = 1000.0 / g_period_ms;
+    const bool off_mode = g_hz > 1 && std::fabs(measured - double(g_hz)) > std::max(1.5, 0.02 * double(g_hz));
+    if (off_mode) ok = false;
     Phase was = g_phase;
     int was_every = g_every;
     g_phase = ok ? Phase::Locked : Phase::Timer;
@@ -122,6 +128,9 @@ void Decide() {
         if (ok)
             LOGR("vblank: display %.3f Hz, console blank on every %d display blank(s), %.3f Hz", 1000.0 / g_period_ms,
                  every, 1000.0 / (every * g_period_ms));
+        else if (off_mode)
+            LOGR("vblank: display %.3f Hz, not its mode's %u Hz (variable refresh?), console blank from the 60 Hz timer",
+                 measured, g_hz);
         else
             LOGR("vblank: display %.3f Hz, no whole multiple of 60 Hz, console blank from the 60 Hz timer",
                  1000.0 / g_period_ms);
@@ -176,7 +185,11 @@ bool WaitDisplayVBlank() {
         case Phase::Timer:
             return false;
         case Phase::Measuring:
-            if (!g_out.out || !WaitOne()) return false;
+            // mechassault-recomp patch (LAN logs, 2026-12-29): two blanks back to back, the second one timed from the
+            // first. One wait a call timed the caller's 60 Hz timer as well: a 120 Hz display measured 60 Hz every
+            // time and locked on every blank (120 console blanks a second) until the check 10 to 13 s later
+            g_last = {};
+            if (!g_out.out || !WaitOne() || !g_out.out || !WaitOne()) return false;
             if (g_samples >= 30) Decide();
             return false;
         case Phase::Locked:

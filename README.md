@@ -37,11 +37,13 @@ Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssa
 - **Resolution:** up to 4x the original
 - **Frame rate:** 60 FPS by default, or 120, 144, 165, 240 or uncapped, always at normal game speed
 - **Image quality:** FXAA or SMAA, FSR 1 upscaling, sharpening, 16x anisotropic filtering and enhanced texture detail
-- **Shadows and ground:** softer 'Mech shadows and smoother ground textures, each with an Original setting
+- **Shadows and ground:** softer 'Mech shadows that reach the ground and smoother ground textures, each with an Original setting
+- **Lighting:** every light in a scene is drawn, as on the Xbox, so missions are no longer too dark
 - **Draw distance:** up to 3x the original
 - **Display:** fullscreen, borderless or windowed, with V-Sync, brightness and an FPS counter
 - **Remastered HUD (optional):** the weapon gauge, radar and crosshairs redrawn sharp at any resolution
 - **AI textures (optional, experimental):** upscales the game's textures 2x or 4x on your own PC
+- **Original mode:** one switch in F1 > Display puts everything back to how the game shipped (4:3, 30 FPS, the original HUD, textures, camera and controls), and turning it off gives your own settings back
 
 ### Camera
 
@@ -60,6 +62,7 @@ Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssa
 - **3D 'Mech previews:** the six 'Mechs that had no video in Select 'Mech now walk in real time
 - **Cheats (campaign only):** unlock all missions, any 'Mech in missions, infinite health and ammo, and more
 - **Quick restart:** set a key to restart the mission
+- **Skip intro:** start straight at the title screen (F1 > Game)
 - **Remembered choices:** multiplayer starts with your last 'Mech, skin and host settings
 - **Three languages:** English, French and German text and speech
 - **Downloadable content:** import the maps, 'Mechs and game types you downloaded on your own Xbox
@@ -67,10 +70,12 @@ Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssa
 
 ### Multiplayer
 
+- **AI 'Mechs (bots):** fill a match with up to 7 bots, Easy to Expert, in Destruction, Last Man Standing and their team versions, alone, in split-screen or in a LAN game you host. They dodge, take pick-ups and break off to repair when badly hurt
+- **Longer matches:** kill limits up to 250 or Unlimited and time limits up to 60 minutes or None, and every 'Mech from the start
 - **Split-screen:** two players on one PC, the second with a controller
 - **LAN / Virtual LAN** (the Xbox's System Link): play on a home network, or online with a virtual LAN such as Radmin VPN or ZeroTier. See [how to play online](docs/multiplayer.md)
 - **Smoother network play:** 'Mechs update 20 times a second instead of 5
-- **Better lobbies:** see each game's ping, join a LAN game with two players on one PC, and return to the lobby when the host quits a match
+- **Better lobbies:** a games list with map, mode, players and ping, join a LAN game with two players on one PC, and return to the lobby when the host quits a match
 - **Grinder:** co-op against waves of enemy 'Mechs for up to 4 players, now over LAN too
 - **Grinder+:** numbered waves with bosses, repairs and difficulty settings, alone or together. It keeps your best wave
 
@@ -79,7 +84,7 @@ Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssa
 <table>
   <tr>
     <td width="50%"><img src="docs/screenshots/splitscreen.jpg" alt="Two-player split-screen"></td>
-    <td width="50%"><img src="docs/screenshots/open-sky.jpg" alt="A 'Mech under an open sky"></td>
+    <td width="50%"><img src="docs/screenshots/river-city.jpg" alt="River City at dusk under its street lights"></td>
   </tr>
   <tr>
     <td width="50%"><img src="docs/screenshots/hangar.jpg" alt="Crew in the 'Mech hangar"></td>
@@ -109,15 +114,15 @@ On a Steam Deck, see [Steam Deck setup](docs/steam-deck.md).
 | Copy | What you can play |
 |---|---|
 | **Rev 1** (USA, 2003), which most copies are | Everything |
-| **Original release** (USA, Europe, 2002) | Campaign and split-screen, without LAN / Virtual LAN, Grinder+, downloadable content or any 'Mech in missions |
+| **Original release** (USA, Europe, 2002) | Campaign and split-screen, without LAN / Virtual LAN, Grinder+, AI 'Mechs, downloadable content or any 'Mech in missions |
 
 Region-free and HDD-ready copies work.
 
 ## Controls
 
-Press **F1** at any time for the settings. On a controller, hold **View** (Back) and press **Menu** (Start). Changes apply straight away, and keys, the mouse and sticks are under **F1 > Controls**.
+Press **F1** at any time for the settings. On a controller, hold **View** (Back) and press **Menu** (Start). The menu has six pages (Game, Display, Graphics, Camera & HUD, Controls and Extras), changes apply straight away, and keys, the mouse and sticks are under **F1 > Controls**.
 
-<img src="docs/screenshots/settings.jpg" alt="The F1 settings menu" width="100%">
+<img src="docs/screenshots/settings.jpg" alt="The F1 settings menu, Graphics page" width="100%">
 
 <details>
 <summary><b>Default keyboard and mouse controls</b></summary>
