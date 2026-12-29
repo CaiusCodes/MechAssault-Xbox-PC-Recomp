@@ -18,14 +18,15 @@ Free and open-source.
 
 </div>
 
-## New in v0.8.8
+## New in v0.8.9
 
-- **Smarter bots:** they dodge sideways in a fight, keep to their weapons' range, take pick-ups, break off to a repair or out of sight when badly hurt (and fight on against a foe as hurt as they are), and walk away from a wreck before it blows up, which was most of their self-kills and teammate kills
-- **Skill levels that play apart:** Easy, Normal, Hard and Expert now differ in aim, how far their misses land, bursts, pauses and how fast they react; Expert deals about 6 times what Easy does
-- **F1 menu in 6 pages:** Game, Display, Graphics, Camera & HUD, Controls (controller and keyboard in one page, with a switch) and Extras
-- **'Mech shadows reach the ground:** on low ground, like Mission 1's valley, the shadow used to fade out (the original game does this too); F1 > Graphics > Shadow length keeps it on the ground, with an Original setting ([#21](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/21))
-- **LAN games list:** Game, Map, Mode, Players and Ping columns, best ping first, pings in green, yellow or red; with one controller the profile screen shows one box in the middle
-- **Known issue:** if the host quits in the middle of a LAN match, a player who rejoined by themselves can sometimes not get Ready to work: press B and join again from the games list
+- **LAN version check:** everyone in a LAN / Virtual LAN game needs the same version. A game from another version shows greyed out in the games list, with its ping, and trying to join says who needs to update. Copies on v0.8.8 or older don't see v0.8.9 games at all
+- **Start Game in the lobby:** the host starts with Start (Enter on a keyboard) once every player is ready, greyed out until then, and the lobby says Now loading while the match loads
+- **Pings everywhere:** a Ping column in the Tab scoreboard, and players' pings stay in the lobby while the match loads. The lobby's heading reads Ping instead of a speaker icon, and its gold tick is gone
+- **Fixes for players who join:** their own view (V, over-the-shoulder, first person) and camera settings now work, and so does mouse aim
+- **Ready after the host quits:** a player who rejoins the lobby by themselves can get Ready straight away (the known issue in v0.8.8)
+- **Smaller things:** the mouse works in the pause menu and your 'Mech stops there, bots are named in kill messages, New Game's prompt reads Start Game, and frame pacing is smoother on 120 Hz and variable refresh screens
+- **Fixed:** a Local game after a LAN lobby crashed as the lobby opened ([#23](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/23), found and fixed by Nikguy321)
 
 Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases).
 
@@ -75,7 +76,7 @@ Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssa
 - **Split-screen:** two players on one PC, the second with a controller
 - **LAN / Virtual LAN** (the Xbox's System Link): play on a home network, or online with a virtual LAN such as Radmin VPN or ZeroTier. See [how to play online](docs/multiplayer.md)
 - **Smoother network play:** 'Mechs update 20 times a second instead of 5
-- **Better lobbies:** a games list with map, mode, players and ping, join a LAN game with two players on one PC, and return to the lobby when the host quits a match
+- **Better lobbies:** a games list with map, mode, players and ping, pings in the lobby and the scoreboard, games from another version greyed out, join a LAN game with two players on one PC, and return to the lobby when the host quits a match
 - **Grinder:** co-op against waves of enemy 'Mechs for up to 4 players, now over LAN too
 - **Grinder+:** numbered waves with bosses, repairs and difficulty settings, alone or together. It keeps your best wave
 

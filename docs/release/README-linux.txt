@@ -56,6 +56,9 @@ LAN / Virtual LAN (the Xbox's System Link) sends each 'Mech's movement 20 times 
 other 'Mechs and their shots show up about 150 ms sooner. Grinder (fighting waves of enemy 'Mechs together) can be
 hosted from LAN / Virtual LAN too, for up to 4 players; it is the first game type in New Game, and everyone needs this
 version. Grinder+, next to it, is Grinder in numbered waves with bosses; Wave Options (or X) sets it up.
+Everyone in a LAN game needs the same version: a game from another version shows greyed out in the games list, with
+its ping, and can't be joined (copies on v0.8.8 or older don't list this version's games). In the lobby the host
+starts with Start once every player is ready, and each player's ping shows there and in the Tab scoreboard.
 AI 'Mechs (bots) play Destruction, Team Destruction and both Last Man Standing types with you, alone, in split screen
 or hosted over LAN: New Game > AI 'MECHS sets how many (up to 7), their skill and teams (Rev 1 only); they
 dodge, take pick-ups and break off when badly hurt. New Game's

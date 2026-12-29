@@ -72,6 +72,12 @@ ONLINE shows greyed out in the Multiplayer menu: it is not part of this build.
 Your profile is asked for the first time only (B in the games list, "Profile", picks another). The games list shows
 each game's ping; X (keyboard 1) searches again at once. The lobby shows how many players are in. Two players on one
 PC can host or join together: on the profile screen the second player presses A twice on a second controller.
+Everyone in a LAN / Virtual LAN game needs the same version. A game from another version shows greyed out at the
+end of the games list, with its ping, and A says who has to update; copies on v0.8.8 or older don't list games from
+this version at all.
+In the lobby the host starts the match with Start (Enter on a keyboard) once every player is ready; Start Game is
+greyed out until then. The lobby shows each player's ping, also while the match loads, and the Tab scoreboard has a
+Ping column in play.
 In the lobby the mouse works too: point at your 'Mech or Skin to highlight it, click to go to the next one. When
 the host quits a match, the host gets a lobby with the same settings and the others rejoin it after one A.
 The game only hears LAN / Virtual LAN data from your own networks (LAN, virtual LAN) and your join address, or anyone
@@ -92,8 +98,8 @@ settings\grinder_plus.toml.
 AI 'Mechs (bots) play Destruction, Team Destruction, Last Man Standing and Team Last Man Standing with you: in New
 Game pick AI 'MECHS and press A (or X) to set how many (up to 7, with the people at most 8 in all), their skill
 (Easy to Expert) and, in team games, how many play for Red. They work alone, in split screen and in a LAN / Virtual
-LAN game you host (the host's PC drives them; everyone needs this version). They have names, respawn and score like
-players. They dodge sideways in a fight, keep to their weapons' range, take pick-ups, break off to a
+LAN game you host (the host's PC drives them; everyone needs this version). They have names (in kill messages too),
+respawn and score like players. They dodge sideways in a fight, keep to their weapons' range, take pick-ups, break off to a
 repair or out of sight when badly hurt, and walk away from a wreck before it blows up; each skill aims, fires
 and reacts clearly better than the one below. Rev 1 only. The game's own enemies in the campaign, Grinder and Grinder+ are unchanged.
 New Game's kill limits go on past 50 to 60, 75, 100, 150, 200, 250 and Unlimited, and the time limits past 15
