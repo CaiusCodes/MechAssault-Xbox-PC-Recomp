@@ -536,7 +536,9 @@ int PingOf(uint32_t peer) {
 
 // each row's ping in its last column (4: empty, or the team's name in a team game; the 'Player column is too narrow
 // for a name and a ping). Staging fills its rows again every frame, so the cell is set again after each of its updates
-// (only while it holds the game's own text); the walk and the pings are taken once a second.
+// (only while it holds the game's own text); the walk and the pings are taken once a second. A player whose ping is
+// not measured now keeps the last one shown, and a walk that no longer matches the list (the lobby's peers going as
+// the game launches) keeps the last rows: the pings stay up while Staging says Now loading (j 2026-12-29).
 void StagingPings(X86Context& ctx, uint32_t list) {
     static uint64_t last = 0;
     static uint32_t last_list = 0;
@@ -548,8 +550,9 @@ void StagingPings(X86Context& ctx, uint32_t list) {
                                        .count());
     if (list != last_list || now - last >= 1000) {
         last = now;
+        const bool same_list = list == last_list;
         last_list = list;
-        rows.clear();
+        std::vector<StagingRow> walked;
         const uint32_t count = LobbyPeerCount();  // the peer layer's +8
         for (uint32_t i = 0; i < count && i < 64; i++) {
             if ((CallThis(ctx, kLobby, kLobbyPeerIn, {i}) & 0xFF) == 0) continue;
@@ -560,31 +563,44 @@ void StagingPings(X86Context& ctx, uint32_t list) {
                 if (!ctrl || !mem::IsCommitted(ctrl + 0x74)) continue;
                 if (!kernel::G<uint8_t>(ctrl + 0x20) || kernel::G<uint8_t>(ctrl + 0x22) != kernel::G<uint8_t>(rec + 6))
                     continue;
-                rows.push_back({kernel::G<uint8_t>(ctrl + 0x22), kernel::G<uint8_t>(ctrl + 0x71), c, i,
-                                ReadWide(ctrl + 0x26, 32)});
+                walked.push_back({kernel::G<uint8_t>(ctrl + 0x22), kernel::G<uint8_t>(ctrl + 0x71), c, i,
+                                  ReadWide(ctrl + 0x26, 32)});
             }
         }
-        std::stable_sort(rows.begin(), rows.end(), [](const StagingRow& a, const StagingRow& b) {
+        std::stable_sort(walked.begin(), walked.end(), [](const StagingRow& a, const StagingRow& b) {
             if (a.slot != b.slot) return a.slot < b.slot;
             if (a.b71 != b.b71) return a.b71 < b.b71;
             return a.controller < b.controller;
         });
-        want.assign(rows.size(), {});
-        logged.resize(rows.size(), -2);
-        for (size_t k = 0; k < rows.size(); k++) {
-            const int ms = PingOf(NetPeerOf(rows[k].lobby_peer));
-            if (ms < 0) continue;
+        std::vector<std::u16string> got(walked.size());
+        if (logged.size() < walked.size()) logged.resize(walked.size(), -2);
+        for (size_t k = 0; k < walked.size(); k++) {
+            const int ms = PingOf(NetPeerOf(walked[k].lobby_peer));
+            if (ms < 0) {  // none measured now: the last one shown for this player, if any
+                for (size_t j = 0; same_list && j < rows.size() && j < want.size(); j++)
+                    if (rows[j].lobby_peer == walked[k].lobby_peer && rows[j].name == walked[k].name) got[k] = want[j];
+                continue;
+            }
             char tail[24];
             std::snprintf(tail, sizeof(tail), "%d ms", ms > 999 ? 999 : ms);
-            want[k] = FromUtf8(tail);
-            if (logged[k] != ms) {
+            got[k] = FromUtf8(tail);
+            if (k < logged.size() && logged[k] != ms) {
                 logged[k] = ms;
-                LOG_FIRST(400, "lan menu: Staging row %zu (lobby peer %u): %d ms", k, rows[k].lobby_peer, ms);
+                LOG_FIRST(400, "lan menu: Staging row %zu (lobby peer %u): %d ms", k, walked[k].lobby_peer, ms);
             }
         }
+        const uint32_t b = R32(list + 0x94), e = R32(list + 0x98);
+        const size_t listed = e >= b ? (e - b) >> 5 : 0;
+        if (same_list && walked.size() != listed && rows.size() == listed) {
+            LOG_FIRST(4, "lan menu: Staging's pings kept (%zu lobby peers walked, %zu rows listed)", walked.size(), listed);
+        } else {
+            rows = std::move(walked);
+            want = std::move(got);
+        }
+        logged.resize(rows.size(), -2);
     }
     const uint32_t b = R32(list + 0x94), e = R32(list + 0x98);
-    if (e < b || ((e - b) >> 5) != rows.size()) return;  // the list is not the walk's: leave it alone
+    if (e < b || ((e - b) >> 5) != rows.size() || want.size() != rows.size()) return;  // not the walk's: left alone
     for (size_t k = 0; k < rows.size(); k++) {
         if (want[k].empty()) continue;
         const uint32_t row = b + 32 * uint32_t(k);
@@ -612,15 +628,17 @@ void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next) {
     static std::string shown;  // the line as last set (the game sets its own words on it while leaving or counting)
     const uint32_t tree = R32(self + 0x50);
     const uint32_t panel = tree ? CallThis(ctx, tree, kFindWidget, {kStagingPanel}) : 0;
+    const uint32_t list = R32(self + 0x164);
+    const bool listed = list && mem::IsCommitted(list + 0x98);
+    // the pings also while the game launches (j 2026-12-29: Start Game need not take them away), not while leaving
+    if (Lan() && next == 0 && listed && !kernel::G<uint8_t>(self + 0x160)) StagingPings(ctx, list);
     if (!Lan() || next != 0 || kernel::G<uint8_t>(self + 0x160) || !panel || !(R32(panel + 0x70) & 2)) {
         shown.clear();
         return;
     }
-    const uint32_t list = R32(self + 0x164);
-    if (!list || !mem::IsCommitted(list + 0x98)) return;
+    if (!listed) return;
     const uint32_t b = R32(list + 0x94), e = R32(list + 0x98);
     const uint32_t players = e > b ? (e - b) >> 5 : 0;
-    StagingPings(ctx, list);
     const int most = xnet::LanGameMaxPlayers();  // the game's own most players, as its announcement says
     const bool host = online::HostingNow();
     char line[128];
