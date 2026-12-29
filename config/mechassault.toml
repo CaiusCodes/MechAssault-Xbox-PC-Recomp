@@ -243,6 +243,16 @@ call = "MechAssaultScoreColumnsEnd"
 [[hook]]
 at = 0x87297
 call = "MechAssaultScoreRowPing"
+# Staging's Start Game (src/game/staging_start.cpp): the host's A or Start does nothing until every player is ready
+# (0xA67F6, the launch; on_true: on as with no button), and the line the game sets as it launches reads Now loading
+# (0xA64DA, just after "Waiting for other players" was set)
+[[hook]]
+at = 0xA67F6
+call = "MechAssaultStagingLaunch"
+on_true = 0xA6445
+[[hook]]
+at = 0xA64DA
+call = "MechAssaultStagingLoading"
 
 # The game's debug output (its OutputDebugString, 0x28D40), its failed Verify reports, goes to the log before the game
 # stops at the kernel debug service's int3 as before (src/game/debug_output.cpp). 2002: not looked for.

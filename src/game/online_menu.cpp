@@ -47,6 +47,7 @@ void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next);
 void RememberNewGame(X86Context& ctx, uint32_t self);                 // src/game/remember.cpp
 void RememberStaging(X86Context& ctx, uint32_t self, uint32_t next);
 void StagingMouse(X86Context& ctx, uint32_t self, uint32_t next);  // src/game/staging_mouse.cpp
+void StagingStart(X86Context& ctx, uint32_t self, uint32_t next);  // src/game/staging_start.cpp: the host's Start Game
 void NetHandlerGuards();  // grinder_net.cpp
 namespace plus {
 void MenuFrame(X86Context& ctx, uint32_t self);  // src/game/grinder_plus_menu.cpp
@@ -1166,6 +1167,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
         mechassault::LanStagingAfter(ctx, self, r);
         mechassault::RememberStaging(ctx, self, r);
         mechassault::StagingMouse(ctx, self, r);  // the mouse on 'Mech and Skin (j 2026-12-20)
+        mechassault::StagingStart(ctx, self, r);
         ctx.eax = r;
         return true;
     }
@@ -1180,6 +1182,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
         inside = false;
         mechassault::RememberStaging(ctx, self, r);
         mechassault::StagingMouse(ctx, self, r);
+        mechassault::StagingStart(ctx, self, r);
         const uint32_t tree = R32(self + 0x50);
         if (r == 0 && tree && !kernel::G<uint8_t>(self + 0x160))
             SetText(ctx, CallThis(ctx, tree, kFindWidget, {kStagingLine}), Wide(2, CodeLabel() + g_typed));
@@ -1191,6 +1194,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
     inside = false;
     mechassault::RememberStaging(ctx, self, r);
     mechassault::StagingMouse(ctx, self, r);
+    mechassault::StagingStart(ctx, self, r);
     const uint32_t tree = R32(self + 0x50);
     if (r == 0 && tree && !kernel::G<uint8_t>(self + 0x160)) {  // staying, and not leaving
         const std::string code = online::HostCode();
