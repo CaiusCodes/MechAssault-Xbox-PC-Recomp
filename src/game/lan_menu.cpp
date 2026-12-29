@@ -454,15 +454,11 @@ void MechAssaultGamesListBuilt(X86Context& ctx, uint8_t*) {
         const int ms = mem::IsCommitted(key + 8) ? xnet::LanPingMs(static_cast<const uint8_t*>(kernel::HostPtr(key))) : -1;
         char text[24] = "";
         if (ms >= 0) std::snprintf(text, sizeof(text), "%d ms", ms > 999 ? 999 : ms);
-        // (j 2026-12-29) a game from another version: greyed, its version where the ping goes, listed after the rest;
-        // A on it says why rather than joining (LanVersionBlocked)
+        // (j 2026-12-29) a game from another version: greyed (its ping still shown: "make sure it shows the ping"),
+        // listed after the rest; the line under the list says why, and A on it too rather than joining
+        // (LanVersionStatus, LanVersionBlocked)
         std::string version;
         const int same = KeyVersion(key, version);
-        if (same == 0 || same == 2) {
-            const std::string shown = same == 2 ? version.substr(0, version.find(' '))
-                                                : Say("Older", "Älter", "Ancienne");
-            std::snprintf(text, sizeof(text), "%s", shown.c_str());
-        }
         SetRowCell(ctx, row, 4, FromUtf8(text), 3);
         int in = 0, most = 0;
         const std::string p = ToUtf8(CellOf(row, 3));
@@ -662,9 +658,9 @@ uint32_t PingColour(int ms) {
 // two wide strings of our own for a split cell
 uint32_t CellText(int slot, const std::u16string& s) {
     static uint32_t base = 0;
-    if (!base) base = mem::AllocSystem(2 * 160);
+    if (!base) base = mem::AllocSystem(3 * 160);
     if (!base) return 0;
-    const uint32_t out = base + 160 * uint32_t(slot & 1);
+    const uint32_t out = base + 160 * uint32_t(slot % 3);
     size_t i = 0;
     for (; i < s.size() && i < 78; i++) kernel::W16(out + 2 * uint32_t(i), uint16_t(s[i]));
     kernel::W16(out + 2 * uint32_t(i), 0);
@@ -752,6 +748,30 @@ bool MechAssaultListCell(X86Context& ctx, uint8_t*) {
     if (!list || (list != g_games_list && list != g_staging_list && list != g_score_list)) return false;
     const uint32_t cell = R32(ctx.esp + 0x10);
     if (!cell || !mem::IsCommitted(cell + 0x14)) return false;
+    // (j 2026-12-29: "the icon is a speaker? when it should say ping") Staging's last column, where each player's
+    // ping is, is headed by the game's speaker picture (its voice column): drawn as the word Ping instead, the
+    // header's cell put back as it was after
+    if (list == g_staging_list) {
+        const uint32_t hb = R32(list + kListHeader), he = R32(list + kListHeader + 4);
+        if (hb && he >= hb + 0x14 * 5 && cell == hb + 0x14 * 4) {
+            const uint32_t word = CellText(2, u"Ping");
+            if (!word) return false;
+            const uint32_t picture = R32(cell), was = R32(cell + 4), was_end = R32(cell + 8);
+            W32(cell, 0);
+            W32(cell + 4, word);
+            W32(cell + 8, word + 8);
+            inside = true;
+            CallThis(ctx, list, kDrawCell,
+                     {R32(ctx.esp + 4), R32(ctx.esp + 8), R32(ctx.esp + 0xC), cell, R32(ctx.esp + 0x14),
+                      R32(ctx.esp + 0x18)});
+            inside = false;
+            W32(cell, picture);
+            W32(cell + 4, was);
+            W32(cell + 8, was_end);
+            LOG_FIRST(1, "lan menu: Staging's last column headed Ping (the speaker picture left out)");
+            return true;
+        }
+    }
     const uint32_t text = R32(cell + 4), end = R32(cell + 8);
     if (!text || end <= text) return false;
     const std::u16string s = ReadWide(text, 64);
