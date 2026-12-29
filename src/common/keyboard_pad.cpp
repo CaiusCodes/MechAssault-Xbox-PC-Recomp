@@ -13,6 +13,7 @@
 #include <cfloat>
 #include <cstdint>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <string>
@@ -40,6 +41,8 @@ bool StickUpLooksUp(int port);  // src/game/invert_y.cpp: the game's Invert Y Ax
 // src/game/staging_mouse.cpp: Staging's 'Mech (0) or Skin (1) cell of this PC's player under the cursor (-1 none),
 // and a click on it, which cycles it
 int StagingCellUnderCursor();
+bool TestMenuClickDown();  // src/game/prompts.cpp: XBE_MENU_CLICK (test aid)
+int NewGameClick();  // src/game/bots_menu.cpp: on New Game a click is A (-1), nothing (0) or the row's >> (1)
 void StagingCellClicked(int cell);
 void FirstPersonPad(int port, const input::Pad& pad);  // src/game/first_person.cpp: its D-pad switches the view
 void SwitchView(int port);
@@ -237,7 +240,9 @@ int TakeWheelSeen() {
     return d;
 }
 
+bool g_keys_elsewhere = false;  // XBE_MENU_CLICK (test aid) in a window without focus: no key or button is this one's
 bool Down(int vk) {
+    if (g_keys_elsewhere) return false;
     if (vk == kWheelUp) return WheelNow() > 0;
     if (vk == kWheelDown) return WheelNow() < 0;
     // mechassault-recomp patch (j, 2026-12-24): Enter pressed with Alt switches fullscreen (main.cpp), so it presses
@@ -543,7 +548,10 @@ void KeyboardPad(int port, input::Pad& pad) {
     pad.connected = true;
     HWND fg = GetForegroundWindow();
     DWORD pid = 0;
-    if (!fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId()) return;
+    const bool elsewhere = !fg || !GetWindowThreadProcessId(fg, &pid) || pid != GetCurrentProcessId();
+    static const bool test_clicks = std::getenv("XBE_MENU_CLICK") != nullptr;
+    if (elsewhere && !test_clicks) return;
+    g_keys_elsewhere = elsewhere;  // the test's clicks go on in the background, the keyboard's do not
     {  // the keyboard or mouse in use: a bound key held, a click, a turn of the wheel
         bool used = Down(VK_LBUTTON) || Down(VK_RBUTTON) || WheelNow() != 0;
         for (int c = 0; c < kControls && !used; c++) used = Held(c);
@@ -575,7 +583,7 @@ void KeyboardPad(int port, input::Pad& pad) {
     constexpr int kClickTaken = -2;
     static int clicked = -1;
     static bool was_down = false;
-    bool down = Down(VK_LBUTTON);
+    bool down = Down(VK_LBUTTON) || TestMenuClickDown();
     if (g_menu && down && !was_down) {
         clicked = PromptUnderCursor();
         if (clicked < 0)
@@ -586,6 +594,8 @@ void KeyboardPad(int port, input::Pad& pad) {
         if (clicked == -1)
             if (int arrow = MenuArrow())  // a setting's << or >> steps it; a list's arrow above or below scrolls it
                 clicked = arrow == -1 ? kDLeft : arrow == 1 ? kDRight : arrow < 0 ? kDUp : kDDown;
+        if (clicked == -1)  // New Game: A starts the game (its prompt says Start Game), a click on a row steps it
+            if (int ng = NewGameClick(); ng >= 0) clicked = ng ? kDRight : kClickTaken;
     }
     if (!down) clicked = -1;
     was_down = down;

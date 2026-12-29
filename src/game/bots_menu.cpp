@@ -9,6 +9,8 @@
 // game type has just been chosen, for the row: given back as soon as the type has no bots, so that Grinder+ (whose row
 // it is with GRINDER+) finds the screen's own barrel at its next frame, and shown only once Grinder+ has given it back.
 #include <algorithm>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <initializer_list>
@@ -17,11 +19,15 @@
 
 #include "common/release.h"
 #include "core/input.h"
+#include "core/log.h"
 #include "cpu/x86_context.h"
 #include "game/bots.h"
 #include "kernel/kernel.h"
 #include "kernel/memory.h"
 
+namespace mechassault {
+bool MenuCursor(float& mx, float& my);  // src/game/prompts.cpp: the cursor in the menus' 640x480, false without one
+}  // namespace mechassault
 namespace mechassault::plus {
 bool MenuIsPlus(uint32_t self);  // src/game/grinder_plus_menu.cpp: GRINDER+ is chosen (its row is up)
 bool MenuOptionsUp();
@@ -292,6 +298,73 @@ bool Usable(uint32_t self) {
     return true;
 }
 
+// A Start Game button (j 2026-12-28: "when making a new game in multiplayer it's a bit confusing because you left click
+// to select options but also left click to create the game"). The screen's A prompt, A Select, becomes A Start Game:
+// a click on it starts the game as A does (the prompts take clicks, src/game/prompts.cpp); a click on a row now steps
+// that row's setting as its >> does, and a click anywhere else does nothing (src/common/keyboard_pad.cpp, NewGameClick).
+// Where A does something else, the prompt says so and a click is A as before: on the AI 'MECHS or WAVE OPTIONS row (A
+// opens their options: Select), in the bots' options (A takes the screen back: Done) and in Grinder+'s wave options.
+std::atomic<int64_t> g_click_at{-100000};  // when the screen last said what a click is, in ms
+std::atomic<int> g_click{-1};               // -1 A, as the game had it; 0 nothing; 1 the row's >>
+int64_t NowMs() {
+    return std::chrono::duration_cast<std::chrono::milliseconds>(std::chrono::steady_clock::now().time_since_epoch())
+        .count();
+}
+
+void StartGameButton(X86Context& ctx, uint32_t self) {
+    const uint32_t focus = R32(self + kFocus);
+    const uint32_t session = R32(kSession);
+    const uint32_t free_at = session && R32(session + 0x35C) == 2 ? kPublic : kPrivate;
+    const bool special = (s.row.barrel || s.plus_row) && !s.options && focus && focus == R32(self + free_at);
+    const bool plus_options = mechassault::plus::MenuOptionsUp();
+    enum Label { kOwn, kStart, kDone };
+    const Label want = plus_options || special ? kOwn : s.options ? kDone : kStart;
+    // the click: on a row (level with the highlighted barrel, which the hover has put under the cursor) its >>
+    int click = -1;
+    float mx, my;
+    if (!plus_options && !special && mechassault::MenuCursor(mx, my)) {
+        click = 0;
+        if (mx >= 48 && mx < 592 && Ok(focus, 0x80)) {
+            const float y = float(int32_t(R32(focus + 0x5C))), h = float(int32_t(R32(focus + 0x64)));
+            if (my >= y - 4 && my < y + h + 4) click = 1;
+        }
+    }
+    static int logged = -2;
+    if (click != logged) LOGR("bots menu: New Game: a click is %s", click < 0 ? "A" : click ? "the row's >>" : "nothing");
+    logged = click;
+    g_click.store(click);
+    g_click_at.store(NowMs());
+    // the prompt's word; the game's own kept to give back
+    static uint32_t widget = 0;
+    static Label shown = kOwn;
+    static std::u16string own;
+    const uint32_t w = Named(R32(self + kTree), "select text");
+    if (!w || !Ok(w, 0xB0)) return;
+    if (w != widget) {
+        widget = w;
+        shown = kOwn;
+        own.clear();
+        const uint32_t t = R32(w + 0xAC);
+        for (uint32_t i = 0; t && i < 64 && Ok(t + 2 * i, 2) && kernel::R16(t + 2 * i); i++)
+            own += char16_t(kernel::R16(t + 2 * i));
+    }
+    if (want == shown) return;
+    uint32_t text = 0;
+    if (want == kStart) text = Wide(Say("Start Game", "Spiel starten", "Lancer"));
+    else if (want == kDone) text = Wide(Say("Done", "Fertig", "OK"));
+    else if (!own.empty()) {
+        static uint32_t buf = 0;
+        if (!buf && !(buf = mem::AllocSystem(160))) return;
+        size_t i = 0;
+        for (; i < own.size() && i < 78; i++) kernel::W16(buf + 2 * uint32_t(i), uint16_t(own[i]));
+        kernel::W16(buf + 2 * uint32_t(i), 0);
+        text = buf;
+    }
+    if (!text) return;
+    Call(ctx, kSetText, w, {text});
+    shown = want;
+}
+
 // the start of the screen's update
 void Start(X86Context& ctx, uint32_t self) {
     if (!Usable(self)) return;
@@ -306,6 +379,7 @@ void Start(X86Context& ctx, uint32_t self) {
         s.o = mechassault::bots::Chosen();
     }
     s.plus_row = mechassault::plus::MenuIsPlus(self) || mechassault::plus::MenuOptionsUp();
+    StartGameButton(ctx, self);
     if (s.options) {
         for (int i = 0; i < 6; i++) kernel::G<uint8_t>(R32(self + kRows[i].at) + kBounded) = 0;  // the places' limits are not ours
         Button({4, 5, 8, 9}, kDown, true);
@@ -371,6 +445,12 @@ std::string Help(uint32_t focus) {
 }
 
 }  // namespace
+
+namespace mechassault {
+// what a left click on New Game is (src/common/keyboard_pad.cpp): -1 A, as anywhere else (not New Game, or A is the
+// row's own), 0 nothing, 1 the highlighted row's >>
+int NewGameClick() { return NowMs() - g_click_at.load() < 200 ? g_click.load() : -1; }
+}  // namespace mechassault
 
 // New Game's update, past its prologue (0x9425C, ecx the screen)
 void MechAssaultBotsNewGame(X86Context& ctx, uint8_t*) { Start(ctx, ctx.ecx); }

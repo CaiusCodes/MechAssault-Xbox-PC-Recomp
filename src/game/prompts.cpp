@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cmath>
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <map>
@@ -364,7 +365,45 @@ namespace {
 std::atomic<int> g_arrow{0};
 std::atomic<ULONGLONG> g_arrow_at{0};
 }  // namespace
+// XBE_MENU_CLICK=<s>:<x>,<y>;... (test aid): from s seconds after start the menu cursor is at menu point x,y and the
+// left button is down from 0.3 s to 0.45 s after (keyboard_pad.cpp); seconds from the program's start, as the log counts
+namespace {
+const ULONGLONG g_test_start = GetTickCount64();
+struct TestClick {
+    float s, x, y;
+};
+const TestClick* TestClickNow(float& since) {
+    static const std::vector<TestClick> at = [] {
+        std::vector<TestClick> v;
+        const char* e = std::getenv("XBE_MENU_CLICK");
+        for (const char* p = e; p && *p;) {
+            TestClick t{};
+            if (std::sscanf(p, "%f:%f,%f", &t.s, &t.x, &t.y) == 3) v.push_back(t);
+            p = std::strchr(p, ';');
+            if (p) p++;
+        }
+        return v;
+    }();
+    if (at.empty()) return nullptr;
+    const float now = float(GetTickCount64() - g_test_start) / 1000.0f;
+    const TestClick* hit = nullptr;
+    for (const TestClick& t : at)
+        if (now >= t.s) hit = &t;
+    if (hit) since = now - hit->s;
+    return hit;
+}
+}  // namespace
+bool TestMenuClickDown() {
+    float since = 0;
+    return TestClickNow(since) && since >= 0.3f && since < 0.45f;
+}
 bool MenuCursor(float& mx, float& my) {
+    float since = 0;
+    if (const TestClick* t = TestClickNow(since)) {
+        mx = t->x;
+        my = t->y;
+        return true;
+    }
     if (!g_pointer_moved.load(std::memory_order_relaxed)) return false;
     const uint64_t v = g_pointer.load(std::memory_order_relaxed);
     mx = float(int32_t(uint32_t(v >> 32))) / 65536.0f;
@@ -406,6 +445,7 @@ int PromptUnderCursor() { return -1; }
 int MenuHover() { return 0; }
 bool MenuPointer(float&, float&) { return false; }
 bool MenuCursor(float&, float&) { return false; }
+bool TestMenuClickDown() { return false; }
 void SetMenuArrow(int) {}
 int MenuArrow() { return 0; }
 }  // namespace mechassault
