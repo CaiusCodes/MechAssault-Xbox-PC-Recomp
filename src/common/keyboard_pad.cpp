@@ -33,6 +33,7 @@
 namespace mechassault {
 bool CampaignPlay();  // src/game/cheats.cpp: player 1 is in a 'Mech in a campaign mission
 bool InPlay();  // src/game/campaign.cpp: a mission is being played (not a menu or the pause menu)
+bool MenuOverPlay();  // src/game/first_person.cpp: a menu is up over a game that goes on (a multiplayer pause menu)
 int PromptUnderCursor();  // src/game/prompts.cpp: the control whose button prompt is under the cursor, -1 none
 int MenuHover();          // src/game/prompts.cpp: publishes the cursor for the menus
 bool StickUpLooksUp(int port);  // src/game/invert_y.cpp: the game's Invert Y Axis is Off
@@ -521,7 +522,7 @@ void KeyboardPad(int port, input::Pad& pad) {
     {
         static bool pending = false;
         static std::chrono::steady_clock::time_point since;
-        bool menu = !InPlay();
+        bool menu = !InPlay() || MenuOverPlay();
         auto now = std::chrono::steady_clock::now();
         if (menu == g_menu) {
             pending = false;

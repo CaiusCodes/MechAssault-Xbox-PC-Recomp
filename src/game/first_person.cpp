@@ -26,6 +26,7 @@
 // player's own model is passed by in that walk, for their own first-person camera only: the other player and the
 // shadows keep it.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -141,6 +142,7 @@ bool g_any = false;              // one of them is on
 Clock::time_point g_moved[2]{};  // when each player's camera last moved: not in a cutscene
 int g_first_pad = 0;             // player 1's pad, while there is a second player
 Clock::time_point g_menu_up{};   // when a menu last had its update
+std::atomic<long long> g_menu_up_ms{0};  // the same, for the input threads (steady clock, milliseconds)
 
 long long Since(Clock::time_point t) {
     return std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now() - t).count();
@@ -239,7 +241,20 @@ void FirstPersonCamera(X86Context& ctx, uint32_t cam) {
 // a menu had its update: over a multiplayer game too, whose pause menu leaves it in play. The empty one that is there
 // through all of a game's play does not count
 void ViewMenuUp(uint32_t menu) {
-    if (menu && R32(menu) != kPlayMenu) g_menu_up = Clock::now();
+    if (menu && R32(menu) != kPlayMenu) {
+        g_menu_up = Clock::now();
+        g_menu_up_ms.store(std::chrono::duration_cast<std::chrono::milliseconds>(g_menu_up.time_since_epoch()).count(),
+                           std::memory_order_relaxed);
+    }
+}
+
+// A menu is up over a game that goes on under it: a multiplayer game's pause menu leaves the game in play (InPlay), so
+// the mouse kept turning the 'Mech and the clicks fired (j 2026-12-28). Its update comes every frame while it is up;
+// from the input threads (src/common/keyboard_pad.cpp, mouse_aim.cpp), so the menus get the mouse and the clicks
+bool MenuOverPlay() {
+    const long long at = g_menu_up_ms.load(std::memory_order_relaxed);
+    const long long now = std::chrono::duration_cast<std::chrono::milliseconds>(Clock::now().time_since_epoch()).count();
+    return at && now - at < 150 && InPlay();
 }
 
 // the view of the player on that port changed for the next one (the key, the D-pad), in play, in the order of F1's View
