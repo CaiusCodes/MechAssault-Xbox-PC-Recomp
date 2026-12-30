@@ -145,7 +145,7 @@ Press **F1** at any time for the settings. On a controller, hold **View** (Back)
 | V / C | Change view / other shoulder |
 | Arrow Keys | D-pad |
 | Enter / Backspace | Confirm / back in menus |
-| Esc | Pause |
+| Esc | Pause in a match, back in menus |
 | F1 / F2 / F8 | Settings / FPS counter / mark a bug |
 | Alt + Enter | Window / fullscreen |
 

@@ -139,7 +139,7 @@ Button icons: they follow what you used last, a controller (Xbox, PlayStation, N
 Keyboard and mouse (defaults, all rebindable in F1 > Controls > Keyboard & mouse):
   WASD move, mouse turns the 'Mech and aims (or IJKL), left click fire, right click, Q or the mouse wheel cycle weapons,
   1 energy weapon, 2 ballistic weapon, 3 missile weapon, Space jump jets (hold), Left Shift or F defense,
-  Enter fire / confirm, Backspace back, Esc pause, M start menu, Tab scoreboard, arrows d-pad.
+  Enter fire / confirm, Backspace or Esc back, Esc pause in a match, M start menu, Tab scoreboard, arrows d-pad.
   In the menus (and the pause menu) the highlight follows the mouse, left click selects, right click goes back and the
   wheel moves; in Select Mission the wheel or a click on the arrows above and below the list moves through it. A click
   on a button prompt presses it.

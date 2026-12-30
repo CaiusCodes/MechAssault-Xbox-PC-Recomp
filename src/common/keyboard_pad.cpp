@@ -265,9 +265,14 @@ bool TypingKey(int vk) {
     return (vk >= '0' && vk <= '9') || (vk >= 'A' && vk <= 'Z') || (vk >= VK_NUMPAD0 && vk <= VK_NUMPAD9) ||
            vk == VK_BACK || vk == VK_SPACE || vk == VK_RETURN || vk == VK_ESCAPE || vk == VK_DELETE;
 }
+// Escape goes back in menus (j 2026-12-29: "esc will go back in menus") and still pauses in play: where Escape is bound
+// to Start (the default), it presses B instead of Start while a menu is up. What it is decided as it goes down and holds
+// until it is let go, so the Escape that opens the pause menu does not turn into B as the menu comes up
+bool g_esc_back = false;
 bool Held(int c) {
     for (int s = 0; s < kSlots; s++) {
         uint8_t vk = g_bind[c][s];
+        if (g_esc_back && vk == VK_ESCAPE && c == kStart) continue;
         if (g_menu && (vk == VK_LBUTTON || vk == VK_RBUTTON)) continue;
         if (g_typing_now && TypingKey(vk)) continue;
         if (!g_menu && (vk == kWheelUp || vk == kWheelDown)) continue;  // in play the wheel cycles weapons
@@ -573,6 +578,16 @@ void KeyboardPad(int port, input::Pad& pad) {
         if (shoulder && !was_shoulder && !g_menu && !app::MenuOpen()) PickShoulder(0, 0);
         was_shoulder = shoulder;
     }
+    {  // Escape: Back in a menu, Start in play (g_esc_back)
+        static bool was_esc = false;
+        const bool esc = Down(VK_ESCAPE) && !g_typing_now;
+        if (esc && !was_esc) {
+            const bool on_start = g_bind[kStart][0] == VK_ESCAPE || g_bind[kStart][1] == VK_ESCAPE;
+            g_esc_back = on_start && g_menu && !app::MenuOpen();
+        }
+        if (!esc) g_esc_back = false;
+        was_esc = esc;
+    }
     // buttons: dpad up/down/left/right, start, back, left thumb, right thumb
     const int kButtons[] = {kDUp, kDDown, kDLeft, kDRight, kStart, kBack, kL3, kR3};
     for (int i = 0; i < 8; i++)
@@ -611,6 +626,7 @@ void KeyboardPad(int port, input::Pad& pad) {
     }
     if (g_menu && Down(VK_RBUTTON)) pad.analog[kB] = 0xFF;
     if (g_typing_now && Down(VK_ESCAPE)) pad.analog[kB] = 0xFF;  // typing: Escape leaves, as B
+    if (g_esc_back) pad.analog[kB] = 0xFF;  // a menu: Escape goes back, as B
     // mechassault-recomp patch: the cursor for the menus' highlight (src/game/prompts.cpp, src/game/menu_hover.cpp).
     // Within a scrolling list (Select Mission, the profiles) the cursor no longer walks the highlight; the wheel and
     // the list's arrows above and below it do (j 2026-12-07)
