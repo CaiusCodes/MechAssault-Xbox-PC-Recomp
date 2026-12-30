@@ -51,6 +51,7 @@
 #include "gpu/prompts.h"  // mechassault-recomp patch
 #include "gpu/smaa_hlsl.h"  // mechassault-recomp patch: SMAA (sdk/third_party/smaa)
 #include "gpu/vertex.h"
+#include "kernel/memory.h"
 #include "../../third_party/smaa/AreaTex.h"
 #include "../../third_party/smaa/SearchTex.h"
 #include "gpu/widescreen.h"  // breakdown-recomp patch
@@ -5276,9 +5277,10 @@ void FxFrameEnd() {
     for (int i = 0; i < 6; i++)
         if (f.dropped_by[i]) why += std::string(why.empty() ? " (" : ", ") + kDropNames[i] + " " + std::to_string(f.dropped_by[i]);
     if (!why.empty()) why += ")";
-    LOGR("fx: %llu frames, a frame drew %.0f, %.1f added (fire, flashes; most %u), %.1f blended; %llu not drawn%s",
+    const mem::Stats left = mem::Query();
+    LOGR("fx: %llu frames, a frame drew %.0f, %.1f added (fire, flashes; most %u), %.1f blended; %llu not drawn%s; game memory left %u KB (as a console %u KB)",
          (unsigned long long)f.frames, f.draws / n, f.added / n, f.added_max, f.blended / n,
-         (unsigned long long)f.dropped, why.c_str());
+         (unsigned long long)f.dropped, why.c_str(), left.available_pages * 4, left.console_left_pages * 4);
     g_fx = FxCounts{};
 }
 

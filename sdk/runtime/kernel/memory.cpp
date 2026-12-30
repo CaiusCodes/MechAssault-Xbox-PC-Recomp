@@ -1,6 +1,7 @@
 #include "kernel/memory.h"
 
 #include <algorithm>
+#include <cstdlib>
 #include <cstring>
 #include <map>
 #include <mutex>
@@ -440,7 +441,16 @@ Stats Query() {
     s.contiguous_used = uint32_t(g_contig.Used() / kPage);
     s.system_used = uint32_t(g_system.Used() / kPage);
     uint64_t used = vc + s.contiguous_used + s.system_used;
-    s.available_pages = used >= s.total_pages ? 0 : uint32_t(s.total_pages - used);
+    s.console_left_pages = used >= s.total_pages ? 0 : uint32_t(s.total_pages - used);
+    // mechassault-recomp patch: only contiguous memory lives in the 64 MB here, the game's heap and the system pool have
+    // address space of their own, so what is free is what the 64 MB have left without those two. Counted together (as on
+    // the console) a match with bots and friends went below the marks at which the game saves memory (MechAssault asks
+    // once a frame, Rev 1 0x1E710): under 1.6 MB its fire and smoke thin out, under 600 KB there are none (0x22D9E0),
+    // under 2 MB no smoke from holes in buildings (0x127630), under 400 KB some effects are never made (0x131170)
+    s.available_pages = s.contiguous_used >= s.total_pages ? 0 : s.total_pages - s.contiguous_used;
+    // test help: XBE_MEMORY_LEFT=<KB> is what the game is told instead ("console": the old count)
+    static const char* test = std::getenv("XBE_MEMORY_LEFT");
+    if (test && *test) s.available_pages = *test == 'c' ? s.console_left_pages : uint32_t(std::atoi(test)) * 1024 / kPage;
     return s;
 }
 

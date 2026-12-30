@@ -50,6 +50,7 @@ uint32_t VirtualFromPhysical(uint32_t pa);
 
 struct Stats {
     uint32_t total_pages, available_pages, virtual_committed, contiguous_used, system_used;
+    uint32_t console_left_pages;  // what a console's 64 MB would have left with all of it in them
 };
 Stats Query();
 
