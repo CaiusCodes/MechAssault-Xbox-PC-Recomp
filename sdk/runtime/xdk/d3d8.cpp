@@ -827,6 +827,7 @@ HLE_STDCALL(D3DDevice_Swap, 1) {
         if (g_backend) g_backend->Present(SurfaceOf(g_buffers[1]));
         auto t1 = clock::now();
         framestats::Title().Present(uint32_t(std::chrono::duration_cast<std::chrono::microseconds>(t1 - t0).count()));
+        app::FreezeWatchTestHang();  // mechassault-recomp patch: XBE_TEST_FREEZE (freeze_watch.cpp)
         {
             d3d::BlankWaitTimer timer;  // breakdown-recomp patch: the title frame log counts the fps cap's sleep as waiting
             app::Pace();

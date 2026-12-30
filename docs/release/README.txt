@@ -180,6 +180,8 @@ Nothing is sent by itself: attach the zip to your report. To make one any time (
 MechAssault.exe --save-report (Windows key + R, then drag MechAssault.exe into the box and add --save-report).
 The log (resources\logs\mechassault.log) lists Windows, the CPU, the graphics card and its driver, the settings, each
 controller plugged in, and any warnings and errors; a crash adds the crash address and call stack.
+If the picture stops for 10 seconds (a freeze), the game notes what it was doing in the log and a small .freeze.dmp
+in logs\CrashDumps; the report takes both, so save one after a freeze too.
 
 If the setup says your copy is a release it does not support, it also saves MechAssault-copy-check.txt on your
 Desktop with the copy's region, version, build date and fingerprints: send that file. MechAssault.exe --check-copy

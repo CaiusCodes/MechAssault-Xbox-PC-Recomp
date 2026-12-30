@@ -362,4 +362,9 @@ void Pace();
 // a number above the display's refresh rate (240 on a 100 Hz screen), which then wins and the picture may tear
 bool SyncToDisplay();
 
+// mechassault-recomp patch: the freeze report (freeze_watch.cpp)
+void StartFreezeWatch();
+void FreezeWatchWindowBusy(bool busy);
+void FreezeWatchTestHang();
+
 }  // namespace app

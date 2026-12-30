@@ -402,9 +402,11 @@ LRESULT CALLBACK WndProc(HWND hwnd, UINT msg, WPARAM wp, LPARAM lp) {
         // mechassault-recomp patch (issue #15): the display the window is on is remembered (FollowWindowDisplay)
         case WM_ENTERSIZEMOVE:
             g_size_move = true;
+            FreezeWatchWindowBusy(true);
             break;
         case WM_EXITSIZEMOVE:
             g_size_move = false;
+            FreezeWatchWindowBusy(false);
             FollowWindowDisplay(hwnd);
             break;
         case WM_WINDOWPOSCHANGED:
@@ -740,6 +742,7 @@ int WINAPI wWinMain(HINSTANCE inst, HINSTANCE, PWSTR, int) {
                     MB_ICONERROR);
         return 1;
     }
+    app::StartFreezeWatch();  // mechassault-recomp patch: a freeze report after 10 s with no new frame
 
     MSG msg;
     while (GetMessageW(&msg, nullptr, 0, 0) > 0) {
