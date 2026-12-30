@@ -146,6 +146,7 @@ Press **F1** at any time for the settings. On a controller, hold **View** (Back)
 | Arrow Keys | D-pad |
 | Enter / Backspace | Confirm / back in menus |
 | Esc | Pause in a match, back in menus |
+| 1 (X) in Select 'Mech, 2 (Y) in the lobby | A random 'Mech |
 | F1 / F2 / F8 | Settings / FPS counter / mark a bug |
 | Alt + Enter | Window / fullscreen |
 

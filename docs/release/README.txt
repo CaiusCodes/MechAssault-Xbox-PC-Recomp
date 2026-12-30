@@ -44,6 +44,7 @@ AI textures (experimental, off by default): F1 > Graphics > AI upscaling > AI 2x
 on your own PC, from your own game files, the first time each is drawn, and keeps them in textures\ai for next time
 (graphics card through Vulkan, or the processor). Texture packs and texture dumping are on F1 > Extras.
 In Select 'Mech, the six 'Mechs that had no video (Hackman, Owens, Kit Fox, Mad Dog, Bowman, Ymir) walk in 3D.
+A random 'Mech: X (keyboard 1) in Select 'Mech, Y (keyboard 2) in a multiplayer lobby.
 Every setting applies at once, without a restart.
 Widescreen (16:9, 21:9 and wider): the game shows more at the sides, nothing stretched or missing; the radar and weapon gauges
 move out to the screen's edges, menus and movies stay 4:3 in the middle. F1 > Display > Aspect ratio can switch back

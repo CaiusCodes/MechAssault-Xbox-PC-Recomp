@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "common/release.h"
+#include "core/input.h"
 #include "core/log.h"
 #include "cpu/x86_context.h"
 #include "kernel/kernel.h"
@@ -255,9 +256,77 @@ void Cycle(X86Context& ctx, int cell) {
     LOG_FIRST(200, "staging mouse: skin %d -> %d of %d", skin, next, count);
 }
 
+// a random 'Mech for a pad's player (j 2026-12-30): one of those it may pick, as down would reach them in turn (the
+// first the game falls back on, then each next one), not the one it has
+bool RandomMech(X86Context& ctx, uint32_t pad) {
+    const uint32_t session = kernel::CallGuest(ctx, kSession, {});
+    const uint32_t mechs = kernel::CallGuest(ctx, kMechs, {});
+    if (!session || !mechs) return false;
+    const Rights r = RightsOf(ctx, session);
+    const uint32_t guest = R32(session + kSessionPad) != pad ? 1 : 0;
+    const uint32_t mech = CallThis(ctx, session, kMechOf, {pad});
+    const uint32_t skin = CallThis(ctx, session, kSkinOf, {pad});
+    std::vector<uint32_t> all;
+    for (uint32_t m = CallThis(ctx, mechs, kMechFirst, {r.lo, r.hi, skin, guest}); m && all.size() < 64;
+         m = CallThis(ctx, mechs, kMechStep, {m, r.lo, r.hi, skin, 1, guest})) {
+        if (std::find(all.begin(), all.end(), m) != all.end()) break;
+        all.push_back(m);
+    }
+    all.erase(std::remove(all.begin(), all.end(), mech), all.end());
+    if (all.empty()) return false;
+    static uint64_t seed = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count()) | 1;
+    seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;  // xorshift
+    const uint32_t pick = all[size_t(seed % all.size())];
+    Sound(ctx, kCycleSound);
+    CallThis(ctx, session, kSetMech, {pad, pick, 1});
+    CallThis(ctx, session, kSetReady, {pad, 0});
+    LOGI("staging: a random 'Mech for pad %u: %08X (of %zu others)", pad, pick, all.size());
+    return true;
+}
+
 }  // namespace
 
 namespace mechassault {
+
+// the campaign's Select 'Mech (vtable 0x315B88, each frame from the menus' update): X (the keyboard's 1) picks a
+// random 'Mech in its list. The list is a barrel (its items at +0x98, 24 bytes each, the picked one's index at
+// +0x150); the index is put next to the random one and a tap of down (or up) steps onto it, so the barrel turns, its
+// text and movie follow as for a press. The game leaves X unused here; Y is 'Mech Stats
+void SelectMechRandom(uint32_t screen) {
+    constexpr uint32_t kSelectMech = 0x315B88;
+    static bool was = false;
+    bool x = false;
+    for (int p = 0; p < 4; p++) x = x || input::LastTitleRead(p).analog[2] > 0x20;
+    const bool pressed = x && !was;
+    was = x;
+    if (!pressed || !Ok(screen, 0x20) || R32(screen) != kSelectMech || input::Tapping()) return;
+    const uint32_t barrel = R32(screen + 0x10);  // the focused widget: the list
+    if (!Ok(barrel, 0x158)) return;
+    const uint32_t b = R32(barrel + 0x98), e = R32(barrel + 0x9C);
+    if (e <= b || (e - b) % 24 || (e - b) / 24 > 64) return;
+    const int count = int((e - b) / 24), at = I32(barrel + 0x150);
+    if (count < 2 || at < 0 || at >= count) return;
+    static uint64_t seed = uint64_t(std::chrono::steady_clock::now().time_since_epoch().count()) | 1;
+    seed ^= seed << 13, seed ^= seed >> 7, seed ^= seed << 17;
+    int pick = int(seed % uint64_t(count - 1));
+    if (pick >= at) pick++;  // not the one it has
+    kernel::W32(barrel + 0x150, uint32_t(pick == 0 ? 1 : pick - 1));
+    input::QueueTaps(pick == 0 ? "U" : "D");
+    LOGI("select 'mech: a random 'Mech, %d of %d (was %d)", pick, count, at);
+}
+
+// Staging (from StagingMouse, each update): Y (the keyboard's 2) gives the pressing pad's player a random 'Mech. The
+// game leaves Y unused here; X is Ready, B leaves
+void StagingRandomMech(X86Context& ctx, uint32_t self, uint32_t next) {
+    static bool was[4] = {};
+    const bool open = Rev1() && next == 0 && !kernel::G<uint8_t>(self + kLeaving) &&
+                      !(CallThis(ctx, self, kBoxUp, {}) & 0xFF);
+    for (uint32_t p = 0; p < 4; p++) {
+        const bool y = input::LastTitleRead(int(p)).analog[3] > 0x20;
+        if (y && !was[p] && open && (R32(kPadMask) & (1u << p))) RandomMech(ctx, p);
+        was[p] = y;
+    }
+}
 
 // the input thread (keyboard_pad.cpp): the mouse pad's player's 'Mech (0) or Skin (1) cell under the cursor in
 // Staging, as the game thread last found it (-1 none, or not in Staging), and a click on it
@@ -267,6 +336,7 @@ void StagingCellClicked(int cell) { g_clicked.store(cell); }
 // Staging after its update (MechAssaultStagingFrame): the highlight follows the cursor onto the 'Mech and Skin
 // cells, and a click there cycles them. next: what the update returned (0: staying on Staging)
 void StagingMouse(X86Context& ctx, uint32_t self, uint32_t next) {
+    StagingRandomMech(ctx, self, next);
     float mx = 0, my = 0;
     bool test_click = false;
     const bool test = TestPointer(mx, my, test_click);

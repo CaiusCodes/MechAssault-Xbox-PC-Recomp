@@ -21,7 +21,7 @@ In the games list:
 
 The list searches every second by itself and drops a game it hasn't heard from in 2 seconds. Only games still in their lobby are listed: once a host launches the match, the game stops answering searches, so you can't join a match that's already under way (as on the Xbox).
 
-In the lobby (Staging), the line under the settings shows how many players are in and the most the game takes, such as `3 / 6 players`, and tells the host `you are the host`. The host's name is at the top, before the game type. The others press **X** to be Ready, and the host starts the match with **Start** (**Enter** on a keyboard) once everyone is ready: **Start Game** is greyed out until then. Each player's ping stays in the lobby while the match loads, and the **Tab** scoreboard has a Ping column in play.
+In the lobby (Staging), the line under the settings shows how many players are in and the most the game takes, such as `3 / 6 players`, and tells the host `you are the host`. The host's name is at the top, before the game type. **Y** (**2** on a keyboard) gives you a random 'Mech, one you're allowed in this game. The others press **X** to be Ready, and the host starts the match with **Start** (**Enter** on a keyboard) once everyone is ready: **Start Game** is greyed out until then. Each player's ping stays in the lobby while the match loads, and the **Tab** scoreboard has a Ping column in play.
 
 To change the game type, map or limits from the lobby, the host presses **B** (**Settings**): that's New Game with the game's settings, and **A** there makes the game again. The other players see the game's "host has left" message for a moment and join the new lobby by themselves. Every game type and map takes 6 players, so nobody is left out.
 
