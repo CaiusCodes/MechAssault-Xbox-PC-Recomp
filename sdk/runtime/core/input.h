@@ -21,7 +21,7 @@ Pad Poll(int port);
 void NoteTitleRead(int port, const Pad& pad);
 Pad LastTitleRead(int port);
 // mechassault-recomp patch: presses for a menu to make on the player's behalf on port 0, one a 240 ms: U D L R (the
-// d-pad), A, S (Start), - (none, a wait). For the host's New Game after a match: its game type and mission picked
+// d-pad), A, B, S (Start), - (none, a wait). For the host's New Game after a match: its game type and mission picked
 // again (src/game/online_menu.cpp)
 void QueueTaps(const std::string& taps);
 bool Tapping();

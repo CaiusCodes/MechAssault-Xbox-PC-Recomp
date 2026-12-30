@@ -10,7 +10,7 @@
 
 ## Hosting and joining
 
-The first time you pick **LAN / VIRTUAL LAN**, the game asks for your profile, as it did on the Xbox. After that it goes straight to the games list with the profile you used last. To use another profile, press **B** in the games list (its button reads **Profile**): that's the profile screen again, and **B** there goes back to the Multiplayer menu.
+**LAN / VIRTUAL LAN** goes straight to the games list with the profile you picked last: in Campaign, in **Player Setup** (the profile you edit) or on the profile screen. Only if you haven't picked one yet does it ask, as it did on the Xbox. **B** in the games list goes back to the Multiplayer menu; **Back** (View, keyboard **M**) opens the profile screen.
 
 In the games list:
 
@@ -33,7 +33,7 @@ Two players on one PC can host or join a LAN / Virtual LAN game together, as two
 2. On the profile screen, the first player presses **A** twice (their profile, Ready), then the second player presses **A** twice on the second controller.
 3. Press **Start**, then host or join as usual.
 
-Both players appear in the lobby and play split-screen in the match. The game remembers only one-player choices, so the profile screen comes back next time for you to choose again.
+Both players appear in the lobby and play split-screen in the match. To get to the profile screen, press **Back** (View) in the games list.
 
 ## With a virtual LAN
 

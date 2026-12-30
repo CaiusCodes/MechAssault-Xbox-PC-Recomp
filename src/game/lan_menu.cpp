@@ -3,13 +3,15 @@
 // from: docs/LAN_BROWSER.md.
 //
 // The profile screen (Rev 1 0x95170, two slots: a player per pad) is skipped on the way in: Multiplayer > LAN / Virtual
-// LAN goes straight to the games list with the profile player 1 used last, as the screen itself would set it up (the
-// profile loaded for player 1 by 0x8B510, its name at 0x3AEDC8, pad 0 at the session's +0x368, no second player at
-// +0x36C, the pads' mask at 0x376F3C). It still shows when no profile was used yet (none remembered), when the one
-// remembered can't be loaded any more, after a game with two players on this PC (so the second can sit down again),
-// and from the games list: its B reads PROFILE and leads back to the profile screen, as B always did, where B again
-// goes back to the Multiplayer menu. The profile is remembered beside the settings (lan_profile.txt), whenever the
-// profile screen sends player 1 alone on pad 0 to the games list.
+// LAN goes straight to the games list with player 1's profile, as the screen itself would set it up (the profile
+// loaded for player 1 by 0x8B510, its name at 0x3AEDC8, the pad at the session's +0x368, no second player at +0x36C,
+// the pads' mask at 0x376F3C). Player 1's profile is the one picked last anywhere (j 2026-12-30: "have players select
+// their profile from the player profile menu option in the title screen"): in Campaign's profile select, Player Setup's
+// Edit Profile or the LAN profile screen (LanWatchProfile, LanProfileChosen; lan_profile.txt beside the settings), on
+// whichever controller pressed A on the Multiplayer menu. The profile screen still shows the first time (no profile picked yet),
+// when the profile can't be loaded any more, after a game with two players on this PC, and from the games list's
+// Back / View button, for a second player on this PC. The games list's B goes back to the Multiplayer menu (the
+// profile screen it leads to natively answers at once with its own B).
 //
 // The games list (MAMenuNetLanList): Game, Map, Mode, Players, Ping (MechAssaultGamesListBuilt; the ping is the time
 // from this PC's search to the host's answer: xdk/lan_ping.h), best ping first, full games greyed; X searches again at once, the list cleared first (the game searches once a
@@ -83,6 +85,9 @@ constexpr uint32_t kNetPeerPings = 0x2C8;                // 64 round trips: ms (
 constexpr uint32_t kBackWord = 16;
 
 bool g_armed = false;  // the Multiplayer menu was up: the next profile screen may be skipped
+int g_menu_pad = 0;    // the controller that pressed A last on the Multiplayer menu (0 the keyboard and the first)
+bool g_want_profile = false;  // the games list's Back / View: the profile screen it goes back to stays up
+uint32_t g_passed = 0;  // the profile screen already sent on to the Multiplayer menu (or kept up) since the menu
 uint32_t g_games_list = 0, g_staging_list = 0;  // the two lists whose pings are coloured (their screens set them)
 uint32_t g_score_list = 0, g_score_ping_col = 0;  // and the match's scoreboard (White / Tab), its Ping column
 
@@ -184,7 +189,13 @@ bool Lan() { return mechassault::Rev1() && !online::Enabled(); }
 namespace mechassault {
 
 // the Multiplayer menu is up (src/game/multiplayer_menu.cpp, every frame)
-void LanProfileArm() { g_armed = true; }
+void LanProfileArm() {
+    g_armed = true;
+    g_want_profile = false;
+    g_passed = 0;
+    for (int p = 0; p < 4; p++)
+        if (input::LastTitleRead(p).analog[0] > 0x20) g_menu_pad = p;
+}
 
 // the profile screen leaves for the games list (0x9582D, eax the games list's hash, ebp the session): who was chosen
 void LanProfileChosen(X86Context& ctx) {
@@ -192,13 +203,35 @@ void LanProfileChosen(X86Context& ctx) {
     const uint32_t session = ctx.ebp;
     const uint32_t pad1 = R32(session + 0x368), pad2 = R32(session + 0x36C);
     const std::u16string name = ReadWide(kPlayer1Name, 32);
-    if (pad1 == 0 && pad2 == 0xFFFFFFFFu && !name.empty()) {
+    if (pad1 < 4 && pad2 == 0xFFFFFFFFu && !name.empty()) {
         Remember(name);
-        LOGI("lan menu: the profile screen chose '%s' on pad 0: remembered for LAN / Virtual LAN", ToUtf8(name).c_str());
+        LOGI("lan menu: the profile screen chose '%s' on pad %u: remembered for LAN / Virtual LAN", ToUtf8(name).c_str(),
+             pad1);
     } else {
         Remember({});
         LOGI("lan menu: the profile screen chose pads %d and %d: it shows again next time", int(pad1), int(pad2));
     }
+}
+
+// every menu screen, each frame before its update: player 1's profile (0x3AEDC8) as Campaign's profile select or Player
+// Setup's Edit Profile picks it is remembered for LAN at once. Player Setup's list of profiles to edit (vtable
+// 0x3146C8) loads the one under its cursor and, on its way out, the game's own last one back, so a change made there or
+// in the frame after it does not count; Edit Profile (0x314440) counts the profile it edits
+void LanWatchProfile(uint32_t screen) {
+    if (!Lan() || !screen || !mem::IsCommitted(screen + 4)) return;
+    constexpr uint32_t kSetupList = 0x3146C8, kSetupEdit = 0x314440;
+    static std::u16string seen, written;
+    static uint32_t last_vt = 0;
+    const uint32_t vt = R32(screen);
+    const std::u16string name = ReadWide(kPlayer1Name, 32);
+    const bool counts = vt == kSetupEdit || (name != seen && vt != kSetupList && last_vt != kSetupList);
+    if (counts && !name.empty() && name != written) {
+        Remember(name);
+        written = name;
+        LOGI("lan menu: '%s' picked (screen %08X): remembered for LAN / Virtual LAN", ToUtf8(name).c_str(), vt);
+    }
+    seen = name;
+    last_vt = vt;
 }
 
 // the games list's line under the list (0x93792, its text at [esp]), while no game is found
@@ -213,6 +246,7 @@ bool LanStatusText(X86Context& ctx) {
 // the games list, each frame before its update (0x93130): B reads PROFILE; X searches again at once
 void LanGamesListFrame(X86Context& ctx, uint32_t self) {
     if (!Lan()) return;
+    g_passed = 0;  // the next profile screen is a new visit
     g_games_list = R32(self + 0x128);
     const bool joining = R32(self + 0x124) == 1;
     static uint32_t labelled = 0;
@@ -226,12 +260,23 @@ void LanGamesListFrame(X86Context& ctx, uint32_t self) {
         for (int guard = 0; w && guard < 256 && mem::IsCommitted(w + 0x94); guard++, w = R32(w + 0x40)) {
             const uint32_t n = R32(w + 0x24);
             if (n && mem::IsCommitted(n) && kernel::ReadCString(n, 16) == "back text") {
-                const uint32_t text = joining ? kernel::CallGuest(ctx, kGameText, {kBackWord})
-                                              : WideOf(1, FromUtf8(Say("Profile", "Profil", "Profil")));
+                const uint32_t text = kernel::CallGuest(ctx, kGameText, {kBackWord});  // B goes back (joining: cancels)
                 CallThis(ctx, w, mechassault::Current().set_widget_text, {text});
                 break;
             }
         }
+    }
+    // Back / View on any pad, as it goes down: the profile screen (a second player on this PC), through the list's own B
+    {
+        static bool was_view = false;
+        bool view = false;
+        for (int p = 0; p < 4; p++) view = view || (input::LastTitleRead(p).buttons & 0x20) != 0;
+        if (view && !was_view && !joining && !input::Tapping()) {
+            g_want_profile = true;
+            input::QueueTaps("B");
+            LOGI("lan menu: Back / View: the profile screen");
+        }
+        was_view = view;
     }
     // X on any pad, as it goes down
     static bool was = false;
@@ -332,28 +377,53 @@ bool ProfileOnePlayer(X86Context& ctx) {
 
 bool MechAssaultLanProfileFrame(X86Context& ctx, uint8_t*) {
     if (g_profile_inside) return false;
-    if (!g_armed) return ProfileOnePlayer(ctx);
+    if (!g_armed) {
+        // back from the games list: its Back / View keeps the profile screen, its B goes on to the Multiplayer menu
+        // (the screen's own B: its vtable's +0x74, 0x95488)
+        const uint32_t self = ctx.ecx;
+        if (Lan() && !kernel::G<uint8_t>(kLocalChosen) && !g_want_profile && self && self != g_passed &&
+            mem::IsCommitted(self + 0x160)) {
+            g_passed = self;
+            const uint32_t back = R32(R32(self) + 0x74);
+            LOGI("lan menu: B in the games list: back to the Multiplayer menu");
+            ctx.eax = CallThis(ctx, self, back, {});
+            return true;
+        }
+        if (g_want_profile) g_passed = self, g_want_profile = false;
+        if (input::Tapping()) {  // the list's B, pressed for it, is still down: this screen waits until it is let go
+            ctx.eax = 0;
+            return true;
+        }
+        return ProfileOnePlayer(ctx);
+    }
     g_armed = false;
     if (!Lan() || kernel::G<uint8_t>(kLocalChosen)) return false;
-    const std::u16string name = Remembered();
+    // player 1's profile: the one picked last in Campaign, Player Setup or on this screen
+    const std::u16string name = Remembered();  // the profile picked last anywhere (LanWatchProfile, LanProfileChosen)
+    const char* from = "picked last";
     if (name.empty()) {
-        LOGI("lan menu: no profile used yet for LAN / Virtual LAN: the profile screen");
+        LOGI("lan menu: no profile used yet: the profile screen");
+        g_passed = ctx.ecx;  // shown: its next frames are not the games list's B
         return ProfileOnePlayer(ctx);
     }
     const uint32_t text = WideOf(2, name);
     if (!text) return false;
+    const uint32_t pad = uint32_t(g_menu_pad);
     const uint32_t session = kernel::CallGuest(ctx, kSession, {});
-    kernel::CallGuest(ctx, kSetPads, {1});
+    kernel::CallGuest(ctx, kSetPads, {1u << pad});
     if ((kernel::CallGuest(ctx, kLoadProfile, {kProfilePath, text, 0}) & 0xFF) == 0) {
-        LOGI("lan menu: the remembered profile '%s' would not load: the profile screen", ToUtf8(name).c_str());
+        LOGI("lan menu: the profile '%s' (%s) would not load: the profile screen", ToUtf8(name).c_str(), from);
         Remember({});
+        g_passed = ctx.ecx;  // shown: its next frames are not the games list's B
         return ProfileOnePlayer(ctx);
     }
     for (size_t i = 0; i <= name.size(); i++)
         kernel::W16(kPlayer1Name + 2 * uint32_t(i), i < name.size() ? uint16_t(name[i]) : 0);
-    W32(session + 0x368, 0);
+    W32(session + 0x368, pad);
     W32(session + 0x36C, 0xFFFFFFFFu);
-    LOGI("lan menu: LAN / Virtual LAN with the profile '%s': straight to the games list", ToUtf8(name).c_str());
+    Remember(name);
+    LOGI("lan menu: LAN / Virtual LAN with the profile '%s' (%s) on pad %u: straight to the games list",
+         ToUtf8(name).c_str(), from, pad);
     ctx.eax = R32(kLanListHash);
     return true;
 }

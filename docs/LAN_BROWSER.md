@@ -12,8 +12,8 @@ Code: `src/game/lan_menu.cpp` (the additions), `src/game/online_menu.cpp` (the h
 
 | Where | Before | Now |
 |---|---|---|
-| Multiplayer > LAN / Virtual LAN | the profile screen every time | the profile screen the first time only; after that straight to the games list with the last profile used (per copy: `lan_profile.txt`, `lan_profile-N.txt` for `--instance N`, next to `settings.toml`) |
-| Games list, B | back to the Multiplayer menu | back to the profile screen ("Profile" / "Profil" / "Profil" on the B hint), where B again leaves for the Multiplayer menu: this is the native Change Profile |
+| Multiplayer > LAN / Virtual LAN | the profile screen every time | straight to the games list with the profile picked last anywhere: Campaign's profile select, Player Setup's Edit Profile or this profile screen (per copy: `lan_profile.txt`, `lan_profile-N.txt` for `--instance N`, next to `settings.toml`), on the controller that pressed A; the profile screen only when no profile was picked yet (2026-12-30) |
+| Games list, B | back to the Multiplayer menu | back to the Multiplayer menu (the profile screen it leads to natively answers with its own B at once); Back / View opens the profile screen instead, for a second player on this PC (2026-12-30) |
 | Games list, columns | Game, Type, Players | Game, Map, Mode (the game's Type), Players, Ping (2026-12-28, j's layout A): the map on each row, the game's ping in a column of its own |
 | Games list, order | as the lobby's slots | best ping first, in 10 ms steps (no ping yet: last); the highlighted game stays highlighted as rows move |
 | Games list, a full game | as any other | greyed (the list's own dimmed row) |

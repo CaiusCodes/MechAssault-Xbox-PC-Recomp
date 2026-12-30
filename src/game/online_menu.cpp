@@ -42,6 +42,7 @@ namespace mechassault {
 // src/game/lan_menu.cpp: LAN / Virtual LAN in the same screens
 void LanProfileChosen(X86Context& ctx);
 void LanGamesListFrame(X86Context& ctx, uint32_t self);
+void LanWatchProfile(uint32_t screen);
 bool LanStatusText(X86Context& ctx);
 bool LanVersionStatus(X86Context& ctx, uint32_t screen);  // a game from another version (lan_menu.cpp)
 bool LanVersionBlocked(X86Context& ctx, uint32_t screen);
@@ -917,6 +918,7 @@ void ForgetLanLobby() {
 bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
     const uint32_t self = ctx.ecx;
     LogScreen(self);
+    mechassault::LanWatchProfile(self);  // the profile picked last anywhere: LAN's (lan_menu.cpp)
     mechassault::RememberNewGame(ctx, self);  // the last hosted choices, before a restart's presses check them
     mechassault::plus::MenuFrame(ctx, self);
     NewGameFrame(self);
