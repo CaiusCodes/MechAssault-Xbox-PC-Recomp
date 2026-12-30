@@ -318,6 +318,10 @@ uint32_t PrimaryAddress() {
         ::getsockname(s, reinterpret_cast<sockaddr*>(&me), &len) == 0 && me.sin_addr.s_addr)
         addr = me.sin_addr.s_addr;
     if (s != INVALID_SOCKET) ::closesocket(s);
+    // from Nik's Android port (issue #20): no route to the internet (a phone's hotspot, a Wi-Fi without one): the
+    // first adapter's address, not loopback
+    if (addr == htonl(INADDR_LOOPBACK))
+        if (auto nets = app::NetworkAdapters(); !nets.empty()) addr = nets[0].address;
     return addr;
 }
 
@@ -1335,6 +1339,9 @@ HLE_STDCALL(bind, 3) {
     if (k.s == INVALID_SOCKET) return Fail(WSAENOTSOCK);
     sockaddr_in at = GuestAddr(a[1]);
     if (g_instance && at.sin_addr.s_addr == INADDR_ANY) at.sin_addr.s_addr = g_local;
+    // from Nik's Android port (issue #20): MechAssault listens on TCP 1002 from its games list on; nobody ever connects,
+    // and nothing checks what a stranger on the same network would send there: this PC only
+    else if (!k.udp) at.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
     at.sin_port = HostPort(at.sin_port);  // mechassault-recomp patch: kPortShift
     if (::bind(k.s, reinterpret_cast<sockaddr*>(&at), sizeof(at)) != 0) {
         int e = HostError();

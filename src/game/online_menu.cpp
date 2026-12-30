@@ -925,6 +925,10 @@ void NewGameFrame(uint32_t self) {
 // mission once a LAN lobby had been entered (issue #18). A LAN match's restart goes straight back to the games list,
 // never past the title menu, so the way back to the lobby keeps what it needs
 void ForgetLanLobby() {
+    // from Nik's Android port (issue #20): what was under way after a match ends here too: the host's New Game being
+    // picked again (the flag, and the game type and mission kept for it through the restart) and a player's rejoining
+    for (const char* name : {kKeptType, kKeptMission}) online::KeepForRestart(name, "");
+    g_restore_new_game = g_lan_rejoin = g_lan_join_now = false;
     if (online::KeptFromRestart(kLanRole).empty() && online::KeptFromRestart(kLanGame).empty()) return;
     LOGI("online menu: the title menu: the LAN lobby (role '%s') is forgotten",
          online::KeptFromRestart(kLanRole).c_str());

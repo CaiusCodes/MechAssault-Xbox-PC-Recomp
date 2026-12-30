@@ -759,21 +759,35 @@ KERNEL_EXPORT(226, NtSetInformationFile, 5) {
     return kSuccess;
 }
 
+// from Nik's Android port (issue #20): what a handle's drive can still take, in units of 16 KiB: 8 GiB, or what the
+// disk really has where that is less. The game keeps unpacked copies of its archives on Z: and drops the oldest when
+// this says a new one does not fit; of Z:'s share 32 MB stay unsaid, so the copies never take the last room from saves
+static uint64_t FreeUnits(uint32_t handle) {
+    constexpr uint64_t kMost = 0x80000, kUnit = 0x4000;
+    const auto f = FileFromHandle(handle);
+    if (!f || f->host.empty()) return kMost;
+    std::error_code ec;
+    const fs::space_info room = fs::space(f->host, ec);
+    if (ec || !room.capacity) return kMost;
+    const uint64_t kept = Upper(f->xbox).find("Z:") == std::string::npos ? 0 : uint64_t(32) << 20;
+    return std::min<uint64_t>(kMost, room.available > kept ? (room.available - kept) / kUnit : 0);
+}
+
 KERNEL_EXPORT(218, NtQueryVolumeInformationFile, 5) {
     uint32_t iosb = a[1], out = a[2], len = a[3], cls = a[4];
     std::memset(HostPtr(out), 0, len);
     switch (cls) {
-        case 3:  // FileFsSizeInformation: 16 GiB total, 8 GiB free in 16 KiB units
+        case 3:  // FileFsSizeInformation: 16 GiB total, at most 8 GiB free in 16 KiB units
             W64(out, 0x100000);
-            W64(out + 8, 0x80000);
+            W64(out + 8, FreeUnits(a[0]));
             W32(out + 0x10, 32);
             W32(out + 0x14, 512);
             IoStatus(iosb, kSuccess, 0x18);
             return kSuccess;
         case 7:  // FileFsFullSizeInformation
             W64(out, 0x100000);
-            W64(out + 8, 0x80000);
-            W64(out + 0x10, 0x80000);
+            W64(out + 8, FreeUnits(a[0]));
+            W64(out + 0x10, R64(out + 8));
             W32(out + 0x18, 32);
             W32(out + 0x1C, 512);
             IoStatus(iosb, kSuccess, 0x20);
