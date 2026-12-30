@@ -70,7 +70,8 @@ the internet two ways:
     Multiplayer > LAN / Virtual LAN.
 ONLINE shows greyed out in the Multiplayer menu: it is not part of this build.
 LAN uses the profile you picked last (Campaign or Player Setup); Back (View, keyboard M) in the games list picks another. The games list shows
-each game's ping; X (keyboard 1) searches again at once. The lobby shows how many players are in. Two players on one
+each game's ping; X (keyboard 1) searches again at once. The lobby shows how many players are in; the host's B (Settings) changes the game type, map or
+limits, and the others come along by themselves. Two players on one
 PC can host or join together: on the profile screen (Back in the games list) the second player presses A twice on a second controller.
 Everyone in a LAN / Virtual LAN game needs the same version. A game from another version shows greyed out at the
 end of the games list, with its ping, and A says who has to update; copies on v0.8.8 or older don't list games from

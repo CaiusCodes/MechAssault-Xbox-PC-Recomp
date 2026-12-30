@@ -65,6 +65,7 @@ void UpdatePrompts();          // src/game/prompts.cpp
 void RecordPad(const input::Pad& pad);  // src/common/bug_state.cpp
 std::vector<std::string> BugState();
 void NetRate();  // src/common/net_rate.cpp
+void LanGuestPoll();  // src/game/online_menu.cpp
 bool g_skip_intro = false;  // settings.toml skip_intro: F1 > Game > Skip intro (FileHidden below)
 // F1 > Game > Original mode (src/game/original.cpp)
 extern bool g_original;
@@ -348,6 +349,7 @@ void Pad(int port, input::Pad& pad) {
     mechassault::MouseAimPad(port, pad);
     if (port == 0) mechassault::RecordPad(pad);  // for F8 bug marks
     if (port == 0) mechassault::NetRate();  // 20 'Mech updates a second, once a frame on the game's thread
+    if (port == 0) mechassault::LanGuestPoll();  // a LAN player's lobby while the host changes its settings
 }
 
 // pipeline recipes (gpu::SetPipelineStage): the part of the game now loading names the stage, so its recorded shaders

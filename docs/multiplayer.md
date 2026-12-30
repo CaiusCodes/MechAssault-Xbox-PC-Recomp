@@ -23,6 +23,8 @@ The list searches every second by itself and drops a game it hasn't heard from i
 
 In the lobby (Staging), the line under the settings shows how many players are in and the most the game takes, such as `3 / 6 players`, and tells the host `you are the host`. The host's name is at the top, before the game type. The others press **X** to be Ready, and the host starts the match with **Start** (**Enter** on a keyboard) once everyone is ready: **Start Game** is greyed out until then. Each player's ping stays in the lobby while the match loads, and the **Tab** scoreboard has a Ping column in play.
 
+To change the game type, map or limits from the lobby, the host presses **B** (**Settings**): that's New Game with the game's settings, and **A** there makes the game again. The other players see the game's "host has left" message for a moment and join the new lobby by themselves. Every game type and map takes 6 players, so nobody is left out.
+
 When the host quits a match (pause menu → Quit Mission), the host goes back to a lobby with the same game type and mission, ready for the next round. The other players see the game's own "host has left" message; after they press **A**, they join the host's new lobby by themselves.
 
 ## Two players on one PC, over LAN

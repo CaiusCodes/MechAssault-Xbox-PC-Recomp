@@ -115,8 +115,8 @@ uint32_t CallThis(X86Context& ctx, uint32_t self, uint32_t fn, std::initializer_
 // guest memory for our wide strings, a slot each
 uint32_t Scratch(int slot) {
     static uint32_t base = 0;
-    if (!base) base = mem::AllocSystem(6 * 256);
-    return base ? base + 256 * uint32_t(slot % 6) : 0;
+    if (!base) base = mem::AllocSystem(8 * 256);
+    return base ? base + 256 * uint32_t(slot % 8) : 0;
 }
 uint32_t WideOf(int slot, const std::u16string& s) {
     const uint32_t out = Scratch(slot);
@@ -694,6 +694,26 @@ namespace mechassault {
 // neither leaving nor counting down (its panel 1000 shows then)
 void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next) {
     if (Lan()) g_staging_list = R32(self + 0x164);
+    // the host's B (the game's "Cancel") goes back to New Game with the game's settings, where A makes the game again
+    // with the players in it (they join it again by themselves: src/game/online_menu.cpp, LanGuestPoll), so it says so
+    // (j 2026-12-30: the game type, map and settings from inside the lobby)
+    if (Lan() && next == 0 && online::HostingNow()) {
+        static uint32_t labelled = 0;
+        const uint32_t tree = R32(self + 0x50);
+        if (tree && tree != labelled) {
+            labelled = tree;
+            uint32_t w = R32(tree + 0x30);
+            for (int guard = 0; w && guard < 256 && mem::IsCommitted(w + 0x94); guard++, w = R32(w + 0x40)) {
+                const uint32_t n = R32(w + 0x24);
+                if (n && mem::IsCommitted(n) && kernel::ReadCString(n, 16) == "back text") {
+                    CallThis(ctx, w, mechassault::Current().set_widget_text,
+                             {WideOf(7, FromUtf8(Say("Settings", "Einstellungen", "Paramètres")))});
+                    LOGI("lan menu: the host's Staging: B reads Settings (back to New Game, the players come along)");
+                    break;
+                }
+            }
+        }
+    }
     static uint32_t shown_on = 0;
     static std::string shown;  // the line as last set (the game sets its own words on it while leaving or counting)
     const uint32_t tree = R32(self + 0x50);
@@ -710,6 +730,13 @@ void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next) {
     const uint32_t b = R32(list + 0x94), e = R32(list + 0x98);
     const uint32_t players = e > b ? (e - b) >> 5 : 0;
     const int most = xnet::LanGameMaxPlayers();  // the game's own most players, as its announcement says
+    {
+        static int logged = -2;
+        if (most != logged) {
+            logged = most;
+            LOGI("lan menu: Staging: %u players, most %d", players, most);
+        }
+    }
     const bool host = online::HostingNow();
     char line[128];
     const std::string what = Say("players", "Spieler", "joueurs");

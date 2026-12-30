@@ -19,6 +19,7 @@
 //     (Invalid pass code, no longer available, already started, ...) and goes back to the keyboard, code kept.
 // The game's message boxes (0x88B60) are modal: they run their own frames until answered.
 #include <algorithm>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -829,10 +830,25 @@ std::string RowKey(uint32_t list, uint32_t i) {
     }
     return key;
 }
+// mechassault-recomp patch (j 2026-12-30: the host changes the game type, map and settings without everyone rejoining):
+// the host's B in its Staging is the game's own way back to New Game, with the game's settings as they were; its A
+// there makes the game again. The players in it get the game's "the host left" box over their Staging (the game's
+// message box runs its own loop inside their Staging's update, which does not return while it is up). That box is
+// answered for them, and
+// they join the host's game again once it is listed: found by the host's name alone, as the map may have changed
+std::atomic<uint64_t> g_guest_update_ms{0};  // a LAN player's Staging update began then, and has not returned
+std::string g_lan_rejoin_host;  // set: the game to join again is the one of this host, any map
+bool g_lan_answered = false;
+uint64_t SteadyNowMs() {
+    return uint64_t(std::chrono::duration_cast<std::chrono::milliseconds>(
+                        std::chrono::steady_clock::now().time_since_epoch()).count());
+}
 void LanStagingFrame() {
     static std::chrono::steady_clock::time_point kept{};
     const auto now = std::chrono::steady_clock::now();
     g_lan_rejoin = false;
+    g_lan_answered = false;
+    g_lan_rejoin_host.clear();
     if (now - kept < std::chrono::seconds(1)) return;
     kept = now;
     const bool host = online::HostingNow();
@@ -1060,10 +1076,13 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
             const int32_t at = int32_t(R32(list + 0x144));
             if (at >= 0) g_lan_seen = RowKey(list, uint32_t(at));
             if (LanRejoining() && !g_lan_join_now && !g_boxes) {
-                const std::string& want = LanFromRestart().game;
+                const std::string& want = g_lan_rejoin_host.empty() ? LanFromRestart().game : g_lan_rejoin_host;
                 int found = -1, count = 0;
-                for (uint32_t i = 0; i < ListCount(list) && i < 32; i++)
-                    if (RowKey(list, i) == want) found = int(i), count++;
+                for (uint32_t i = 0; i < ListCount(list) && i < 32; i++) {
+                    const std::string key = RowKey(list, i);
+                    if (g_lan_rejoin_host.empty() ? key == want : key.substr(0, key.find('|')) == want)
+                        found = int(i), count++;
+                }
                 if (count == 1) {  // that game, and only one like it
                     W32(list + 0x144, uint32_t(found));
                     g_lan_join_now = true;
@@ -1175,9 +1194,12 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
     const uint32_t self = ctx.ecx;
     if (!Active()) {
         LanStagingFrame();
+        const bool guest = !online::HostingNow();
+        if (guest) g_guest_update_ms = SteadyNowMs();
         inside = true;
         const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
         inside = false;
+        g_guest_update_ms = 0;
         mechassault::LanStagingAfter(ctx, self, r);
         mechassault::RememberStaging(ctx, self, r);
         mechassault::StagingMouse(ctx, self, r);  // the mouse on 'Mech and Skin (j 2026-12-20)
@@ -1230,3 +1252,23 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
     ctx.eax = r;
     return true;
 }
+
+// each pad poll on the game's thread (src/common/game_info.cpp), which goes on while a message box runs its own loop:
+// a LAN player's Staging update that has not returned for 400 ms is running a box: "the host left" (a player's own B
+// leaves with no box);
+// it is answered for the player, who joins the host's game again once it is listed (LanStagingFrame's comment)
+namespace mechassault {
+void LanGuestPoll() {
+    const uint64_t began = g_guest_update_ms.load();
+    if (!began || Active() || g_lan_answered || input::Tapping() || SteadyNowMs() - began < 400) return;
+    g_lan_answered = true;
+    const std::string host = g_lan_seen.substr(0, g_lan_seen.find('|'));
+    if (host.empty()) return;
+    g_lan_rejoin_host = host;
+    g_lan_rejoin = true;
+    g_lan_rejoin_until = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    input::QueueTaps("A");
+    LOGI("online menu: a box over the LAN player's Staging (the host '%s' left it: changing its settings?): answered, "
+         "joining that host's game again once it is listed", host.c_str());
+}
+}  // namespace mechassault
