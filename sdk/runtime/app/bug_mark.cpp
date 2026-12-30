@@ -33,6 +33,7 @@
 #include "app/app.h"
 #include "app/update.h"
 #include "core/log.h"
+#include "gpu/backend.h"
 
 #ifdef _WIN32
 #pragma comment(lib, "windowscodecs.lib")
@@ -145,6 +146,9 @@ void MarkBug() {
         f << "Log: " << logx::Path() << "\n";
         for (const std::string& line : state) f << line << "\n";
     }
+    // mechassault-recomp patch (j, 2026-12-30): and every draw of the next frame, with the textures it used, in a folder
+    // beside the mark, to tell a missing effect the game never asked for from one the renderer drew wrong
+    gpu::CaptureFrameTo(dir / (std::wstring(stamp) + L"-frame"));
     LOGR("bug mark %d: %s (F8)", n, Narrow(stamp).c_str());
     for (const std::string& line : state) LOGR("bug mark %d:   %s", n, line.c_str());
     logx::Flush();

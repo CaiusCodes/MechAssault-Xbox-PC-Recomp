@@ -1,4 +1,5 @@
 #pragma once
+#include <filesystem>
 #include <atomic>
 #include <cstdint>
 #include <memory>
@@ -79,5 +80,8 @@ inline std::atomic<uint64_t> g_title_renderer_wait_ns{0};  // g_perf_wait_ns as 
 
 // F3: save the next frame, every draw and target, under diag::CaptureDir
 inline std::atomic<bool> g_capture{false};
+// mechassault-recomp patch (j, 2026-12-30): an F8 bug mark captures the next frame too, into this folder (beside the
+// mark in logs\bugs), whether XBE_CAPTURE_DIR is set or not; read and cleared by the renderer under its lock
+void CaptureFrameTo(const std::filesystem::path& dir);
 
 }  // namespace gpu

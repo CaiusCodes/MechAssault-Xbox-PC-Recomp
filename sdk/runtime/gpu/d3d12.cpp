@@ -233,11 +233,29 @@ struct PerfScope {
     }
 };
 
-// F3 captures only with diag::CaptureDir set
+std::mutex g_capture_to_lock;
+std::filesystem::path g_capture_to;  // CaptureFrameTo's folder, empty when none is due
+
+// F3 captures only with diag::CaptureDir set; an F8 bug mark's capture always
 bool CaptureOn() {
+    {
+        std::lock_guard l(g_capture_to_lock);
+        if (!g_capture_to.empty()) return true;
+    }
     if (diag::CaptureDir().empty()) LOG_FIRST(1, "capture: set XBE_CAPTURE_DIR");
     return !diag::CaptureDir().empty();
 }
+
+// mechassault-recomp patch (j, 2026-12-30): what the frames drew, for a fault no one can reproduce (fire and explosions
+// gone for a LAN host with 7 bots): blended draws by kind and draws the renderer could not make, summed for the log
+// every 30 seconds, so the log shows when effects stopped being drawn and whether the game or the renderer stopped
+struct FxCounts {
+    uint64_t frames = 0, draws = 0, added = 0, blended = 0, dropped = 0;
+    uint64_t dropped_by[6] = {};  // assemble, targets, textures, shaders, pipeline, extension targets
+    uint32_t added_max = 0, added_frame = 0;
+};
+FxCounts g_fx;
+const char* const kDropNames[6] = {"geometry", "targets", "textures", "shaders", "pipeline", "targets after extension"};
 
 const char* kBlitHlsl = R"(
 cbuffer B : register(b1) { float4 uvrect; float4 opts; };
@@ -4749,11 +4767,16 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     DrawEnd draw_end{ext_};
     if (ext_) ext_->BeginDraw(s);
     Assembled& a = asm_;
-    if (!AssembleDraw(s, prim, start, count, indices, a)) return;
+    g_fx.draws++;
+    auto dropped = [](int why) {
+        g_fx.dropped++;
+        g_fx.dropped_by[why]++;
+    };
+    if (!AssembleDraw(s, prim, start, count, indices, a)) return dropped(0);
     // past the ring every upload is a buffer of its own: seconds lost on a frame that draws a whole level once
     if (CurrentFrame().used > kUploadSize - kUploadReserve) Submit(true);
-    if (!BindTargets(s)) return;
-    if (ext_ && ext_->Bound(*this, s, bound_rt_, bound_ds_, a.pretransformed) && !BindTargets(s)) return;
+    if (!BindTargets(s)) return dropped(1);
+    if (ext_ && ext_->Bound(*this, s, bound_rt_, bound_ds_, a.pretransformed) && !BindTargets(s)) return dropped(5);
 
     // vertex shader
     DrawShaders sh = ClassifyShaders(s, a, count);
@@ -4763,7 +4786,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
 
     // stage textures, then the pixel shader made for them
     DrawTextures stages;
-    if (!BindStageTexturesAndTargets(s, stages)) return;
+    if (!BindStageTexturesAndTargets(s, stages)) return dropped(2);
     soft_draw_ = SoftShadowDraw(s, a, stages);  // mechassault-recomp patch: soft shadow edges
     PixelKey pk = MakePixelKey(s, stages.info);
     pk.quad = sh.quad;
@@ -4772,7 +4795,7 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     sh.pkey = Hash(&pk, sizeof(pk));
     sh.sampled = SampledStages(pk);
     EnsurePixelShader(pk, sh);
-    if (!sh.vs_code || !sh.ps_code) return;
+    if (!sh.vs_code || !sh.ps_code) return dropped(3);
 
     // pipeline
     PsoKey k;
@@ -4780,7 +4803,12 @@ void D3D12Backend::Draw(const State& s, uint32_t prim, uint32_t start, uint32_t 
     k.sprite = sh.sprite;
     if (soft_draw_) k.sten = k.sfunc = k.smask = k.swmask = k.sfail = k.szfail = k.spass = 0;  // soft shadow edges
     ID3D12PipelineState* pso = EnsurePipeline(k, sh.vs_code, sh.ps_code);
-    if (!pso) return;
+    if (!pso) return dropped(4);
+    if (k.blend) {
+        constexpr uint32_t kBlendOne = 1;  // D3DBLEND_ONE (Xbox): added onto the picture, as fire and flashes are
+        if (k.dst == kBlendOne) g_fx.added++, g_fx.added_frame++;
+        else g_fx.blended++;
+    }
     {  // breakdown-recomp patch: pipeline recipes
         pipes::VertexGen vg;
         vg.prog = sh.prog ? s.vs->hash : 0;
@@ -5233,13 +5261,39 @@ void D3D12Backend::FinishCapture(const Surface& front) {
     LOGI("d3d12: frame captured to %s", cap_dir_.string().c_str());
 }
 
+// each frame: FxCounts into the log every 30 seconds of frames drawn
+void FxFrameEnd() {
+    using clock = std::chrono::steady_clock;
+    static clock::time_point start = clock::now();
+    g_fx.frames++;
+    g_fx.added_max = std::max(g_fx.added_max, g_fx.added_frame);
+    g_fx.added_frame = 0;
+    if (clock::now() - start < std::chrono::seconds(30)) return;
+    start = clock::now();
+    const FxCounts& f = g_fx;
+    double n = double(std::max<uint64_t>(f.frames, 1));
+    std::string why;
+    for (int i = 0; i < 6; i++)
+        if (f.dropped_by[i]) why += std::string(why.empty() ? " (" : ", ") + kDropNames[i] + " " + std::to_string(f.dropped_by[i]);
+    if (!why.empty()) why += ")";
+    LOGR("fx: %llu frames, a frame drew %.0f, %.1f added (fire, flashes; most %u), %.1f blended; %llu not drawn%s",
+         (unsigned long long)f.frames, f.draws / n, f.added / n, f.added_max, f.blended / n,
+         (unsigned long long)f.dropped, why.c_str());
+    g_fx = FxCounts{};
+}
+
 void D3D12Backend::StartCapture() {
     SYSTEMTIME tm;
     GetLocalTime(&tm);
     char stamp[32];
     snprintf(stamp, sizeof(stamp), "%02u%02u%02u", tm.wHour, tm.wMinute, tm.wSecond);
     std::error_code ec;
-    cap_dir_ = std::filesystem::weakly_canonical(app::ExeDir() / diag::CaptureDir() / stamp, ec);
+    std::filesystem::path to;
+    {
+        std::lock_guard l(g_capture_to_lock);
+        to.swap(g_capture_to);
+    }
+    cap_dir_ = !to.empty() ? to : std::filesystem::weakly_canonical(app::ExeDir() / diag::CaptureDir() / stamp, ec);
     std::filesystem::create_directories(cap_dir_, ec);
     cap_ = _wfopen((cap_dir_ / "frame.txt").c_str(), L"w");
     cap_i_ = cap_rt_ = 0;
@@ -5752,6 +5806,7 @@ void D3D12Backend::Present(const Surface& front) {
     } else if (g_capture.exchange(false) && CaptureOn()) {
         StartCapture();
     }
+    FxFrameEnd();
     ResizeSwap();
     gpu::wide::SetView(app::WideView());  // breakdown-recomp patch: the next frame's draws
     g_shape_pixels = scale_ / wide::View();  // mechassault-recomp patch (gpu/shapes.h)
@@ -6182,6 +6237,14 @@ void D3D12Backend::SetGamma(const uint8_t* ramp) {
 }
 
 }  // namespace
+
+void CaptureFrameTo(const std::filesystem::path& dir) {
+    {
+        std::lock_guard l(g_capture_to_lock);
+        g_capture_to = dir;
+    }
+    g_capture = true;
+}
 
 std::unique_ptr<Backend> CreateBackend() { return std::make_unique<D3D12Backend>(); }
 void PrecompileVertexProgram(const VertexShader& vs) { PrecompileVertexProgramNow(vs); }  // breakdown-recomp patch
