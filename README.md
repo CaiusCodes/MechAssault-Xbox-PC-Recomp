@@ -36,7 +36,7 @@ Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssa
 
 - **Widescreen:** 16:9, 21:9 or your screen's own shape, with the HUD at the screen's edges
 - **Resolution:** up to 4x the original
-- **Frame rate:** 60 FPS by default, or 120, 144, 165, 240 or uncapped, always at normal game speed
+- **Frame rate:** 60 FPS by default, or 30, 120, 144, 240, unlimited or your display's rate, always at normal game speed
 - **Image quality:** FXAA or SMAA, FSR 1 upscaling, sharpening, 16x anisotropic filtering and enhanced texture detail
 - **Shadows and ground:** softer 'Mech shadows that reach the ground and smoother ground textures, each with an Original setting
 - **Lighting:** every light in a scene is drawn, as on the Xbox, so missions are no longer too dark

@@ -733,8 +733,10 @@ void DisplayPage(Settings& s, const Settings& before) {
     if (RowSlider("Brightness", s.brightness, 50, 200, "%d%%", "100% is the original picture.")) Changed();
     Heading("Frame rate");
     if (Held h("fps_cap"); RowChoice<uint32_t>("FPS limit", s.fps_cap,
-                            {{"Off", 0}, {"Match display", kFpsCapRefresh}, {"30", 30}, {"60", 60}, {"120", 120},
-                             {"144", 144}, {"165", 165}, {"240", 240}},  // mechassault-recomp patch (overnight audit): 165, 240
+                            // mechassault-recomp patch (j 2026-12-30): 30 to 240, then Unlimited and Display; a
+                            // saved value no longer listed (165) moves to the next lower one (settings.cpp FpsCapListed)
+                            {{"30", 30}, {"60", 60}, {"120", 120}, {"144", 144}, {"240", 240},
+                             {"Unlimited", 0}, {"Display", kFpsCapRefresh}},
                             "A cap only: the game keeps its normal speed at any frame rate. A limit above your "
                             "display's refresh rate is reached with V-Sync on too: the picture may then tear."))
         Changed();
@@ -753,9 +755,7 @@ void GraphicsPage(Settings& s) {
     Heading("Sharpness");
     std::vector<std::pair<std::string, uint32_t>> scales;
     for (uint32_t i = 1; i <= kMaxRenderScale; i++)
-        scales.push_back({i == 1 ? std::string("1x  original")
-                                 : std::to_string(i) + "x  " + std::to_string(640 * i) + " x " + std::to_string(480 * i),
-                          i});
+        scales.push_back({std::to_string(i) + "x", i});  // mechassault-recomp patch (j 2026-12-30): no sizes beside them
     scales.push_back({LowEndGpu() ? "Auto (up to 2x)" : "Auto", 0});
     char hint[200];
     float now = RenderScale(480);
