@@ -650,7 +650,8 @@ bool KnownForAi(const TextureDesc& d, uint64_t bytes, uint64_t key) {
 
 // the key a known texture's AI image goes by: its own key (palette and all) and the scale
 uint64_t AiKey(uint64_t key) {
-    uint32_t tag[] = {0x41495432u, g.set.ai};  // "AIT2": grain added (older caches are not reused)
+    // "AIT3": black kept black (2: grain added; older caches are not reused)
+    uint32_t tag[] = {0x41495433u, g.set.ai};
     uint64_t k = Hash(tag, sizeof(tag), key);
     return k ? k : 2;
 }
@@ -852,6 +853,37 @@ void AddGrain(std::vector<uint8_t>& px, uint32_t w, uint32_t h, const uint8_t* s
         }
 }
 
+// mechassault-recomp patch (j, 2026-12-30): the AI and the grain lift the console's black and near black a little (3 to
+// 12 of 255) and leave it hazy. The game's glows, flashes and sparks are added onto the picture, black adding nothing,
+// so every one of them drew as a faint square, and the autocannon's quick flashes piled up into plain squares. Where
+// the console's image is dark all around (the texel and its neighbours), the upscaled image is the console's own,
+// stretched, so black stays black; it fades back to the AI's between kDark and kLit
+void KeepDark(std::vector<uint8_t>& px, uint32_t w, uint32_t h, const uint8_t* src, uint32_t sw, uint32_t sh) {
+    constexpr float kDark = 4.0f, kLit = 24.0f;
+    std::vector<float> up = ResizeRgbCubic(src, sw, sh, w, h), lit(size_t(sw) * sh);
+    for (uint32_t y = 0; y < sh; y++)
+        for (uint32_t x = 0; x < sw; x++) {
+            int m = 0;
+            for (int dy = -1; dy <= 1; dy++)
+                for (int dx = -1; dx <= 1; dx++) {
+                    const uint8_t* p = &src[(size_t(std::clamp(int(y) + dy, 0, int(sh) - 1)) * sw +
+                                             std::clamp(int(x) + dx, 0, int(sw) - 1)) * 4];
+                    m = std::max({m, int(p[0]), int(p[1]), int(p[2])});
+                }
+            lit[size_t(y) * sw + x] = std::clamp((m - kDark) / (kLit - kDark), 0.0f, 1.0f);
+        }
+    for (uint32_t y = 0; y < h; y++)
+        for (uint32_t x = 0; x < w; x++) {
+            float t = lit[size_t(y * sh / h) * sw + x * sw / w];
+            if (t >= 1) continue;
+            size_t i = size_t(y) * w + x;
+            for (uint32_t c = 0; c < 3; c++) {
+                float v = up[i * 3 + c] + (px[i * 4 + c] - up[i * 3 + c]) * t;
+                px[i * 4 + c] = uint8_t(std::clamp(v + 0.5f, 0.0f, 255.0f));
+            }
+        }
+}
+
 // on the AI thread: the console's image upscaled (scale 2 or 4), block compressed with its whole mip chain, saved to
 // path, then handed to Take
 void MakeAiImage(uint64_t key, Image src, uint32_t scale, fs::path path, uint32_t revision) {
@@ -863,6 +895,7 @@ void MakeAiImage(uint64_t key, Image src, uint32_t scale, fs::path path, uint32_
         uint32_t w = src.width * 4, h = src.height * 4;
         if (scale == 2) px = HalveRgba(px, w, h), w /= 2, h /= 2;
         AddGrain(px, w, h, top.px.data(), src.width, src.height);
+        KeepDark(px, w, h, top.px.data(), src.width, src.height);
         bool alpha = false;
         for (size_t i = 3; i < px.size() && !alpha; i += 4) alpha = px[i] != 255;
         // mechassault-recomp patch: a block compressed texture's size must be a multiple of 4; the linear pictures
