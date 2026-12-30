@@ -31,6 +31,9 @@
 #include "app/overlay.h"
 #endif
 
+namespace bink {
+bool BigMovieNow();  // sdk/runtime/xdk/bink.cpp: a movie the size of the screen is playing (a cutscene)
+}
 namespace mechassault {
 bool CampaignPlay();  // src/game/cheats.cpp: player 1 is in a 'Mech in a campaign mission
 bool InPlay();  // src/game/campaign.cpp: a mission is being played (not a menu or the pause menu)
@@ -583,7 +586,7 @@ void KeyboardPad(int port, input::Pad& pad) {
         const bool esc = Down(VK_ESCAPE) && !g_typing_now;
         if (esc && !was_esc) {
             const bool on_start = g_bind[kStart][0] == VK_ESCAPE || g_bind[kStart][1] == VK_ESCAPE;
-            g_esc_back = on_start && g_menu && !app::MenuOpen();
+            g_esc_back = on_start && g_menu && !app::MenuOpen() && !::bink::BigMovieNow();  // a cutscene: Start skips it
         }
         if (!esc) g_esc_back = false;
         was_esc = esc;
