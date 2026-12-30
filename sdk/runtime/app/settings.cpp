@@ -31,6 +31,17 @@ const char* kModes[] = {"fullscreen", "borderless", "windowed"};
 
 std::filesystem::path File() { return Paths().settings / kGame.settings; }  // breakdown-recomp patch: Paths()
 
+// mechassault-recomp patch (j 2026-12-30): F1's FPS limit lists 30, 60, 120, 144, 240, Unlimited (0) and Display
+// (kFpsCapRefresh). A saved limit not on that list (165 from an older version, or one typed in the file) becomes the
+// next lower listed one, never above what was asked; below 30 becomes 30
+uint32_t FpsCapListed(uint32_t cap) {
+    if (cap == 0 || cap == kFpsCapRefresh) return cap;
+    uint32_t out = 30;
+    for (uint32_t v : {60u, 120u, 144u, 240u})
+        if (cap >= v) out = v;
+    return out;
+}
+
 }  // namespace
 
 Settings& Get() {
@@ -52,7 +63,7 @@ void Load() {
     s.width = t["width"].value_or(s.width);
     s.height = t["height"].value_or(s.height);
     s.render_percent = t["render_percent"].value_or(s.render_percent);
-    s.fps_cap = t["fps_cap"].value_or(s.fps_cap);
+    s.fps_cap = FpsCapListed(t["fps_cap"].value_or(s.fps_cap));
     s.vsync = t["vsync"].value_or(s.vsync);
     s.aniso = t["anisotropic_filtering"].value_or(s.aniso);
     // mechassault-recomp patch (graphics, j 2026-12-20): files written before graphics_defaults 2 stored 0 ("as the
