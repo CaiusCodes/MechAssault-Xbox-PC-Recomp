@@ -1,5 +1,6 @@
 // Grinder+ in the game's own New Game screen (Rev 1, Local and LAN alike): GRINDER+ is a game type beside GRINDER, with a
-// row of its own, WAVE OPTIONS, that turns the screen's six rows into the options of the waves and back.
+// row of its own, WAVE OPTIONS, that turns the screen's six rows into the options of the waves and back. There are more
+// options than rows: X turns to the next page of them.
 //
 // The screen (MAMenuNetNewGame, vtable 0x313A18) is its layout's six rows, each a barrel (a widget with a vector of
 // choices at +0x98, 0x18 bytes each with the value at +0xC, the chosen one's index at +0x150 and the listener told of a
@@ -14,6 +15,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -42,6 +44,7 @@ constexpr uint32_t kNewGameVt = 0x313A18;
 constexpr uint32_t kType = 0x12C, kMap = 0x128, kPublic = 0x13C, kPrivate = 0x138, kScore = 0x130, kTime = 0x134;
 constexpr uint32_t kTree = 0x50, kFocus = 0x10;
 constexpr uint32_t kChoices = 0x98, kChosen = 0x150, kListener = 0x94, kFlags = 0x70, kBounded = 0x1A0;
+constexpr uint32_t kShown = 2;  // in a barrel's flags
 constexpr uint32_t kAdd = 0xC1D60, kClear = 0xC1EA0, kChoose = 0xBE430;  // thiscall (barrel; ...)
 constexpr uint32_t kTypeName = 0x109A60, kGameText = 0x84D30;            // cdecl (type), (string id) -> wide text
 constexpr uint32_t kSetFocus = 0x6A2A0;                                  // thiscall (menu; widget, 0)
@@ -120,6 +123,7 @@ struct Screen {
     Kept row;               // WAVE OPTIONS' barrel as it was, while the row shows
     uint32_t row_at = 0;
     Kept rows[6];
+    int page = 0;           // of the options: rows 6 * page to 6 * page + 5 of Settings()
     Options o;
     int best = 0;
 };
@@ -183,6 +187,11 @@ std::vector<Choice> Numbers(std::initializer_list<int> v) {
     for (int n : v) c.push_back({std::to_string(n), n});
     return c;
 }
+std::vector<Choice> Fields() {
+    std::vector<Choice> c;
+    for (int i = 0; i < int(std::size(mechassault::plus::kFieldSizes)); i++) c.push_back({std::to_string(mechassault::plus::kFieldSizes[i]), i});
+    return c;
+}
 struct Setting {
     std::string label, help;
     std::vector<Choice> choices;
@@ -222,8 +231,20 @@ std::vector<Setting> Settings() {
              "Les vagues qui amènent aussi un boss : un Atlas ou un Ragnarok bien mieux blindé."),
          {{Say("None", "Keine", "Aucun"), 0}, {Say("Every 10 waves", "Alle 10 Wellen", "Toutes les 10"), 1}, {Say("Every 5 waves", "Alle 5 Wellen", "Toutes les 5"), 2}, {Say("Every 3 waves", "Alle 3 Wellen", "Toutes les 3"), 3}},
          &Options::bosses},
+        {Say("'Mechs:", "Mechs:", "Mechs :"),
+         Say("Which 'Mechs come. Lighter first: light ones in the first waves, heavier ones later. Any: all ten from wave 1.",
+             "Welche Mechs kommen. Leichte zuerst: leichte in den ersten Wellen, schwerere später. Alle: alle zehn ab Welle 1.",
+             "Quels Mechs viennent. Légers d'abord : des légers au début, des plus lourds ensuite. Tous : les dix dès la vague 1."),
+         {{Say("Lighter first", "Leichte zuerst", "Légers d'abord"), 0}, {Say("Any", "Alle", "Tous"), 1}},
+         &Options::mechs},
+        {Say("At Once:", "Gleichzeitig:", "En même temps :"),
+         Say("The most enemy 'Mechs on the field at once. The rest of a wave comes as they fall.",
+             "Die meisten gegnerischen Mechs gleichzeitig im Feld. Der Rest einer Welle kommt, wenn sie fallen.",
+             "Le plus de Mechs ennemis en même temps sur le terrain. Le reste de la vague arrive quand ils tombent."),
+         Fields(), &Options::field},
     };
 }
+int Pages() { return int(Settings().size() + 5) / 6; }
 
 // --- the row on the screen's first page
 
@@ -248,28 +269,49 @@ void HideRow(X86Context& ctx) {
 // --- the options
 
 void Title(X86Context& ctx, bool options) {
+    char page[16];
+    std::snprintf(page, sizeof page, " %d/%d", s.page + 1, Pages());
     if (const uint32_t w = Named(R32(s.self + kTree), "Title"))
-        Call(ctx, kSetText, w, {options ? Wide(From(Say("GRINDER+ WAVES", "FLEISCHWOLF+ WELLEN", "VAGUES DE BROYEUR+"))) : kernel::CallGuest(ctx, kGameText, {6})});
+        Call(ctx, kSetText, w, {options ? Wide(From(Say("GRINDER+ WAVES", "FLEISCHWOLF+ WELLEN", "VAGUES DE BROYEUR+") + page)) : kernel::CallGuest(ctx, kGameText, {6})});
 }
-void OpenOptions(X86Context& ctx) {
-    HideRow(ctx);
+// the rows as that page of the options (they are taken already); one past the last option, a row is hidden
+void ShowPage(X86Context& ctx) {
     const std::vector<Setting> all = Settings();
     for (int i = 0; i < 6; i++) {
-        const uint32_t barrel = R32(s.self + kRows[i].at);
-        s.rows[i] = Take(barrel);
-        Fill(ctx, barrel, all[size_t(i)].choices, s.o.*all[size_t(i)].value);
-        Label(ctx, i, From(all[size_t(i)].label));
+        const uint32_t barrel = s.rows[i].barrel;
+        const size_t n = size_t(6 * s.page + i);
+        Call(ctx, kClear, barrel, {});  // the last page's texts back to the game's heap
+        W32(barrel + kChosen, 0xFFFFFFFFu);
+        if (n < all.size()) {
+            W32(barrel + kFlags, R32(barrel + kFlags) | kShown);
+            Fill(ctx, barrel, all[n].choices, s.o.*all[n].value);
+            Label(ctx, i, From(all[n].label));
+        } else {
+            W32(barrel + kFlags, R32(barrel + kFlags) & ~kShown);
+        }
     }
     Title(ctx, true);
     Call(ctx, kSetFocus, s.self, {R32(s.self + kType), 0});
+}
+void OpenOptions(X86Context& ctx) {
+    HideRow(ctx);
+    for (int i = 0; i < 6; i++) s.rows[i] = Take(R32(s.self + kRows[i].at));
+    s.page = 0;
     s.options = true;
+    ShowPage(ctx);
 }
 void ReadOptions() {
     const std::vector<Setting> all = Settings();
     for (int i = 0; i < 6; i++) {
+        const size_t at = size_t(6 * s.page + i);
         const uint32_t n = R32(s.rows[i].barrel + kChosen);
-        if (n < all[size_t(i)].choices.size()) s.o.*all[size_t(i)].value = all[size_t(i)].choices[n].value;
+        if (at < all.size() && n < all[at].choices.size()) s.o.*all[at].value = all[at].choices[n].value;
     }
+}
+void NextPage(X86Context& ctx) {
+    ReadOptions();
+    s.page = (s.page + 1) % Pages();
+    ShowPage(ctx);
 }
 void CloseOptions(X86Context& ctx) {
     ReadOptions();
@@ -277,6 +319,7 @@ void CloseOptions(X86Context& ctx) {
         GiveBack(ctx, s.rows[i]);
         OwnLabel(ctx, i);
     }
+    s.page = 0;
     Title(ctx, false);
     s.options = false;
     mechassault::plus::KeepOptions(s.o);
@@ -320,8 +363,11 @@ std::string MapFile(uint32_t self) {
 // what the help line says instead of the game's, or nothing
 std::string Help(uint32_t focus) {
     if (s.options) {
+        const std::vector<Setting> all = Settings();
+        char more[96];
+        std::snprintf(more, sizeof more, Say("X: page %d of %d.", "X: Seite %d von %d.", "X : page %d sur %d.").c_str(), (s.page + 1) % Pages() + 1, Pages());
         for (int i = 0; i < 6; i++)
-            if (focus == s.rows[i].barrel) return Settings()[size_t(i)].help;
+            if (const size_t at = size_t(6 * s.page + i); focus == s.rows[i].barrel && at < all.size()) return all[at].help + "\n" + more;
         return {};
     }
     if (!s.plus) return {};
@@ -330,8 +376,9 @@ std::string Help(uint32_t focus) {
                             ? Say("Fight wave after wave of enemy 'Mechs, alone or together. Set up the waves under Wave Options.",
                                   "Bekämpfe Welle um Welle gegnerischer Mechs, allein oder gemeinsam. Die Wellen stellst du unter Wellen-Optionen ein.",
                                   "Affrontez vague après vague de Mechs ennemis, seul ou ensemble. Réglez les vagues dans Options des vagues.")
-                            : Say("Start wave, enemies, difficulty, respawns, repairs and bosses.", "Erste Welle, Gegner, Schwierigkeit, Wiedereinstieg, Reparatur und Bosse.",
-                                  "Première vague, ennemis, difficulté, retour en jeu, réparations et boss.");
+                            : Say("Start wave, enemies, difficulty, respawns, repairs, bosses, 'Mechs and how many at once.",
+                                  "Erste Welle, Gegner, Schwierigkeit, Wiedereinstieg, Reparatur, Bosse, Mechs und wie viele gleichzeitig.",
+                                  "Première vague, ennemis, difficulté, retour en jeu, réparations, boss, Mechs et combien en même temps.");
         if (const int best = mechassault::plus::BestWave(MapFile(s.self), s.o)) {
             char b[96];
             std::snprintf(b, sizeof b, Say("Best on this arena with these options: wave %d.", "Rekord in dieser Arena mit diesen Optionen: Welle %d.", "Record dans cette arène avec ces options : vague %d.").c_str(), best);
@@ -361,7 +408,9 @@ void MenuPick(X86Context& ctx, uint32_t self) {
 bool HostChose(Options& o) {
     if (const char* e = std::getenv("XBE_GRINDER_PLUS")) {  // tests: start,enemies,difficulty,respawn,repairs,bosses
         Options t;
-        if (std::sscanf(e, "%d,%d,%d,%d,%d,%d", &t.start, &t.enemies, &t.difficulty, &t.respawn, &t.repairs, &t.bosses) == 6) {
+        // and optionally ,mechs,field (0 lighter first, 1 any; an index into kFieldSizes)
+        if (std::sscanf(e, "%d,%d,%d,%d,%d,%d,%d,%d", &t.start, &t.enemies, &t.difficulty, &t.respawn, &t.repairs, &t.bosses, &t.mechs, &t.field) >= 6 &&
+            Options::Unpack(t.Pack(), t)) {
             o = t;
             return true;
         }
@@ -400,8 +449,17 @@ static void NewGame(X86Context& ctx, uint32_t self) {
         s.self = self;
         s.o = LastOptions();
     }
+    static bool x_was = false;
+    bool x = false;
+    for (int p = 0; p < 4; p++) x = x || input::LastTitleRead(p).analog[2] > 0x20;
+    const bool pressed_x = x && !x_was;
+    x_was = x;
     if (s.options) {
         for (const Row& r : kRows) kernel::G<uint8_t>(R32(self + r.at) + kBounded) = 0;  // the places' limits are not ours
+        if (pressed_x) {
+            NextPage(ctx);
+            Sound(ctx, "FE_Activate");
+        }
         Button({4, 5, 8, 9}, kDown, true);
         if (Button({4, 5, 8, 9}, kUp, true)) {
             CloseOptions(ctx);
@@ -413,11 +471,6 @@ static void NewGame(X86Context& ctx, uint32_t self) {
     s.plus = MenuIsPlus(self);
     g_hosting = s.plus;
     if (!s.plus) return HideRow(ctx);
-    static bool x_was = false;
-    bool x = false;
-    for (int p = 0; p < 4; p++) x = x || input::LastTitleRead(p).analog[2] > 0x20;
-    const bool pressed_x = x && !x_was;
-    x_was = x;
     const bool on_row = s.row.barrel && R32(self + kFocus) == s.row.barrel;
     if (on_row) Button({4, 8}, kDown, true);
     if (pressed_x || (on_row && Button({4, 8}, kUp, true))) {
