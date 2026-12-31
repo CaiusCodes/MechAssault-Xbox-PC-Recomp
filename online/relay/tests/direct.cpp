@@ -207,6 +207,27 @@ void OnlyBoth() {  // nobody's address goes anywhere before he and the other one
     CHECK(c.direct->Open(w.now) == 0);
 }
 
+void Unknown() {  // a host waits with his yes till he knows who came in; whoever played directly goes on
+    World w;
+    Person &a = w.New(Router::None, true), &b = w.New(Router::None, true);
+    w.Together();
+    w.Run(3000);
+    CHECK(a.direct->Open(w.now) == 1);
+    a.named = b.named = 0;
+    Person& c = w.New(Router::None, true);
+    // his yes as the new one comes in, over a server that has just let him in: from before he knew
+    c.client->Join(a.client->code());
+    for (int i = 0; i < 40 && a.client->players().size() < 3; i++) w.Run(5);
+    a.client->MayMeet(a.client->players().size() < 3);
+    CHECK(a.client->players().size() == 3);
+    w.Run(10000);
+    CHECK(c.client->players().size() == 3 && c.named > 0);  // b's: he said yes to the new list
+    CHECK(c.direct->Open(w.now) == 1 && a.direct->Open(w.now) == 1 && b.direct->Open(w.now) == 2);
+    a.client->MayMeet(true);
+    w.Run(4000);
+    CHECK(c.direct->Open(w.now) == 2 && a.direct->Open(w.now) == 2);
+}
+
 void CutOff() {  // the way closes in a match, and opens again
     World w;
     Person &a = w.New(Router::Even, true), &b = w.New(Router::Even, true);
@@ -311,6 +332,7 @@ int main() {
     Way(Router::Even, Router::EachItsOwn, false);
     Way(Router::EachItsOwn, Router::EachItsOwn, false);
     OnlyBoth();
+    Unknown();
     CutOff();
     Bad();
     Liars();

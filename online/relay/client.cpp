@@ -256,12 +256,13 @@ void Client::Tick(int64_t now) {
     if (place_ != Place::In) return;
     if (now - heard_ > kSilentFor) return End(Reason::Silent);
     if (life_at_ < 0 || now - life_at_ >= kLifeEvery) SendLife(now);
-    if (direct_ ? direct_at_ < 0 || now - direct_at_ >= kLifeEvery : no_direct_ && (direct_at_ < 0 || now - direct_at_ >= 500)) {
+    if (direct_ ? may_meet_ && list_ && (direct_at_ < 0 || now - direct_at_ >= kLifeEvery) : no_direct_ && (direct_at_ < 0 || now - direct_at_ >= 500)) {
         direct_at_ = now;
         if (!direct_) no_direct_--;
         Writer w(kDirect);
         w.U64(pass_);
         w.U8(direct_);
+        w.U16(list_);
         Out(w);
     }
     if (!announced_ && (announced_at_ < 0 || now - announced_at_ >= 1000)) {
@@ -348,6 +349,7 @@ void Client::TakeList(Reader r, int64_t now) {
         players.push_back(s);
     }
     list_ = number;
+    direct_at_ = -1;  // a yes is for those on the list
     players_ = std::move(players);
 }
 

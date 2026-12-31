@@ -670,6 +670,8 @@ void Session::Drive(int64_t now, bool away) {
         client_.Greet();
     }
     if (in) secret_.Tick(client_.players(), client_.seat(), now);
+    // a player the host has blocked is known only once he has proved who he is, and must not have the host's address before
+    client_.MayMeet(role_ != Role::Host || (sent_out_.empty() && secret_.AllKnown()));
     if (in) direct_.Tick(client_.players(), now);
     else direct_.Reset();
     if (const int open = direct_.Open(now); open != open_) Log("online: directly with %d", open_ = open);

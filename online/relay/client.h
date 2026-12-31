@@ -81,6 +81,9 @@ public:
     // Whether the other players may see this one's address, and he theirs: off until said. `meet` hears of each who may too;
     // called inside Receive, as Data is. What is then said to them is direct.h's.
     void Direct(bool on);
+    // On, but not said while false: somebody is in the room whom he does not want to be seen by, or does not know yet. Those he
+    // plays directly with already stay
+    void MayMeet(bool yes) { may_meet_ = yes; }
     void OnMeeting(Meet meet) { meet_ = std::move(meet); }
 
     // Asks the server how it is, without wanting anything else yet.
@@ -179,7 +182,7 @@ private:
     std::vector<uint32_t> removing_;
     int64_t removed_at_ = -1;      // last asked; -1: at once
     Meet meet_;
-    bool direct_ = false;
+    bool direct_ = false, may_meet_ = true;
     int64_t direct_at_ = -1;       // last said; -1: at once
     int no_direct_ = 0;            // how often it is still to be said that he does not
     std::vector<uint8_t> announcement_;

@@ -622,10 +622,12 @@ void Relay::Remove(Seated s, Reader r, int64_t now) {
 // Nobody's address goes to anybody but a player of the same room who gives his own for it, and both have said so
 void Relay::Direct(const Address& from, Seated s, Reader r) {
     const bool on = r.U8() != 0;
+    const uint16_t list = r.U16();
     if (!r.ok()) {
         counts_.junk++;
         return;
     }
+    if (on && list != s.room->list) return;  // somebody came whom he does not know of yet
     if (!(from == s.player->at)) return;  // not proved: the sign of life sees to that, and he says this again with the next
     s.player->direct = on;
     if (!on) return Part(*s.room, s.seat);
@@ -672,7 +674,10 @@ void Relay::Part(Room& room, int seat) {
 void Relay::NewList(Room& room) {
     if (++room.list == 0) room.list = 1;  // 0 is what a player has who has none
     for (int i = 0; i < kMaxSeats; i++)
-        if (room.players[size_t(i)].pass) SendLife(room, i, 0, true);
+        if (room.players[size_t(i)].pass) {
+            room.players[size_t(i)].direct = false;  // his yes was for the ones before; who has met already goes on
+            SendLife(room, i, 0, true);
+        }
 }
 
 void Relay::Stand(Room& room, int seat, Reason why, int64_t now) {

@@ -83,6 +83,10 @@ bool Secret::Who(uint32_t standin, Key& who) const {
     return false;
 }
 
+bool Secret::AllKnown() const {
+    return std::all_of(peers_.begin(), peers_.end(), [](const Peer& p) { return p.seat < 0 || (p.named && !p.barred); });
+}
+
 void Secret::Bar(uint32_t standin) {
     if (Peer* p = Find(standin)) {
         p->barred = true;

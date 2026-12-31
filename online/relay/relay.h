@@ -72,7 +72,7 @@ private:
         uint32_t standin = 0;
         uint32_t clock = 0;         // his clock at his last sign of life, once there was one
         bool lives = false;
-        bool direct = false;        // the others may see his address
+        bool direct = false;        // those on the newest list may see his address
         int64_t heard = 0;          // from that address
         double messages = 0, bytes = 0;  // what may still be sent for him now, counted once for each receiver
         int64_t filled = 0;

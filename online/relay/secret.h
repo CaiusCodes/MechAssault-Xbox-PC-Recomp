@@ -57,6 +57,7 @@ public:
     uint64_t refused() const { return refused_; }  // messages that were not locked, or not with the right key
     bool Ready(uint32_t standin) const;            // both sides have each other's key
     bool Who(uint32_t standin, Key& who) const;    // the host's: false until he has proved it
+    bool AllKnown() const;                         // the host's: everybody in the room has proved who he is, and is let in
     void Bar(uint32_t standin);                    // nothing of this player's is opened any more, in this match
 
 private:
