@@ -15,6 +15,8 @@
 #include <fstream>
 #include <mutex>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "app/app.h"
 #include "app/overlay.h"
@@ -96,6 +98,70 @@ std::array<uint8_t, 16> Key() {
     return key;
 }
 
+// Players this PC's host has blocked: a line for each, the lasting key they prove (relay/secret.h) in 64 letters and the
+// name they had. And those sent out of the match with the code he has now, which goes through the game's restarts
+struct Blocked {
+    net::Secret::Key who;
+    std::string name;
+};
+std::mutex g_out_lock;
+std::vector<Blocked> g_blocked;
+std::vector<net::Secret::Key> g_sent_out;
+constexpr const char* kEnvOut = "MECHASSAULT_ONLINE_OUT";  // the first 8 of them
+constexpr size_t kMostBlocked = 500;
+
+std::string Hex(const net::Secret::Key& k) {
+    std::string s;
+    for (const uint8_t b : k) s += "0123456789abcdef"[b >> 4], s += "0123456789abcdef"[b & 15];
+    return s;
+}
+bool UnHex(const std::string& s, net::Secret::Key& k) {
+    if (s.size() < 64) return false;
+    for (size_t i = 0; i < 64; i++) {
+        const char* const digits = "0123456789abcdef";
+        const char* d = s[i] ? std::strchr(digits, s[i]) : nullptr;
+        if (!d) return false;
+        k[i / 2] = uint8_t(k[i / 2] << 4 | (d - digits));
+    }
+    return true;
+}
+std::filesystem::path BlockedFile() {
+    return app::Paths().settings / (app::Instance() > 1 ? "online_blocked-" + std::to_string(app::Instance()) + ".txt" : "online_blocked.txt");
+}
+void ReadBlocked() {  // once, by whoever needs it first: Online Play or the settings menu; with the lock held
+    static bool read = false;
+    if (std::exchange(read, true)) return;
+    std::ifstream in(BlockedFile());
+    for (std::string line; std::getline(in, line) && g_blocked.size() < kMostBlocked;) {
+        Blocked b;
+        if (UnHex(line, b.who)) b.name = line.size() > 65 ? line.substr(65, 64) : "", g_blocked.push_back(b);
+    }
+    if (const char* e = std::getenv(kEnvOut); e && app::Relaunched()) {
+        net::Secret::Key k;
+        for (std::string s = e; s.size() >= 64 && UnHex(s, k); s.erase(0, 64)) g_sent_out.push_back(k);
+    }
+}
+bool WriteBlocked() {
+    std::ofstream out(BlockedFile(), std::ios::trunc);
+    for (const Blocked& b : g_blocked) out << Hex(b.who) << ' ' << b.name << '\n';
+    out.flush();
+    return bool(out);
+}
+void TellOut(net::Session& s) {  // with the lock held
+    std::vector<net::Secret::Key> all = g_sent_out;
+    for (const Blocked& b : g_blocked) all.push_back(b.who);
+    s.Out(all);
+    std::string e;
+    for (size_t i = g_sent_out.size() > 8 ? g_sent_out.size() - 8 : 0; i < g_sent_out.size(); i++) e += Hex(g_sent_out[i]);
+    if (const char* now = std::getenv(kEnvOut); e == (now ? now : "")) return;
+#ifdef _WIN32
+    _putenv_s(kEnvOut, e.c_str());
+#else
+    if (e.empty()) unsetenv(kEnvOut);
+    else setenv(kEnvOut, e.c_str(), 1);
+#endif
+}
+
 uint32_t Hash(const char* text) {  // FNV-1a
     uint32_t h = 2166136261u;
     for (; *text; text++) h = (h ^ uint8_t(*text)) * 16777619u;
@@ -131,6 +197,11 @@ void Start() {
         game.log = [](const char* line) { LOGI("%s", line); };
         auto* session = new net::Session(Server(), id, game);
         session->LastCode(Kept(kEnvHosted), std::strtoull(Kept(kEnvProof).c_str(), nullptr, 16));
+        {
+            std::lock_guard<std::mutex> lock(g_out_lock);
+            ReadBlocked();
+            TellOut(*session);
+        }
         g_session = session;
     });
 }
@@ -182,6 +253,11 @@ std::string HostCode() {  // at every picture of a host's Staging screen
     net::Session* s = g_session;
     const std::string code = s ? s->HostCode() : "";
     if (code.empty()) return code;
+    if (const std::string before = Kept(kEnvHosted); !before.empty() && before != code) {  // another code: nobody was sent out of it
+        std::lock_guard<std::mutex> lock(g_out_lock);
+        g_sent_out.clear();
+        TellOut(*s);
+    }
     if (static std::string said; Tested() && code != said) LOGI("online: (a test) the match's code is %s", (said = code).c_str());
     Keep(kEnvHosted, code);
     char proof[17];
@@ -221,6 +297,7 @@ Lookup LookupState() {
     case net::Reason::Update: return Lookup::Update;
     case net::Reason::Unreachable: return Lookup::Unreachable;
     case net::Reason::NoAnswer: return Lookup::NoAnswer;
+    case net::Reason::Removed: return Lookup::Removed;
     default: return Lookup::Failed;
     }
 }
@@ -233,6 +310,33 @@ bool HostAway() {
 bool HostLost() {
     net::Session* s = g_session;
     return s && s->HostLost();
+}
+
+bool CanRemove() { return g_chosen && g_hosting && g_session.load(); }
+
+bool Remove(uint32_t address, const std::string& name, bool block) {
+    net::Session* s = g_session;
+    net::Secret::Key who;
+    if (!s || !s->Remove(address, who)) return false;
+    std::lock_guard<std::mutex> lock(g_out_lock);
+    g_sent_out.push_back(who);
+    bool known = false;
+    for (const Blocked& b : g_blocked) known = known || b.who == who;
+    if (block && !known && g_blocked.size() < kMostBlocked) {
+        std::string plain;
+        for (const char c : name)
+            if (uint8_t(c) >= 32 && c != 127 && plain.size() < 64) plain += c;
+        g_blocked.push_back({who, plain});
+        if (!WriteBlocked()) LOGW("online: the list of blocked players could not be written");
+    }
+    TellOut(*s);
+    LOGI("online: a player was sent out%s (%zu blocked)", block ? " and blocked" : "", g_blocked.size());
+    return true;
+}
+
+bool WasRemoved() {
+    net::Session* s = g_session;
+    return s && s->Removed();
 }
 
 void Goodbye() {
@@ -284,6 +388,18 @@ void MenuRows() {  // on the menu's page Online, with the settings' lock held
     app::Note(s && g_chosen ? s->Status().c_str()
                              : "In the game's own menu: MULTIPLAYER, then ONLINE. HOST GAME gives you a code, and your friends type it in "
                                "under JOIN GAME.");
+    std::lock_guard<std::mutex> lock(g_out_lock);
+    ReadBlocked();
+    if (g_blocked.empty()) return;
+    app::Row(g_blocked.size() == 1 ? "1 blocked player" : (std::to_string(g_blocked.size()) + " blocked players").c_str());
+    if (app::Button("##online-unblock", "Unblock everyone")) {
+        g_blocked.clear();
+        WriteBlocked();
+        if (s) TellOut(*s);
+    }
+    std::string names;
+    for (const Blocked& b : g_blocked) names += (names.empty() ? "" : ", ") + (b.name.empty() ? std::string("?") : b.name);
+    app::Hint(("They can't join the games you host: " + names).c_str());
 }
 
 }  // namespace online

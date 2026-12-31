@@ -51,6 +51,10 @@ public:
     void Send(uint16_t from_port, uint32_t address, uint16_t port, const uint8_t* data, int size);
     void Hosting(bool on);        // the game opened a match of its own, or closed it
     void Left();                  // the game left the match it had joined
+    // the host's (ours; secret.h): whom he sends out, now and whenever that player comes back. Out: everybody who is not let in
+    void Out(const std::vector<Secret::Key>& keys);
+    bool Remove(uint32_t standin, Secret::Key& who);  // network order. False: he is not here, or has not proved who he is yet
+    bool Removed();               // the match he joined last sent him out
     void HandOver();              // ours: the game restarts itself: not a word more, and the seat stays for the new copy, which asks for it
     void Goodbye();               // the program ends: the match is left at once, by whatever thread asks for it
 
@@ -98,7 +102,7 @@ private:
     void DriveHost(int64_t now, bool away);
     void DriveLook(int64_t now);
     void Over(int64_t now);
-    void Out(const uint8_t* data, size_t size);
+    void Write(const uint8_t* data, size_t size);
     void Take(int seat, uint32_t standin, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size);
 
     const std::string server_;
@@ -147,6 +151,9 @@ private:
     Allowance allowed_[kMaxSeats];
     Newcomer newcomers_[kMaxSeats];
     uint64_t dropped_ = 0;
+    std::vector<Secret::Key> out_;     // a host's: who is not let in
+    std::vector<uint32_t> sent_out_;   // by stand-in address, still to be told to the server
+    bool removed_ = false;
 
     std::thread thread_;
 };

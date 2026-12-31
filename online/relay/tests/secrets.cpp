@@ -41,6 +41,8 @@ struct Net {
     std::vector<std::unique_ptr<Secret>> who;
     std::vector<std::vector<Got>> got;
     std::vector<Client::Seat> seats;
+    std::vector<std::pair<uint32_t, Secret::Key>> named;
+    Secret::Key barred{};
     double lose = 0, twice = 0, turn = 0, change = 0;
     int64_t now = 1000;
 
@@ -52,7 +54,10 @@ struct Net {
         }
     }
     void Start(int i) {
+        std::array<uint8_t, 16> device;
+        device.fill(uint8_t(i + 1));
         who[size_t(i)] = std::make_unique<Secret>(
+            device,
             [this, i](int seat, const uint8_t* d, size_t n) {
                 Check(seat != i && n <= kMaxPayload, "a message goes to somebody else, and fits");
                 wire.push_back({i, seat, {d, d + n}});
@@ -61,6 +66,11 @@ struct Net {
             },
             [this, i](int seat, uint32_t standin, uint16_t f, uint16_t t, const uint8_t* d, size_t n) {
                 got[size_t(i)].push_back({seat, standin, f, t, {d, d + n}});
+            },
+            [this, i](uint32_t standin, const Secret::Key& who) {
+                Check(i == 0, "only the host hears who somebody is");
+                named.push_back({standin, who});
+                return who != barred;
             },
             Random);
     }
@@ -217,6 +227,38 @@ static void Again() {  // a game that was started again, with a new key, in the 
     Check(!n.got[1].empty() && Text(n.got[1].back()) == "new match", "after a reset on one side they find each other");
 }
 
+static void Who() {  // the host knows a player again, and nobody else can pass for him
+    Net n(3);
+    n.Step(200);
+    Secret::Key one, two, same;
+    Check(n.who[0]->Who(n.seats[1].standin, one) && n.who[0]->Who(n.seats[2].standin, two) && one != two, "the host knows who they are");
+    Check(!n.who[1]->Who(n.seats[2].standin, same) && !n.who[1]->Who(n.seats[0].standin, same), "the players do not");
+    for (const Msg& m : n.all) {
+        const std::string s(m.data.begin(), m.data.end()), k(one.begin(), one.end());
+        Check(s.find(k) == std::string::npos, "nor the server");
+    }
+    n.who[0]->Reset();
+    n.Start(1);
+    n.Step(3000);
+    Check(n.who[0]->Who(n.seats[1].standin, same) && same == one, "and he is the same one in the next match");
+    n.barred = one;
+    n.who[0]->Reset();
+    n.Start(1);
+    n.got[0].clear();
+    n.Step(3000);
+    n.Say(1, 0, "let me in");
+    n.Say(2, 0, "and me");
+    n.Say(0, kAllSeats, "to all");
+    n.got[1].clear();
+    n.Step(300);
+    Check(n.got[0].size() == 1 && Text(n.got[0][0]) == "and me", "who is not let in is not heard");
+    Check(n.got[1].empty(), "and hears nothing");
+    n.who[0]->Bar(n.seats[2].standin);
+    n.Say(2, 0, "still me");
+    n.Step(300);
+    Check(n.got[0].size() == 1, "nor who was sent out");
+}
+
 static void Bad(int players, uint64_t seed) {  // a bad network: what arrives is right, and most of it does
     g_rng.seed(seed);
     Net n(players);
@@ -271,6 +313,7 @@ int main() {
     Plain();
     Liar();
     Again();
+    Who();
     for (uint64_t s = 1; s <= 20; s++) Bad(2 + int(s % 7), s);
     Noise();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

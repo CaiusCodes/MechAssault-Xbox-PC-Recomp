@@ -692,11 +692,11 @@ def lan(args, run):
         host.mark()
         join.mark()
         quit_match(host)
-        host.wait(r"Relaunched", 90)
+        host.wait(r"Relaunched|handover: the previous instance", 90)
         time.sleep(2)
         run.shot(join, "lan_join_host_left")
         join.press("a", after=1.0)  # the game's own "the host left" box
-        join.wait(r"Relaunched", 60)
+        join.wait(r"Relaunched|handover: the previous instance", 60)
         time.sleep(6)
         host.read()
         join.read()

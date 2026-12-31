@@ -15,7 +15,16 @@ constexpr size_t kMostInOne = 1300;      // the game's bytes; more goes in two, 
 constexpr int64_t kFirstWait = 300, kLongestWait = 2000, kAnswerEvery = 100, kChangeEvery = 200;
 constexpr int64_t kHold = 5000;
 constexpr size_t kMostWaiting = 64, kMostPeers = 32, kMostBefore = 16;
-constexpr char kName[] = "MechAssault relay 1";
+constexpr char kName[] = "MechAssault relay 1", kPlayer[] = "MechAssault player 1";
+constexpr size_t kWhoSize = 32 + 16;
+
+void Proof(uint8_t (&out)[16], const uint8_t shared[32], const uint8_t who[32], const uint8_t his[32], const uint8_t hosts[32]) {
+    crypto_blake2b_ctx h;
+    crypto_blake2b_keyed_init(&h, sizeof(out), shared, 32);
+    crypto_blake2b_update(&h, reinterpret_cast<const uint8_t*>(kPlayer), sizeof(kPlayer) - 1);
+    for (const uint8_t* key : {who, his, hosts}) crypto_blake2b_update(&h, key, 32);
+    crypto_blake2b_final(&h, out);
+}
 
 void Nonce(uint64_t number, uint8_t (&out)[24]) {
     std::memset(out, 0, sizeof(out));
@@ -24,9 +33,18 @@ void Nonce(uint64_t number, uint8_t (&out)[24]) {
 
 }  // namespace
 
-Secret::Secret(Out out, Open open, Random random) : out_(std::move(out)), open_(std::move(open)), random_(random) { Reset(); }
+Secret::Secret(const std::array<uint8_t, 16>& device, Out out, Open open, Allow allow, Random random)
+    : out_(std::move(out)), open_(std::move(open)), allow_(std::move(allow)), random_(random) {
+    crypto_blake2b_keyed(lasting_secret_.data(), lasting_secret_.size(), device.data(), device.size(),
+                         reinterpret_cast<const uint8_t*>(kPlayer), sizeof(kPlayer) - 1);
+    crypto_x25519_public_key(lasting_.data(), lasting_secret_.data());
+    Reset();
+}
 
-Secret::~Secret() { Wipe(); }
+Secret::~Secret() {
+    Wipe();
+    crypto_wipe(lasting_secret_.data(), lasting_secret_.size());
+}
 
 void Secret::Wipe() {
     for (Peer& p : peers_) {
@@ -59,6 +77,63 @@ bool Secret::Ready(uint32_t standin) const {
     return false;
 }
 
+bool Secret::Who(uint32_t standin, Key& who) const {
+    for (const Peer& p : peers_)
+        if (p.standin == standin && p.named) return who = p.who, true;
+    return false;
+}
+
+void Secret::Bar(uint32_t standin) {
+    if (Peer* p = Find(standin)) {
+        p->barred = true;
+        p->early.clear();
+        p->waiting.clear();
+    }
+}
+
+void Secret::SayWho(Peer& p, int64_t now) {
+    uint8_t m[kWhoSize], shared[32], proof[16];
+    crypto_x25519(shared, lasting_secret_.data(), p.key.data());
+    Proof(proof, shared, lasting_.data(), public_.data(), p.key.data());
+    crypto_wipe(shared, sizeof(shared));
+    std::memcpy(m, lasting_.data(), 32);
+    std::memcpy(m + 32, proof, 16);
+    p.said = now;
+    Part(p, 3, 0, 0, m, sizeof(m));
+}
+
+void Secret::TakeWho(Peer& p, const uint8_t* data, size_t size, int64_t now) {
+    if (self_ != 0 || size != kWhoSize) return;
+    if (!p.named) {
+        uint8_t shared[32], proof[16];
+        crypto_x25519(shared, secret_.data(), data);
+        Proof(proof, shared, data, p.key.data(), public_.data());
+        crypto_wipe(shared, sizeof(shared));
+        if (crypto_verify16(proof, data + 32) != 0) {
+            refused_++;
+            return;
+        }
+        std::memcpy(p.who.data(), data, 32);
+        p.named = true;
+        if (allow_ && !allow_(p.standin, p.who)) p.barred = true;
+        if (p.barred) p.early.clear();
+    }
+    const uint8_t yes = 0;
+    Part(p, 4, 0, 0, &yes, 1);
+    const std::vector<Waiting> early = std::move(p.early);
+    p.early.clear();
+    for (const Waiting& w : early)
+        if (now - w.at <= kHold) open_(p.seat, p.standin, w.from_port, w.to_port, w.data.data(), w.data.size());
+}
+
+void Secret::Give(Peer& p, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size, int64_t now) {
+    if (self_ == 0 && !p.named) {
+        if (p.early.size() < kMostWaiting) p.early.push_back({from_port, to_port, {data, data + size}, now});
+        return;
+    }
+    open_(p.seat, p.standin, from_port, to_port, data, size);
+}
+
 void Secret::Tell(Peer& p, int64_t now) {
     if (p.seat < 0) return;
     uint8_t m[kKeySize]{kKey, kLayer, uint8_t(p.known && p.has_mine ? 0 : 1)};
@@ -69,6 +144,7 @@ void Secret::Tell(Peer& p, int64_t now) {
 }
 
 void Secret::Tick(const std::vector<Client::Seat>& players, int self, int64_t now) {
+    self_ = self;
     for (Peer& p : peers_) p.seat = -1;
     for (const Client::Seat& s : players) {
         if (s.seat == self) continue;
@@ -77,6 +153,7 @@ void Secret::Tick(const std::vector<Client::Seat>& players, int self, int64_t no
     for (Peer& p : peers_) {
         p.waiting.erase(std::remove_if(p.waiting.begin(), p.waiting.end(), [&](const Waiting& w) { return now - w.at > kHold; }),
                         p.waiting.end());
+        if (p.seat == 0 && p.known && p.has_mine && !p.heard_me && (p.said < 0 || now - p.said >= kFirstWait)) SayWho(p, now);
         if (p.seat < 0 || (p.known && p.has_mine) || (p.told >= 0 && now - p.told < p.wait)) continue;
         p.wait = std::clamp(p.wait * 2, kFirstWait, kLongestWait);
         Tell(p, now);
@@ -86,7 +163,7 @@ void Secret::Tick(const std::vector<Client::Seat>& players, int self, int64_t no
 void Secret::Send(int seat, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size, int64_t now) {
     if (!size || size > kMaxPayload) return;
     for (Peer& p : peers_) {
-        if (p.seat < 0 || (seat != kAllSeats && p.seat != seat)) continue;
+        if (p.seat < 0 || p.barred || (seat != kAllSeats && p.seat != seat)) continue;
         if (p.known && p.has_mine) Lock(p, from_port, to_port, data, size);
         else if (p.waiting.size() < kMostWaiting) p.waiting.push_back({from_port, to_port, {data, data + size}, now});
     }
@@ -115,6 +192,7 @@ void Secret::Part(Peer& p, uint8_t part, uint16_t from_port, uint16_t to_port, c
 }
 
 void Secret::Flush(Peer& p, int64_t now) {
+    if (p.seat == 0 && !p.heard_me) SayWho(p, now);  // the host opens nothing before it
     for (const Waiting& w : p.waiting)
         if (now - w.at <= kHold) Lock(p, w.from_port, w.to_port, w.data.data(), w.data.size());
     p.waiting.clear();
@@ -169,7 +247,9 @@ void Secret::TakeKey(Peer& p, const uint8_t* data, size_t size, int64_t now) {
         if (p.proved) p.before.push_back(p.key);  // his game was started again
         p.key = key;
         p.known = true;
-        p.has_mine = p.proved = false;
+        p.has_mine = p.proved = p.named = p.heard_me = false;
+        p.said = -1;
+        p.early.clear();
         p.changed = now;
         p.newest = p.seen = p.half_number = 0;
         p.wait = 0;
@@ -212,11 +292,14 @@ void Secret::TakeLocked(Peer& p, const uint8_t* data, size_t size, int64_t now) 
         p.has_mine = true;
         Flush(p, now);
     }
+    if (p.barred) return;
     const uint8_t part = in[0];
     const uint16_t from_port = uint16_t(in[1] << 8 | in[2]), to_port = uint16_t(in[3] << 8 | in[4]);
     const uint8_t* bytes = in + kInside;
     const size_t n = inside - kInside;
-    if (part == 0) return open_(p.seat, p.standin, from_port, to_port, bytes, n);
+    if (part == 0) return Give(p, from_port, to_port, bytes, n, now);
+    if (part == 3) return TakeWho(p, bytes, n, now);
+    if (part == 4 && p.seat == 0) p.heard_me = true;
     if (part > 2) return;
     const uint64_t first = part == 1 ? number : number - 1;
     if (!p.half_number || p.half_number != first || p.half_second == (part == 2)) {
@@ -231,7 +314,7 @@ void Secret::TakeLocked(Peer& p, const uint8_t* data, size_t size, int64_t now) 
     if (part == 2) whole = other;
     whole.insert(whole.end(), bytes, bytes + n);
     if (part == 1) whole.insert(whole.end(), other.begin(), other.end());
-    if (whole.size() <= kMaxPayload) open_(p.seat, p.standin, from_port, to_port, whole.data(), whole.size());
+    if (whole.size() <= kMaxPayload) Give(p, from_port, to_port, whole.data(), whole.size(), now);
 }
 
 }  // namespace net

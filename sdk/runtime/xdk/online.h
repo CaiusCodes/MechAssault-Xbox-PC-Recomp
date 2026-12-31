@@ -48,6 +48,7 @@ enum class Lookup {
     Update,       // this build is too old to play online
     Unreachable,  // no answer from the server
     NoAnswer,     // the room is there, but its host's game never announced itself
+    Removed,      // its host sent this player out, or blocked him (a relay server only)
     Failed,       // anything else
 };
 
@@ -83,6 +84,13 @@ Lookup LookupState();
 // app); and the host's game of the match joined last fell silent without a word that it left: it may come back
 bool HostAway();
 bool HostLost();
+// the host of a match over a relay server sends a player out, by his stand-in address (network order): he is not let in
+// again as long as the code lasts. block: nor in any match this PC hosts later (name: for the list of those). False: he is
+// gone, or has not finished coming in
+bool CanRemove();
+bool Remove(uint32_t address, const std::string& name, bool block);
+// the host of the match joined last sent this player out
+bool WasRemoved();
 // the program ends: the match it hosts or plays in is left at once
 void Goodbye();
 // the game restarts itself: this copy says nothing more, and the new one takes its place in the match (kernel::Relaunch)

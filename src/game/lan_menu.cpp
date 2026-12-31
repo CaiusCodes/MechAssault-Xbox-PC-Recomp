@@ -690,6 +690,57 @@ void StagingPings(X86Context& ctx, uint32_t list) {
 
 namespace mechassault {
 
+// the other PCs in this Staging: the players on each, as "name ('Mech)", and its address (Online Play: its stand-in
+// address), for the host's Remove (src/game/online_menu.cpp). The rows are walked as StagingPings does, so that each has its
+// 'Mech from the list; names alone may all be the same
+std::vector<std::pair<std::string, uint32_t>> StagingOthers(X86Context& ctx, uint32_t screen) {
+    const auto plain = [](const std::u16string& s) {
+        std::string out;
+        for (const char16_t w : s) {
+            if (w < 0x80) out += char(w);
+            else if (w < 0x800) out += char(0xC0 | w >> 6), out += char(0x80 | (w & 0x3F));
+            else out += char(0xE0 | w >> 12), out += char(0x80 | (w >> 6 & 0x3F)), out += char(0x80 | (w & 0x3F));
+        }
+        return out;
+    };
+    std::vector<StagingRow> rows;
+    const uint32_t count = LobbyPeerCount();
+    for (uint32_t i = 0; i < count && i < 64; i++) {
+        if ((CallThis(ctx, kLobby, kLobbyPeerIn, {i}) & 0xFF) == 0) continue;
+        const uint32_t rec = CallThis(ctx, kLobby, kLobbyPeer, {i});
+        if (!rec || !mem::IsCommitted(rec + 0x24) || !kernel::G<uint8_t>(rec + 5)) continue;
+        for (uint32_t c = 0; c < 4; c++) {
+            const uint32_t ctrl = R32(rec + 0x14 + 4 * c);
+            if (!ctrl || !mem::IsCommitted(ctrl + 0x74)) continue;
+            if (!kernel::G<uint8_t>(ctrl + 0x20) || kernel::G<uint8_t>(ctrl + 0x22) != kernel::G<uint8_t>(rec + 6)) continue;
+            rows.push_back({kernel::G<uint8_t>(ctrl + 0x22), kernel::G<uint8_t>(ctrl + 0x71), c, i, ReadWide(ctrl + 0x26, 32)});
+        }
+    }
+    std::stable_sort(rows.begin(), rows.end(), [](const StagingRow& a, const StagingRow& b) {
+        return a.slot != b.slot ? a.slot < b.slot : a.b71 != b.b71 ? a.b71 < b.b71 : a.controller < b.controller;
+    });
+    const uint32_t list = R32(screen + 0x164);
+    const uint32_t first = list && mem::IsCommitted(list + 0x98) ? R32(list + 0x94) : 0;
+    const bool same = first && R32(list + 0x98) >= first && (R32(list + 0x98) - first) >> 5 == rows.size();
+    std::vector<std::pair<std::string, uint32_t>> out;
+    for (size_t k = 0; k < rows.size(); k++) {
+        const uint32_t peer = NetPeerOf(rows[k].lobby_peer);
+        if (!peer) continue;
+        std::string name = plain(rows[k].name);
+        const uint32_t cells = same ? R32(first + 32 * uint32_t(k)) : 0;
+        if (cells && R32(first + 32 * uint32_t(k) + 4) >= cells + 3 * 0x14) {
+            const uint32_t shown = R32(cells + 0x14 + 4), mech = R32(cells + 2 * 0x14 + 4);
+            if (shown && mech && ReadWide(shown, 64) == rows[k].name) name += " (" + plain(ReadWide(mech, 64)) + ")";
+        }
+        const uint32_t address = R32(peer + kNetPeerAddress);
+        bool known = false;
+        for (auto& o : out)
+            if (o.second == address) o.first += ", " + name, known = true;  // two who share a screen
+        if (!known) out.emplace_back(name, address);
+    }
+    return out;
+}
+
 // Staging, after its update ran (from MechAssaultStagingFrame): the free line shows the players, while the screen is
 // neither leaving nor counting down (its panel 1000 shows then)
 void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next) {

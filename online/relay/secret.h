@@ -7,6 +7,12 @@
 //           8 bytes of the key it has of yours, or 0s
 //   locked  2, a counter (8, highest byte first), the tag (16), then locked: the part (1: 0 whole, 1 first half, 2 second
 //           half), the game's from and to ports (2 each), the game's bytes
+//           part 3, ports 0: who I am, for the host alone: my lasting public key (32) and the proof that I have its
+//           secret (16). Sent until part 4 (ports 0, one byte 0) says that it came
+// The lasting key is made from the device's own (Identity::key), so that a host knows a player again whom he sent out, in a
+// later match too. The proof: BLAKE2b of 16 bytes, keyed with X25519 of the lasting secret and the host's key of this
+// match, over "MechAssault player 1", the lasting key, the sender's key of this match and the host's. A host's game gets
+// nothing of a player's before that. The other players never hear it; and who deletes his device's key is somebody new.
 // A new key pair for each match (X25519). Each pair of players has two keys, one for each direction: the 64 bytes of
 // BLAKE2b, keyed with the shared secret, over "MechAssault relay 1" and both public keys, the lower first; the first 32
 // are what the owner of the lower one locks with. XChaCha20-Poly1305 (Monocypher's crypto_aead_lock), with the counter as
@@ -33,8 +39,10 @@ public:
     using Out = std::function<bool(int seat, const uint8_t* data, size_t size)>;
     using Open = std::function<void(int seat, uint32_t standin, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size)>;
     using Random = void (*)(void* out, size_t size);
+    // the host's: a player has proved who he is. False: he is not let in, and nothing of his is opened any more
+    using Allow = std::function<bool(uint32_t standin, const Key& who)>;
 
-    Secret(Out out, Open open, Random random);
+    Secret(const std::array<uint8_t, 16>& device, Out out, Open open, Allow allow, Random random);
     ~Secret();
     Secret(const Secret&) = delete;
     Secret& operator=(const Secret&) = delete;
@@ -47,6 +55,8 @@ public:
 
     uint64_t refused() const { return refused_; }  // messages that were not locked, or not with the right key
     bool Ready(uint32_t standin) const;            // both sides have each other's key
+    bool Who(uint32_t standin, Key& who) const;    // the host's: false until he has proved it
+    void Bar(uint32_t standin);                    // nothing of this player's is opened any more, in this match
 
 private:
     struct Waiting {
@@ -67,6 +77,10 @@ private:
         Waiting half;                   // of a message in two parts, the one that came first
         uint64_t half_number = 0;       // the first part's counter; 0: none
         bool half_second = false;
+        bool named = false, heard_me = false, barred = false;  // he proved who he is; he knows who I am; he is out
+        Key who{};
+        int64_t said = -1;              // when he was told last who I am
+        std::vector<Waiting> early;     // of a player who has not proved who he is yet
     };
 
     Peer* Find(uint32_t standin);
@@ -77,11 +91,17 @@ private:
     void Part(Peer& p, uint8_t part, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size);
     void Flush(Peer& p, int64_t now);
     void Wipe();
+    void Give(Peer& p, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size, int64_t now);
+    void SayWho(Peer& p, int64_t now);
+    void TakeWho(Peer& p, const uint8_t* data, size_t size, int64_t now);
 
     Out out_;
     Open open_;
+    Allow allow_;
     Random random_;
     Key secret_{}, public_{};
+    Key lasting_secret_{}, lasting_{};
+    int self_ = -1;                     // our seat; the host has 0
     std::vector<Peer> peers_;
     uint64_t refused_ = 0;
 };

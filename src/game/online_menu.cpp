@@ -44,6 +44,8 @@ namespace mechassault {
 void LanProfileChosen(X86Context& ctx);
 void LanGamesListFrame(X86Context& ctx, uint32_t self);
 void LanWatchProfile(uint32_t screen);
+std::vector<std::pair<std::string, uint32_t>> StagingOthers(X86Context& ctx, uint32_t screen);  // lan_menu.cpp
+bool PromptsForKeyboard();  // src/common/keyboard_pad.cpp
 void SelectMechRandom(uint32_t screen);
 bool LanStatusText(X86Context& ctx);
 bool LanVersionStatus(X86Context& ctx, uint32_t screen);  // a game from another version (lan_menu.cpp)
@@ -92,6 +94,7 @@ constexpr uint32_t kTextAssign = 0x94E50;      // thiscall (text; begin, end)
 constexpr uint32_t kTextInsert = 0x9A770;      // thiscall (text; at, count, char)
 constexpr uint32_t kTextErase = 0x9A7E0;       // thiscall (text; at, count)
 constexpr uint32_t kRelabel = 0x9A360;         // thiscall (keyboard; upper case)
+constexpr uint32_t kStagingBoxUp = 0x847C0;  // thiscall (screen) -> a message box is up over it
 constexpr uint32_t kKeyboardActivate = 0x9ABE0, kStagingUpdate = 0xA6360;
 constexpr uint32_t kLiveLayout = 0x313C7C;     // "menus\multi\..." of the Xbox Live lobby
 constexpr uint32_t kStagingLine = 0x132;       // Staging's free line (Waiting for other players for a guest)
@@ -122,6 +125,7 @@ bool g_resume_join = false;
 std::chrono::steady_clock::time_point g_rejoin_until{}, g_rejoin_asked{};
 bool Rejoining() { return std::chrono::steady_clock::now() < g_rejoin_until; }
 bool g_focus_join = false;   // Online Play's screen comes back with JOIN GAME focused (after leaving a joined game)
+bool g_removed_out = false;  // the B for that is pressed
 bool g_in_code_game = false; // a player who joined by code reached the game's Staging (leaving it: Online Play's screen)
 bool g_kb_coded = false;     // the keyboard wears the pass code look
 std::string g_typed;         // the code last typed, given back when the keyboard comes back
@@ -201,6 +205,26 @@ std::string WaitingHostText() {
 std::string HostAwayText() {  // from Nik's Android port (issue #20)
     return Say("Waiting for the host to come back. . .", "Warte auf die Rückkehr des Gastgebers. . .",
                "En attente du retour de l'hôte. . .");
+}
+// the host's X in Staging (online::Remove)
+std::string RemoveText(const std::string& name) {
+    return Say("Remove ", "", "Exclure ") + name +
+           Say(" from this game? They can't come back in with this pass code.",
+               " aus diesem Spiel entfernen? Mit diesem Code ist dann kein Beitritt mehr möglich.",
+               " de cette partie ? Ce code ne lui permettra plus de revenir.");
+}
+std::string BlockText(const std::string& name) {
+    return Say("Also block ", "Auch künftig blockieren: ", "Bloquer aussi ") + name +
+           Say("? They can't join any game you host.", "? Kein Beitritt mehr zu Spielen, die du veranstaltest.",
+               " ? Vos prochaines parties lui seront fermées.");
+}
+std::string RemovedText() {
+    return Say("The host removed you from this game.", "Der Gastgeber hat dich aus diesem Spiel entfernt.",
+               "L'hôte vous a exclu de cette partie.");
+}
+std::string RemoveHint() {
+    return std::string(mechassault::PromptsForKeyboard() ? "   1" : "   X") +
+           Say(": remove a player", ": Spieler entfernen", " : exclure un joueur");
 }
 std::string NoServerShort() {
     return Say("Can't reach the Online Play server.", "Online-Server nicht erreichbar.",
@@ -514,6 +538,7 @@ uint32_t LookupText(X86Context& ctx, online::Lookup st) {
         case L::Closed: return GameText(ctx, kNoLonger);
         case L::Started: return GameText(ctx, kStarted);
         case L::Full: return Wide(0, FullText());
+        case L::Removed: return Wide(0, RemovedText());
         case L::Version: return Wide(0, VersionText());
         case L::Limit: return GameText(ctx, kTooMany);
         case L::Paused: return GameText(ctx, kUnavailable);
@@ -1053,6 +1078,7 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
             g_code_mode = false;
             g_resume_join = online::HostLost() && g_typed.size() == kCodeLength;  // from Nik's port: back in, as after a match
             online::LookUp("");
+            if (online::WasRemoved()) Box(ctx, self, Wide(0, RemovedText()), GameText(ctx, kJoinGame), 1);
             LOGI("online menu: left the game joined by code: back to Online Play's screen");
             g_focus_join = true;
             if (const uint32_t lobby = R32(kOnlineLobbyHash)) {
@@ -1115,6 +1141,14 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
             for (const char* name : {"Button Y", "create text"})
                 if (const uint32_t w = Named(tree, name)) Show(w, !code);
             g_list_titled = code;
+        }
+    }
+    if (code && !g_boxes && R32(self + 0x124) == 1 && online::LookupState() == online::Lookup::Removed) {
+        // the server has the host's word that he stays out: the game's own join would go on asking for a while
+        static std::chrono::steady_clock::time_point pressed{};
+        if (const auto now = std::chrono::steady_clock::now(); now - pressed > std::chrono::seconds(2)) {
+            pressed = now;
+            input::QueueTaps("B");
         }
     }
     if (!code || g_boxes || R32(self + 0x124) == 1) return false;  // joining: the game's own join and messages
@@ -1204,6 +1238,33 @@ void StagingBoxTest(X86Context& ctx, uint32_t self) {
          answer);
 }
 
+// Online Play over a relay server: the host's X in Staging (the keyboard's 1; the game leaves the host's X unused) sends a
+// player out. One yes/no box for each player in turn until one is a yes, then one more, whether to block him for good
+std::vector<std::pair<std::string, uint32_t>> StagingOthersNow(X86Context& ctx, uint32_t self) {
+    static std::vector<std::pair<std::string, uint32_t>> last;
+    static std::chrono::steady_clock::time_point at{};
+    const auto now = std::chrono::steady_clock::now();
+    if (now - at > std::chrono::milliseconds(500)) last = mechassault::StagingOthers(ctx, self), at = now;
+    return last;
+}
+void StagingRemove(X86Context& ctx, uint32_t self, uint32_t next) {
+    static bool was = false;
+    bool x = false;
+    for (int p = 0; p < 4; p++) x = x || input::LastTitleRead(p).analog[2] > 0x20;
+    const bool pressed = x && !was;
+    was = x;
+    if (!pressed || g_boxes || next != 0 || kernel::G<uint8_t>(self + 0x160) || !online::CanRemove()) return;
+    if (CallThis(ctx, self, kStagingBoxUp, {}) & 0xFF) return;
+    for (const auto& [name, address] : mechassault::StagingOthers(ctx, self)) {
+        if (Box(ctx, self, Wide(0, RemoveText(name)), Wide(1, "STAGING"), 0x12) != 1) continue;
+        const bool block = Box(ctx, self, Wide(0, BlockText(name)), Wide(1, "STAGING"), 0x12) == 1;
+        LOGI("online menu: remove a player%s: %s", block ? " and block" : "",
+             online::Remove(address, name, block) ? "done" : "not in the match any more");
+        break;
+    }
+    was = true;
+}
+
 // Staging, each frame (0xA6360, plain ret): the host's free line shows its game's code
 bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
     static bool inside = false;
@@ -1229,8 +1290,13 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
         // a player who joined by code: the code on the line the host's shows it on (blank for a player otherwise),
         // and leaving this screen goes back to Online Play's screen rather than to a list of the one game
         if (!Coding() || g_typed.size() != kCodeLength) return false;
+        if (!g_in_code_game) g_removed_out = false;
         g_in_code_game = true;
         g_rejoin_until = {};
+        if (online::WasRemoved() && !g_removed_out && !(CallThis(ctx, self, kStagingBoxUp, {}) & 0xFF)) {
+            g_removed_out = true;  // the host sent him out: he leaves at once, and is told why on the way (MechAssaultGamesListFrame)
+            input::QueueTaps("B");
+        }
         inside = true;
         const uint32_t r = CallThis(ctx, self, kStagingUpdate, {});
         inside = false;
@@ -1256,7 +1322,8 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
         if (!code.empty()) {
             mechassault::OfferCopy(code);
             const bool copied = mechassault::CopiedWithin(3000);
-            text = Wide(2, CodeLabel() + code + (copied ? CopiedNote() : input::AnyController() ? "" : CopyHint()));
+            const bool others = online::CanRemove() && !StagingOthersNow(ctx, self).empty();
+            text = Wide(2, CodeLabel() + code + (copied ? CopiedNote() : others ? RemoveHint() : input::AnyController() ? "" : CopyHint()));
         } else {
             const online::ServiceState s = online::ServerState();
             text = s == online::ServiceState::Unreachable ? Wide(2, NoServerShort())
@@ -1266,6 +1333,7 @@ bool MechAssaultStagingFrame(X86Context& ctx, uint8_t*) {
         }
         SetText(ctx, CallThis(ctx, tree, kFindWidget, {kStagingLine}), text);
         StagingBoxTest(ctx, self);
+        StagingRemove(ctx, self, r);
     }
     ctx.eax = r;
     return true;

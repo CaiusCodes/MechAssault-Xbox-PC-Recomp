@@ -84,14 +84,20 @@ void Session::Random(void* out, size_t size) { sys::Random(out, size); }
 
 Session::Session(const std::string& server, const Client::Identity& identity, GameSide game)
     : server_(server), game_(std::move(game)), standin_(htonl(identity.standin)),
-      client_(identity, [this](const uint8_t* d, size_t n) { Out(d, n); },
+      client_(identity, [this](const uint8_t* d, size_t n) { Write(d, n); },
               [this](int seat, uint32_t standin, uint16_t from, uint16_t to, const uint8_t* d, size_t n) {
                   secret_.Receive(seat, standin, from, to, d, n, Now());
               },
               Random),
-      secret_([this](int seat, const uint8_t* d, size_t n) { return client_.Play(seat, 0, 0, d, n); },
+      secret_(identity.key, [this](int seat, const uint8_t* d, size_t n) { return client_.Play(seat, 0, 0, d, n); },
               [this](int seat, uint32_t standin, uint16_t from, uint16_t to, const uint8_t* d, size_t n) {
                   Take(seat, standin, from, to, d, n);
+              },
+              [this](uint32_t standin, const Secret::Key& who) {
+                  if (std::find(out_.begin(), out_.end(), who) == out_.end()) return true;
+                  sent_out_.push_back(standin);
+                  Log("online: a player whom this host sent out or blocked is not let in");
+                  return false;
               },
               Random) {
     sys::Prepare();
@@ -143,6 +149,28 @@ void Session::Goodbye() {
     chosen_ = false;
     std::lock_guard<std::mutex> lock(lock_);
     client_.Leave();
+}
+
+void Session::Out(const std::vector<Secret::Key>& keys) {
+    std::lock_guard<std::mutex> lock(lock_);
+    out_ = keys;
+}
+
+bool Session::Remove(uint32_t standin, Secret::Key& who) {
+    std::lock_guard<std::mutex> lock(lock_);
+    standin = ntohl(standin);
+    if (role_ != Role::Host || client_.SeatOf(standin) < 1 || !secret_.Who(standin, who)) return false;
+    if (std::find(out_.begin(), out_.end(), who) == out_.end()) out_.push_back(who);
+    secret_.Bar(standin);
+    sent_out_.push_back(standin);
+    Log("online: a player is sent out");
+    Wake();
+    return true;
+}
+
+bool Session::Removed() {
+    std::lock_guard<std::mutex> lock(lock_);
+    return removed_;
 }
 
 void Session::HandOver() {
@@ -289,7 +317,7 @@ void Session::Send(uint16_t from_port, uint32_t address, uint16_t port, const ui
 
 // ---- the thread -----------------------------------------------------------------------------------------------------
 
-void Session::Out(const uint8_t* data, size_t size) {  // with the lock held
+void Session::Write(const uint8_t* data, size_t size) {  // with the lock held
     if (socket_ == sys::kNone || !to_size_) return;
     if (sys::Send(socket_, data, size, to_, to_size_) < 0 && sys::Refused())
         bad_ = true;
@@ -454,7 +482,8 @@ void Session::Over(int64_t now) {  // the room or the seat was refused, or is no
         return client_.Join(joined_);
     }
     Log("online: out of the match (%d)", int(why));
-    if (why == Reason::HostLeft) host_heard_ = 0;
+    if (why == Reason::Removed) removed_ = true;
+    if (why == Reason::HostLeft || why == Reason::Removed) host_heard_ = 0;  // and not back in by itself
     if (join_ == code_ && why != Reason::Away) ended_ = why == Reason::None ? Reason::HostLeft : why;
     join_.clear();
 }
@@ -519,6 +548,7 @@ void Session::Drive(int64_t now, bool away) {
         if (role_ != Role::None) {
             client_.Leave();
             secret_.Reset();
+            sent_out_.clear();
             arrived_.clear();
             held_.clear();
             forget_ = true;
@@ -539,6 +569,7 @@ void Session::Drive(int64_t now, bool away) {
         if (want == Role::Guest) {
             Log("online: joining");
             joined_ = join_;
+            removed_ = false;
             sent_ = host_heard_ = now;
             client_.Join(join_);
         }
@@ -566,6 +597,8 @@ void Session::Drive(int64_t now, bool away) {
         for (Newcomer& n : newcomers_)
             if (n.standin && client_.SeatOf(n.standin) < 0) n = Newcomer{};
         client_.Away(away || now < shut_until_);
+        for (const uint32_t s : sent_out_) client_.Remove(s);
+        sent_out_.clear();
         DriveHost(now, away);
     }
     if (in && role_ == Role::Guest) {

@@ -932,6 +932,9 @@ bool HostAway() { return false; }
 bool HostLost() { return false; }
 void Goodbye() {}
 void HandOver() {}
+bool CanRemove() { return false; }
+bool Remove(uint32_t, const std::string&, bool) { return false; }
+bool WasRemoved() { return false; }
 
 int Asking() { return g_asking.load(); }
 
