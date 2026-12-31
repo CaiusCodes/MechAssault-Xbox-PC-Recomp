@@ -45,6 +45,8 @@ struct Net {
     Secret::Key barred{};
     double lose = 0, twice = 0, turn = 0, change = 0;
     int64_t now = 1000;
+    uint32_t lists = 1;
+    int mute = -1;  // whose program sends nothing
 
     explicit Net(int n) : got(size_t(n)) {
         for (int i = 0; i < n; i++) {
@@ -60,6 +62,7 @@ struct Net {
             device,
             [this, i](int seat, const uint8_t* d, size_t n) {
                 Check(seat != i && n <= kMaxPayload, "a message goes to somebody else, and fits");
+                if (i == mute) return true;
                 wire.push_back({i, seat, {d, d + n}});
                 all.push_back(wire.back());
                 return true;
@@ -80,7 +83,7 @@ struct Net {
     void Step(int ms) {
         for (; ms > 0; ms -= 25) {
             now += 25;
-            for (size_t i = 0; i < who.size(); i++) who[i]->Tick(seats, int(i), now);
+            for (size_t i = 0; i < who.size(); i++) who[i]->Tick(seats, lists, int(i), now);
             for (size_t k = wire.size() * 2; !wire.empty() && k--;) {
                 Msg m = wire.front();
                 wire.pop_front();
@@ -308,12 +311,110 @@ static void Noise() {  // anything at all, and nothing happens
     Check(n.got[1].empty(), "noise opens nothing");
 }
 
+// A long evening in one lobby. Who comes and goes must not use the host up; a stand-in address says nothing of who has it; and
+// nothing is ever locked twice with the same key and number
+static void Evening() {
+    Net n(2);
+    const auto in = [&](uint32_t standin, bool mute) {
+        n.seats.push_back({2, standin});
+        n.who.push_back(nullptr);
+        n.got.resize(3);
+        n.mute = mute ? 2 : -1;
+        n.Start(2);
+        n.lists++;
+    };
+    const auto out = [&] {
+        n.seats.pop_back();
+        n.who.pop_back();
+        n.wire.clear();
+        n.lists++;
+        n.Step(50);
+    };
+    const auto heard = [&] {
+        n.got[0].clear();
+        n.Say(2, 0, "here I am");
+        n.Step(100);
+        return n.got[0].size() == 1 && n.got[0][0].seat == 2;
+    };
+    const auto talk = [&](int ms) {  // as games do; is there a moment at which the host would let the server give his address away?
+        bool known = false;
+        for (; ms > 0; ms -= 250) {
+            for (int i = 1; i < int(n.who.size()); i++) n.Say(i, 0, "a word");
+            n.Step(250);
+            known |= n.who[0]->AllKnown();
+        }
+        return known;
+    };
+    const uint32_t a_friend = 0x0A000100u;
+    Check(talk(2000), "everybody is known");
+    bool all = true;
+    for (int i = 0; i < 100; i++, out(), n.Step(1000)) in(a_friend, false), n.Step(500), all &= heard();
+    Check(all, "a player may come back as often as he likes");
+    for (int i = 0; i < 300; i++, out(), n.Step(1000)) in(0x0A000200u + uint32_t(i), false), n.Step(500), all &= heard();
+    Check(all, "and there may be any number of others");
+
+    in(0x0A000900u, true);
+    Check(!talk(10000), "somebody new who does not say who he is, after all of them: no direct play");
+    out();
+    in(a_friend, false);
+    Check(talk(3000), "a friend: direct play");
+    out();
+    Check(talk(3000), "he has left: still");
+    in(a_friend, true);
+    Check(!talk(30000), "somebody else has his stand-in address, and does not say who he is: no direct play");
+    Check(n.who[0]->Silent().empty(), "he may be on a bad network");
+    n.now += 3600000;
+    n.Step(1000);
+    Check(n.who[0]->Silent().empty(), "an hour in which the host's own device slept does not count");
+    talk(15000);
+    Check(n.who[0]->Silent() == std::vector<uint32_t>{a_friend}, "but not for ever");
+    n.who[0]->Bar(a_friend);
+    out();
+    in(a_friend, false);
+    Check(talk(3000) && n.who[0]->Silent().empty() && heard(), "the friend himself is welcome again");
+    talk(60000);
+    Check(n.who[0]->Silent().empty(), "and stays");
+    n.who[0]->Bar(a_friend);
+    Check(!heard() && !talk(3000), "until he is barred");
+    n.Start(2);
+    n.Step(500);
+    Check(!heard() && !talk(3000), "and another key does not help him while he is there");
+    out();
+
+    // three who show the host the same key, one after another: only the first one's
+    in(0x0A000A00u, false);
+    n.Step(500);
+    std::vector<uint8_t> key;
+    for (const Msg& m : n.all)
+        if (m.from == 2 && m.to == 0 && m.data[0] == 1) key = m.data;
+    out();
+    n.who[0]->Reset();  // another match: the host has another key, and knows none of theirs
+    n.all.clear();
+    n.lists++;
+    n.Step(1000);
+    for (const Msg& m : n.all)
+        if (m.from == 0 && m.data[0] == 1) std::copy_n(m.data.begin() + 3, 8, key.begin() + 35);
+    for (int i = 0; i < 3; i++) {
+        in(0x0A000B00u + uint32_t(i), true);
+        n.Step(500);
+        n.Give({2, 0, key});
+        n.Say(0, 2, "a word to him");
+        out();
+    }
+    std::vector<std::vector<uint8_t>> numbers;
+    for (const Msg& m : n.all)
+        if (m.from == 0 && m.to == 2 && m.data[0] == 2) numbers.push_back({m.data.begin() + 1, m.data.begin() + 9});
+    std::sort(numbers.begin(), numbers.end());
+    Check(numbers.size() >= 3 && std::adjacent_find(numbers.begin(), numbers.end()) == numbers.end(), "one key, but no number twice");
+}
+
 int main() {
     Known();
     Plain();
     Liar();
     Again();
     Who();
+    Evening();
     for (uint64_t s = 1; s <= 20; s++) Bad(2 + int(s % 7), s);
     Noise();
     std::printf("%d checks, %d failed\n", g_checks, g_failed);

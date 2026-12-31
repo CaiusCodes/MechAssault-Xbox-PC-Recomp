@@ -12,10 +12,10 @@ namespace {
 constexpr int64_t kCookieEpoch = 32000;
 // a closed room's code waits this long for its host: he may be writing to his friends, with the game behind another app
 constexpr int64_t kKeepCode = 60 * 60 * 1000;
+constexpr size_t kMostOut = 64;          // devices a host has sent out of one room
 // What the server sends on for one player, counted once for each receiver: otherwise one message to all others would cost
 // him one and this machine's line seven. The busiest a match gets is a state to each of seven others 20 to 30 times a second,
 // 210 messages and 24 KB with our own bytes; more than twice that, and two seconds of it at once after a pause.
-constexpr size_t kMostOut = 64;          // devices a host has sent out of one room
 constexpr double kMessagesASecond = 1000, kBytesASecond = 64 * 1024, kBurst = 2;
 // What one home may ask at once, in seconds of its allowance (requests_a_home). A player's app looks a code up again every
 // 3 seconds while the host is not ready, and every 15 seconds while it searches; many players can share one address.

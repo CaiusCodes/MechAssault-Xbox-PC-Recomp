@@ -333,7 +333,7 @@ void Session::Send(uint16_t from_port, uint32_t address, uint16_t port, const ui
             sent_ = now;
             const int seat = in ? client_.SeatOf(ntohl(address)) : -1;
             if (seat >= 0) {
-                secret_.Tick(client_.players(), client_.seat(), now);
+                secret_.Tick(client_.players(), client_.lists(), client_.seat(), now);
                 secret_.Send(seat, from_port, port, data, size_t(size), now);
                 return;
             }
@@ -669,7 +669,13 @@ void Session::Drive(int64_t now, bool away) {
         greeted_ = now;
         client_.Greet();
     }
-    if (in) secret_.Tick(client_.players(), client_.seat(), now);
+    if (in) secret_.Tick(client_.players(), client_.lists(), client_.seat(), now);
+    if (in && role_ == Role::Host)
+        for (const uint32_t s : secret_.Silent()) {  // he only takes a seat, and the host's game cannot show him: nobody could send him out
+            secret_.Bar(s);
+            sent_out_.push_back(s);
+            Log("online: somebody who does not say who he is is sent out");
+        }
     // a player the host has blocked is known only once he has proved who he is, and must not have the host's address before
     client_.MayMeet(role_ != Role::Host || (sent_out_.empty() && secret_.AllKnown()));
     if (in) direct_.Tick(client_.players(), now);

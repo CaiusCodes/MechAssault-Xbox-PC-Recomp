@@ -52,12 +52,17 @@ public:
     // the game's, for one seat or kAllSeats; waits here until that player's key has come
     void Send(int seat, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size, int64_t now);
     void Receive(int seat, uint32_t standin, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size, int64_t now);
-    void Tick(const std::vector<Client::Seat>& players, int self, int64_t now);  // who is in the room: keys go to whoever has none yet
+    // who is in the room, and how many lists have come (Client::lists): keys go to whoever has none yet
+    void Tick(const std::vector<Client::Seat>& players, uint32_t lists, int self, int64_t now);
 
     uint64_t refused() const { return refused_; }  // messages that were not locked, or not with the right key
     bool Ready(uint32_t standin) const;            // both sides have each other's key
     bool Who(uint32_t standin, Key& who) const;    // the host's: false until he has proved it
-    bool AllKnown() const;                         // the host's: everybody in the room has proved who he is, and is let in
+    // The host's: everybody in the room has proved who he is, is let in, and has been heard since the newest list. The last because
+    // a seat's stand-in address proves nothing: whoever takes a friend's who has left is that friend until he has to lock something
+    bool AllKnown() const;
+    // the host's: who has a seat and has not said who he is for longer than any network takes. The real program always does
+    std::vector<uint32_t> Silent() const;
     void Bar(uint32_t standin);                    // nothing of this player's is opened any more, in this match
 
 private:
@@ -71,8 +76,7 @@ private:
         int seat = -1;                  // -1: not in the room now
         bool known = false, has_mine = false, proved = false;  // proved: he locked something with it
         Key key{}, lock{}, unlock{};    // his public key; what we lock with, and what he locks with
-        std::vector<Key> before;        // keys he had earlier: never taken again
-        uint64_t sent = 0;              // counters: never back to 0 while our key pair is the same
+        uint64_t sent = 0;              // counters: never the same again while our key pair is the same (Find)
         uint64_t newest = 0, seen = 0;  // his newest counter, and which of the 64 up to it came
         int64_t told = -1, wait = 0, changed = -1;
         std::vector<Waiting> waiting;
@@ -80,12 +84,15 @@ private:
         uint64_t half_number = 0;       // the first part's counter; 0: none
         bool half_second = false;
         bool named = false, heard_me = false, barred = false;  // he proved who he is; he knows who I am; he is out
+        int64_t gone = 0, sat = 0, spoke = -1;  // when he lost his seat, when he got this one, when he last locked something
+        int64_t awaited = 0;            // for how long he has had it, only while this side was awake
         Key who{};
         int64_t said = -1;              // when he was told last who I am
         std::vector<Waiting> early;     // of a player who has not proved who he is yet
     };
 
-    Peer* Find(uint32_t standin);
+    Peer* Find(uint32_t standin, int64_t now);
+    void Seat(Peer& p, int seat, int64_t now);
     void Tell(Peer& p, int64_t now);
     void TakeKey(Peer& p, const uint8_t* data, size_t size, int64_t now);
     void TakeLocked(Peer& p, const uint8_t* data, size_t size, int64_t now);
@@ -105,6 +112,11 @@ private:
     Key lasting_secret_{}, lasting_{};
     int self_ = -1;                     // our seat; the host has 0
     std::vector<Peer> peers_;
+    std::vector<Key> before_;           // keys somebody had earlier in this match: never taken again
+    uint64_t places_ = 0;               // how many there have been in peers_
+    uint32_t lists_ = 0;
+    int64_t listed_ = 0, ticked_ = 0;   // when the newest list came; the last Tick
+    bool full_ = false;                 // somebody in the room has no place in peers_
     uint64_t refused_ = 0;
 };
 

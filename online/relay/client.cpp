@@ -349,6 +349,7 @@ void Client::TakeList(Reader r, int64_t now) {
         players.push_back(s);
     }
     list_ = number;
+    lists_++;
     direct_at_ = -1;  // a yes is for those on the list
     players_ = std::move(players);
 }

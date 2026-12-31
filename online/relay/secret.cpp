@@ -14,7 +14,11 @@ constexpr size_t kKeySize = 3 + 32 + 8, kFront = 1 + 8, kTag = 16, kInside = 1 +
 constexpr size_t kMostInOne = 1300;      // the game's bytes; more goes in two, so that no network has to cut a message up
 constexpr int64_t kFirstWait = 300, kLongestWait = 2000, kAnswerEvery = 100, kChangeEvery = 200;
 constexpr int64_t kHold = 5000;
-constexpr size_t kMostWaiting = 64, kMostPeers = 32, kMostBefore = 16;
+constexpr size_t kMostWaiting = 64, kMostPeers = 64, kMostBefore = 2048;
+constexpr int64_t kForget = 30000;       // one who left comes back with the same keys within ten seconds or not at all (session.cpp)
+constexpr int64_t kSettled = 1000;       // a message that came sooner after a list may have been sent before it
+constexpr int64_t kSayWithin = 40000;    // longer than the server keeps the seat of an app that stands still (kSilentFor)
+constexpr int64_t kLongestTick = 250;    // more between two ticks: this side stood still itself
 constexpr char kName[] = "MechAssault relay 1", kPlayer[] = "MechAssault player 1";
 constexpr size_t kWhoSize = 32 + 16;
 
@@ -52,6 +56,9 @@ void Secret::Wipe() {
         crypto_wipe(p.unlock.data(), p.unlock.size());
     }
     peers_.clear();
+    before_.clear();
+    places_ = 0;
+    full_ = false;
     crypto_wipe(secret_.data(), secret_.size());
 }
 
@@ -62,13 +69,36 @@ void Secret::Reset() {
     crypto_x25519_public_key(public_.data(), secret_.data());
 }
 
-Secret::Peer* Secret::Find(uint32_t standin) {
-    for (Peer& p : peers_)
+// A player's place, a new one if he has none. When all are taken he gets that of whoever has been gone the longest: a lobby can
+// see many players in an evening, and one who comes back again and again under other addresses must not fill it for the others
+Secret::Peer* Secret::Find(uint32_t standin, int64_t now) {
+    Peer* free = nullptr;
+    for (Peer& p : peers_) {
         if (p.standin == standin) return &p;
-    if (peers_.size() >= kMostPeers) return nullptr;
-    peers_.emplace_back();
-    peers_.back().standin = standin;
-    return &peers_.back();
+        if (p.seat < 0 && (!p.proved || now - p.gone >= kForget) && (!free || p.gone < free->gone)) free = &p;
+    }
+    if (peers_.size() < kMostPeers) {
+        free = &peers_.emplace_back();
+    } else {
+        if (!free || (free->proved && before_.size() >= kMostBefore)) return nullptr;
+        if (free->proved) before_.push_back(free->key);
+        crypto_wipe(free->lock.data(), free->lock.size());
+        crypto_wipe(free->unlock.data(), free->unlock.size());
+        *free = Peer{};
+    }
+    free->standin = standin;
+    free->gone = now;
+    free->sent = places_++ << 40;  // each place counts from a number of its own: he may come back with the key of an earlier one
+    return free;
+}
+
+void Secret::Seat(Peer& p, int seat, int64_t now) {
+    if (p.seat == seat) return;
+    (seat < 0 ? p.gone : p.sat) = now;
+    p.awaited = 0;
+    p.seat = seat;
+    // whoever comes with a barred one's stand-in address next may be somebody else: he has to say who he is, with whatever key
+    if (seat < 0 && p.barred) p.known = p.has_mine = p.named = p.heard_me = p.barred = false;
 }
 
 bool Secret::Ready(uint32_t standin) const {
@@ -84,14 +114,24 @@ bool Secret::Who(uint32_t standin, Key& who) const {
 }
 
 bool Secret::AllKnown() const {
-    return std::all_of(peers_.begin(), peers_.end(), [](const Peer& p) { return p.seat < 0 || (p.named && !p.barred); });
+    return !full_ && std::all_of(peers_.begin(), peers_.end(), [this](const Peer& p) {
+        return p.seat < 0 || (p.named && !p.barred && p.spoke >= listed_ + kSettled);
+    });
+}
+
+std::vector<uint32_t> Secret::Silent() const {
+    std::vector<uint32_t> s;
+    for (const Peer& p : peers_)
+        if (p.seat > 0 && !p.barred && p.awaited >= kSayWithin && !(p.named && p.spoke >= p.sat)) s.push_back(p.standin);
+    return s;
 }
 
 void Secret::Bar(uint32_t standin) {
-    if (Peer* p = Find(standin)) {
-        p->barred = true;
-        p->early.clear();
-        p->waiting.clear();
+    for (Peer& p : peers_) {
+        if (p.standin != standin) continue;
+        p.barred = true;
+        p.early.clear();
+        p.waiting.clear();
     }
 }
 
@@ -147,12 +187,19 @@ void Secret::Tell(Peer& p, int64_t now) {
     out_(p.seat, m, sizeof(m));
 }
 
-void Secret::Tick(const std::vector<Client::Seat>& players, int self, int64_t now) {
+void Secret::Tick(const std::vector<Client::Seat>& players, uint32_t lists, int self, int64_t now) {
     self_ = self;
-    for (Peer& p : peers_) p.seat = -1;
+    if (lists_ != lists) lists_ = lists, listed_ = now;
+    const int64_t passed = std::clamp<int64_t>(now - ticked_, 0, kLongestTick);
+    ticked_ = now;
+    for (Peer& p : peers_)
+        if (std::none_of(players.begin(), players.end(), [&](const Client::Seat& s) { return s.standin == p.standin && s.seat != self; }))
+            Seat(p, -1, now);
+    full_ = false;
     for (const Client::Seat& s : players) {
         if (s.seat == self) continue;
-        if (Peer* p = Find(s.standin)) p->seat = s.seat;
+        if (Peer* p = Find(s.standin, now)) Seat(*p, s.seat, now), p->awaited += passed;
+        else full_ = true;
     }
     for (Peer& p : peers_) {
         p.waiting.erase(std::remove_if(p.waiting.begin(), p.waiting.end(), [&](const Waiting& w) { return now - w.at > kHold; }),
@@ -203,9 +250,9 @@ void Secret::Flush(Peer& p, int64_t now) {
 }
 
 void Secret::Receive(int seat, uint32_t standin, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size, int64_t now) {
-    Peer* p = Find(standin);
+    Peer* p = Find(standin, now);
     if (!p) return;
-    p->seat = seat;
+    Seat(*p, seat, now);
     if (from_port || to_port || !size) {  // not locked: never taken, whoever sends it
         refused_++;
     } else if (data[0] == kKey) {
@@ -225,7 +272,7 @@ void Secret::TakeKey(Peer& p, const uint8_t* data, size_t size, int64_t now) {
     Key key;
     std::memcpy(key.data(), data + 3, key.size());
     if (!p.known || key != p.key) {
-        if (key == public_ || std::find(p.before.begin(), p.before.end(), key) != p.before.end() || p.before.size() >= kMostBefore ||
+        if (key == public_ || std::find(before_.begin(), before_.end(), key) != before_.end() || (p.proved && before_.size() >= kMostBefore) ||
             (p.changed >= 0 && now - p.changed < kChangeEvery)) {
             refused_++;
             return;
@@ -248,7 +295,7 @@ void Secret::TakeKey(Peer& p, const uint8_t* data, size_t size, int64_t now) {
         std::memcpy(p.unlock.data(), keys + (lower ? 32 : 0), 32);
         crypto_wipe(shared, sizeof(shared));
         crypto_wipe(keys, sizeof(keys));
-        if (p.proved) p.before.push_back(p.key);  // his game was started again
+        if (p.proved) before_.push_back(p.key);  // his game was started again
         p.key = key;
         p.known = true;
         p.has_mine = p.proved = p.named = p.heard_me = false;
@@ -292,6 +339,7 @@ void Secret::TakeLocked(Peer& p, const uint8_t* data, size_t size, int64_t now) 
     }
     p.seen |= uint64_t(1) << (p.newest - number);
     p.proved = true;
+    p.spoke = now;
     if (!p.has_mine) {  // only somebody with our key can have locked it
         p.has_mine = true;
         Flush(p, now);
