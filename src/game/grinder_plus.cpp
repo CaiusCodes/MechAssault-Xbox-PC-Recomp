@@ -51,13 +51,14 @@ namespace mechassault::plus {
 // --- options
 
 // bits of the number: 0x5A at the top, then start wave (6), enemies (4), difficulty (2), respawns (2), repairs (2),
-// bosses (2); bits 18 to 23 are 0 (a later version can use them, and this one refuses what it doesn't know)
+// bosses (2), 'Mechs (1), most on the field (2); bits 21 to 23 are 0 (a later version can use them, and this one refuses
+// what it doesn't know). The two newest are 0 by default, so a number from before them, and its best waves, stay the same
 uint32_t Options::Pack() const {
     return 0x5A000000u | uint32_t(start) | uint32_t(enemies) << 6 | uint32_t(difficulty) << 10 | uint32_t(respawn) << 12 |
-           uint32_t(repairs) << 14 | uint32_t(bosses) << 16;
+           uint32_t(repairs) << 14 | uint32_t(bosses) << 16 | uint32_t(mechs) << 18 | uint32_t(field) << 19;
 }
 bool Options::Unpack(uint32_t v, Options& o) {
-    if ((v & 0xFFFC0000u) != 0x5A000000u) return false;
+    if ((v & 0xFFE00000u) != 0x5A000000u) return false;
     Options r;
     r.start = int(v & 63);
     r.enemies = int(v >> 6 & 15);
@@ -65,7 +66,9 @@ bool Options::Unpack(uint32_t v, Options& o) {
     r.respawn = int(v >> 12 & 3);
     r.repairs = int(v >> 14 & 3);
     r.bosses = int(v >> 16 & 3);
-    if (r.start < 1 || r.enemies < 1 || r.respawn > 2 || r.repairs > 2) return false;
+    r.mechs = int(v >> 18 & 1);
+    r.field = int(v >> 19 & 3);
+    if (r.start < 1 || r.enemies < 1 || r.respawn > 2 || r.repairs > 2 || r.field >= int(std::size(kFieldSizes))) return false;
     o = r;
     return true;
 }
@@ -97,7 +100,6 @@ constexpr uint32_t kLeadsTo = 0x239830;                             // thiscall 
 constexpr uint32_t kLeadsNot = 0x239650;                            // thiscall (place; another): no longer
 constexpr uint32_t kSounds = 0xDD870, kPlaySound = 0xDD6B0;  // cdecl (); thiscall (sounds; name, 0, 0): 0 if unknown
 
-constexpr int kMostAlive = 12;           // enemies on the field at once (docs/GRINDER_PLUS.md, performance)
 constexpr int kMostInWave = 40;
 constexpr double kIntro = 4, kBreak = 9, kRepair = 3;  // seconds before the first wave, between two, and to the repairs
 
@@ -303,8 +305,10 @@ uint32_t TemplateOf(uint32_t spawner, int kind) {
 }
 
 std::vector<uint32_t> Roster(const Options& o, int wave, int size) {
-    // light 'Mechs first; a heavier one joins the draw with each wave, and the lightest leave it from wave 8 on
-    const int most = std::clamp(2 + wave, 3, kAtlas + 1), least = std::clamp((wave - 6) / 2, 0, 4);
+    // light 'Mechs first; a heavier one joins the draw with each wave, and the lightest leave it from wave 8 on. With
+    // "any 'Mech", all ten of the arena's from the first wave on, the Ragnarok too
+    const bool any = o.mechs == 1;
+    const int most = any ? kKinds : std::clamp(2 + wave, 3, kAtlas + 1), least = any ? 0 : std::clamp((wave - 6) / 2, 0, 4);
     std::vector<uint32_t> r;
     for (int i = 0; i < size; i++) r.push_back(uint32_t(std::uniform_int_distribution<int>(least, most - 1)(g_rng)));
     if (BossWave(o, wave)) r.push_back(uint32_t(wave / BossEvery(o) % 2 ? kAtlas : kRagnarok) | 0x100);
@@ -553,8 +557,9 @@ void Begin(X86Context& ctx, uint32_t key) {
         }
     std::sort(g.spawners.begin(), g.spawners.end(), [](const Spawner& a, const Spawner& b) { return a.id < b.id; });
     kernel::G<uint8_t>(kRespawns) = o.respawn ? 0 : 1;
-    LOGI("grinder+: %s, %s, start wave %d, enemies %d, difficulty %d, respawn %d, repairs %d, bosses %d, best %d, %zu spawners", g.map.c_str(),
-         g.host ? "host" : "guest", o.start, o.enemies, o.difficulty, o.respawn, o.repairs, o.bosses, g.best, g.spawners.size());
+    LOGI("grinder+: %s, %s, start wave %d, enemies %d, difficulty %d, respawn %d, repairs %d, bosses %d, %s, %d at once, best %d, %zu spawners",
+         g.map.c_str(), g.host ? "host" : "guest", o.start, o.enemies, o.difficulty, o.respawn, o.repairs, o.bosses,
+         o.mechs ? "any 'Mech" : "light first", kFieldSizes[o.field], g.best, g.spawners.size());
 }
 
 void End() {
@@ -687,7 +692,7 @@ void TurnBack(X86Context& ctx, uint32_t ai) {
 // the host's part of a frame: the next enemy, when there is one to come and room for it
 void SpawnNext(X86Context& ctx, double now) {
     if (g.roster.empty() || now < g.next_spawn || g.spawners.empty()) return;
-    if (int(g.enemies.size()) - g.down >= kMostAlive) return;
+    if (int(g.enemies.size()) - g.down >= kFieldSizes[g.o.field]) return;  // on the field at once
     if (!g.ways) {
         g.ways = true;
         if (!g.doors.empty()) JoinWays(ctx, g.doors[0].data());

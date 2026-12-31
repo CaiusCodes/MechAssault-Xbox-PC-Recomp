@@ -8,7 +8,7 @@ player, two on one PC or up to four over LAN / Virtual LAN. The original Grinder
 ## Playing it
 
 New Game, Local or LAN: Game Type **Grinder+**, right after Grinder. **Wave Options** (A on that row, or X anywhere on the
-screen) turns the screen's six rows into:
+screen) turns the screen's six rows into the options, on two pages; X turns the page:
 
 | Option | Choices | Default |
 | --- | --- | --- |
@@ -18,13 +18,15 @@ screen) turns the screen's six rows into:
 | Respawns | Never, Next wave, Always | Next wave |
 | Repairs (after each wave) | None, Half, Full | Full |
 | Bosses | None, every 10, 5 or 3 waves | every 5 |
+| 'Mechs (page 2) | Lighter first, Any | Lighter first |
+| At Once (page 2) | 12, 16, 20, 24 | 12 |
 
 A or B goes back. The options are kept for the next time, like the last hosted game type and arena.
 
 - A wave ends when every enemy in it is destroyed; the next comes 9 seconds later. At most 12 enemies are on the field
-  at once, the rest come as those fall, and a wave has at most 40.
+  at once (At Once: up to 24), the rest come as those fall, and a wave has at most 40.
 - The 'Mechs are drawn at random from the arena's own ten, light ones first; a heavier one joins the draw with each wave,
-  and from wave 8 on the lightest leave it. A boss is an Atlas, the next one a Ragnarok, with 2.5 times the health.
+  and from wave 8 on the lightest leave it. With 'Mechs: Any, every wave draws from all ten, the Ragnarok too. A boss is an Atlas, the next one a Ragnarok, with 2.5 times the health.
 - Every enemy has 4 % more health per wave, up to twice. Difficulty scales health (0.75, 1, 1.15, 1.3), rate of fire, the
   pause between shots and accuracy, with the steps the campaign's own difficulty takes.
 - "Next wave": a destroyed player comes back once the wave is cleared. "Never" is the original's rule (one life, then
@@ -36,8 +38,12 @@ A or B goes back. The options are kept for the next time, like the last hosted g
 Everybody in a LAN match needs a version with Grinder+. An older copy can still join (it takes the game for a Grinder
 game) but would show no waves and wrong enemy health.
 
+Asked for by a player on issue #8 (2026-12-31): a random order of 'Mechs from the start, and more than 12 at once.
+
 ## How it works
 
+- The two options of page 2 are bits 18 to 20 of the number, 0 by default: a number from before them, and the best waves
+  kept for it, stay the same. An older copy refuses a number with them set (no Grinder+ on that copy).
 - **It is the game's type 6 (Grinder)** with its options packed into the "points" number of the match settings, which
   Grinder leaves at 0 (0x1CC679). The host announces that number with the game and every PC reads it back with the
   game's own 0x1C7500, so nothing new goes over the network. `Options::Pack`: 0x5A in the top byte, unknown bits refused.
@@ -88,6 +94,20 @@ Run on one PC with copies of the game and test players, 2026-12-23:
 | German and French, menus and waves | the texts fit |
 | The original Grinder on one PC, also right after a Grinder+ match in the same run | as before |
 | The original Grinder over LAN, Team Destruction, the first mission | as before, nothing of Grinder+ in them |
+
+Run 2026-12-31 for 'Mechs and At Once (wave 20, 15 in wave 1, 34 in the wave, Respawns Always, a test player on each copy):
+
+| What | Result |
+| --- | --- |
+| Wave Options: two pages, X turns them, the unused rows hidden, A Done, the choices kept for the next time | works |
+| Any 'Mech: the draw | all ten from the first enemy on (the Ragnarok too) |
+| One player, 24 at once, 3 minutes | 24 on the field, then the rest as they fell; about 100 fps |
+| LAN, 4 copies on one PC, 24 at once, 200 seconds | no datagram dropped, no crash, the wave and its count the same on every copy; 50 to 90 fps on each, as with 12 at once in the same run (four copies share one PC) |
+| Split screen, two players, 3 minutes | 12 at once: the game's work 7.9 ms a frame (95 % under 10.4), 0.9 % of frames over 16.7 ms; 24 at once: 9.2 ms (95 % under 12.1), 1.8 % over |
+
+The game's memory left (what it is told) stayed at about 43 MB with 24 at once; as a console would count it, it ran out,
+which the game does not see here. So 24 is the most: twice the original's number, and still within a frame at 60 fps in
+split screen on this PC. Not tested: a Steam Deck with 24 at once.
 
 Not tested: two real PCs, people playing, LAN with other copies than this version's, the Linux build. The 2002 release has
 no Grinder+ (its game code is another one).

@@ -318,7 +318,7 @@ void StartGameButton(X86Context& ctx, uint32_t self) {
     const bool special = (s.row.barrel || s.plus_row) && !s.options && focus && focus == R32(self + free_at);
     const bool plus_options = mechassault::plus::MenuOptionsUp();
     enum Label { kOwn, kStart, kDone };
-    const Label want = plus_options || special ? kOwn : s.options ? kDone : kStart;
+    const Label want = special ? kOwn : plus_options || s.options ? kDone : kStart;  // A in Grinder+'s wave options takes the screen back too
     // the click: on a row (level with the highlighted barrel, which the hover has put under the cursor) its >>
     int click = -1;
     float mx, my;

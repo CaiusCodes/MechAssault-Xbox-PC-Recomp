@@ -7,6 +7,9 @@ struct X86Context;
 
 namespace mechassault::plus {
 
+// the choices of Options::field (j 2026-12-31, issue #8: more than 12 at once)
+inline constexpr int kFieldSizes[] = {12, 16, 20, 24};
+
 struct Options {
     enum Respawn { kNever, kEachWave, kAlways };
     enum Repairs { kNone, kHalf, kFull };
@@ -16,6 +19,8 @@ struct Options {
     int respawn = kEachWave;
     int repairs = kFull;  // after each wave
     int bosses = 2;       // 0 none, 1 every 10th wave, 2 every 5th, 3 every 3rd
+    int mechs = 0;        // 0 light ones first, heavier with each wave; 1 any of the arena's ten from wave 1
+    int field = 0;        // the most enemies on the field at once: an index into kFieldSizes
     uint32_t Pack() const;
     static bool Unpack(uint32_t v, Options& o);  // false when it is not Grinder+'s number
 };
