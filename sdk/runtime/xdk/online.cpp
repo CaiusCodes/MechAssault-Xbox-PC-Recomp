@@ -103,7 +103,15 @@ std::string Server() {
     return u;
 }
 
-const char* Compat() { return app::kGame.online_compat ? app::kGame.online_compat() : nullptr; }
+const char* Compat() {  // the signalling server takes no spaces in it (limits.ts validCompat)
+    static const std::string id = [] {
+        const char* c = app::kGame.online_compat ? app::kGame.online_compat() : nullptr;
+        std::string s = c ? c : "";
+        std::replace(s.begin(), s.end(), ' ', '-');
+        return s;
+    }();
+    return id.empty() ? nullptr : id.c_str();
+}
 
 constexpr const char* kWarning =
     "Online Play connects you straight to the other players in each game you host or join (Direct Connection). "

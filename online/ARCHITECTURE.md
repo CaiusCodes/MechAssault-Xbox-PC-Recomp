@@ -28,7 +28,7 @@ except what Online Play hands it.
 
 | Piece | Where | What it is |
 | --- | --- | --- |
-| `GameInfo::online_compat` | the title's `src/` | Which copies can play together: `<title>-<release>`, e.g. `mechassault-rev1`. A content change that breaks compatibility (DLC maps, a patch) gets a new id. The server only pairs equal ids. |
+| `GameInfo::online_compat` | the title's `src/` | Which copies can play together: `<title>-<release>`, e.g. `mechassault-rev1 v0.8.10`: the version is that of the last release that changed the AI, Grinder+ or the lobby. A content change that breaks compatibility (DLC maps, a patch) gets a new id. The server only pairs equal ids. |
 | `GameInfo::games_port` | same | The UDP port of the title's game search and announcement (MechAssault: 1001). |
 | `GameInfo::answer_search` | same | Fits the announcement of the code's room to one search (copy the search's id and clock, put in the host's stand-in), so the title's own games list shows that one game. Null: the title has no games list and joins by other means. |
 | Menus | `src/game/online_menu.cpp` | Where the title's own screens offer Host Game and Join Game, take the code on its own text entry screen and show the host's code. MechAssault reuses its Xbox Live lobby, its name keyboard, System Link's games list and Staging, through hooks; no overlay. |
