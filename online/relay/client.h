@@ -122,6 +122,7 @@ public:
     uint64_t proof() const { return proof_; }           // that this device had it: shown with its next wish for it
     int seat() const { return seat_; }                  // this player's; the host has 0
     const std::vector<Seat>& players() const { return players_; }  // everybody in the room, this player too
+    uint32_t lists() const { return lists_; }           // how many such lists have come: another number, another list
     int SeatOf(uint32_t standin) const;                 // -1: not in the room
     int64_t round_trip() const { return round_trip_; }  // to the server and back, ms; -1: not known yet
     int64_t silent(int64_t now) const { return place_ == Place::In ? now - heard_ : 0; }  // in a room: since the server was heard last
@@ -177,6 +178,7 @@ private:
     uint64_t pass_ = 0;
     uint16_t list_ = 0;
     std::vector<Seat> players_;
+    uint32_t lists_ = 0;
     int64_t heard_ = 0, life_at_ = -1, proved_at_ = -1, round_trip_ = -1;
     bool takes_players_ = true, away_ = false;
     std::vector<uint32_t> removing_;
