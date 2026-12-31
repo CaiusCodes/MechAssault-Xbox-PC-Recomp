@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "client.h"
+#include "direct.h"
 #include "secret.h"
 #include "sockets.h"
 
@@ -57,6 +58,7 @@ public:
     void Out(const std::vector<Secret::Key>& keys);
     bool Remove(uint32_t standin, Secret::Key& who);  // network order. False: he is not here, or has not proved who he is yet
     bool Removed();               // the match he joined last sent him out
+    void PlayDirect(bool on);     // the player lets the others see his address, and plays directly with those who do too (direct.h)
     void HandOver();              // ours: the game restarts itself: not a word more, and the seat stays for the new copy, which asks for it
     void Goodbye();               // the program ends: the match is left at once, by whatever thread asks for it
 
@@ -105,6 +107,7 @@ private:
     void DriveLook(int64_t now);
     void Over(int64_t now);
     void Write(const uint8_t* data, size_t size);
+    void WriteTo(const Address& to, const uint8_t* data, size_t size);
     void Take(int seat, uint32_t standin, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size);
 
     const std::string server_;
@@ -116,6 +119,9 @@ private:
     std::mutex lock_;  // everything below
     Client client_;
     Secret secret_;                    // between the client and the game: what the server passes on is locked
+    Direct direct_;                    // those of its messages that need no server
+    bool directly_ = false;            // the player said so
+    int open_ = 0;                     // to how many the way is open, as last told to the log
     sys::Socket socket_ = sys::kNone;
     bool bad_ = false;                 // the system refused to send: another network, perhaps
     int64_t opened_ = 0;

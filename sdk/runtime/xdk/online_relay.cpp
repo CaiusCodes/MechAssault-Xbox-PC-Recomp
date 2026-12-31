@@ -2,8 +2,9 @@
 // direct connections with -DMECHASSAULT_RELAY=ON. From Nikguy321's Android port (issue #20, net/online.cpp), MIT: online/relay/
 // LICENSE.txt; the app's own parts are left out, and Windows' are in.
 //
-// Everything goes through the server and no player's address goes to another, so the warning about that never comes up
-// (DirectAccepted) and has no switch in the menu. Until messages are encrypted and a host can kick and block, no build for players has
+// Everything goes through the server and no player's address goes to another, unless the player turns Direct play on in the
+// F1 menu, after a warning (Settings::online_direct), and the other one has too: then these two talk directly while that works
+// (relay/direct.h). The warning of the direct connections' own version never comes up here (DirectAccepted). Until messages are encrypted and a host can kick and block, no build for players has
 // this: the option is off, and no server is named here.
 #if XBE_RELAY
 
@@ -31,7 +32,7 @@ namespace {
 
 // Ours: one up when copies of the game from before and after a change must not meet.
 // 2: upstream's v0.8.7. Each copy makes the host's computer-controlled 'Mechs itself, so one that knows none would play another match
-// 3: v0.8.10 (its lobby and bots since v0.8.7), and the messages locked between players (relay/secret.h). Not agreed with Android yet: both sides have to have the same number
+// 3: v0.8.10 (its lobby and bots since v0.8.7), and the messages locked between players (relay/secret.h). Agreed with Nikguy321: Android goes to 3 with the same
 constexpr uint32_t kNetwork = 3;
 // the program, in the highest 8 bits of the build's number (client.h): 0 Android, 1 this one
 constexpr uint32_t kProgram = 1u << 24;
@@ -205,6 +206,10 @@ void Start() {
             ReadBlocked();
             TellOut(*session);
         }
+        {
+            std::lock_guard<std::recursive_mutex> ui(app::UiLock());
+            session->PlayDirect(app::Get().online_direct);
+        }
         g_session = session;
     });
 }
@@ -377,7 +382,7 @@ bool Resumed(std::string& code, bool& host) {
 void KeepForRestart(const char* name, const std::string& value) { Keep(name, value); }
 std::string KeptFromRestart(const char* name) { return Kept(name); }
 
-// upstream's direct connections, which we have not
+// the warning of the direct connections' own version, before Online Play's screen: here it stands in the menu alone
 bool DirectAccepted() { return true; }
 void AcceptDirect() {}
 int Asking() { return 0; }
@@ -391,6 +396,33 @@ void MenuRows() {  // on the menu's page Online, with the settings' lock held
     app::Note(s && g_chosen ? s->Status().c_str()
                              : "In the game's own menu: MULTIPLAYER, then ONLINE. HOST GAME gives you a code, and your friends type it in "
                                "under JOIN GAME.");
+    app::Settings& set = app::Get();
+    static bool warn = false;  // turned on, and the warning not answered yet: off till then
+    bool on = set.online_direct || warn;
+    app::Row("Direct play");
+    if (app::Toggle("##online-direct", on)) {
+        warn = on;
+        if (!on) {
+            set.online_direct = false;
+            if (s) s->PlayDirect(false);
+            app::Save();
+            LOGI("online: direct play is off");
+        }
+    }
+    app::Hint("Players who both turn this on send their game to each other instead of through the server, which is often faster. "
+              "When it doesn't work, the server is used as always.");
+    if (warn) {
+        app::Note("The other players who have it on can then see your IP address, and you theirs. Turn it on only when you play with "
+                  "people you trust.");
+        app::Row("");
+        if (app::Button("##online-direct-yes", "I understand, turn it on")) {
+            warn = false;
+            set.online_direct = true;
+            if (s) s->PlayDirect(true);
+            app::Save();
+            LOGI("online: direct play is on");
+        }
+    }
     std::lock_guard<std::mutex> lock(g_out_lock);
     ReadBlocked();
     if (g_blocked.empty()) return;

@@ -68,6 +68,21 @@ void Ask(const std::string& name, const std::string& port, int flags, sockaddr_s
     freeaddrinfo(all);
 }
 
+bool FromSystem(const sockaddr_storage& from, Address& a) {
+    if (from.ss_family == AF_INET) {
+        const auto& v4 = reinterpret_cast<const sockaddr_in&>(from);
+        a.ip = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+        std::memcpy(a.ip.data() + 12, &v4.sin_addr, 4);
+        a.port = ntohs(v4.sin_port);
+        return true;
+    }
+    if (from.ss_family != AF_INET6) return false;
+    const auto& v6 = reinterpret_cast<const sockaddr_in6&>(from);
+    std::memcpy(a.ip.data(), &v6.sin6_addr, 16);
+    a.port = ntohs(v6.sin6_port);
+    return true;
+}
+
 }  // namespace
 
 // Its thread may outlive the session, on a network that loses the question: it knows nothing but this
@@ -95,7 +110,9 @@ Session::Session(const std::string& server, const Client::Identity& identity, Ga
                   secret_.Receive(seat, standin, from, to, d, n, Now());
               },
               Random),
-      secret_(own ? *own : ByChance(), [this](int seat, const uint8_t* d, size_t n) { return client_.Play(seat, 0, 0, d, n); },
+      secret_(own ? *own : ByChance(), [this](int seat, const uint8_t* d, size_t n) {
+                  return direct_.Play(seat, d, n, Now()) || client_.Play(seat, 0, 0, d, n);
+              },
               [this](int seat, uint32_t standin, uint16_t from, uint16_t to, const uint8_t* d, size_t n) {
                   Take(seat, standin, from, to, d, n);
               },
@@ -105,7 +122,10 @@ Session::Session(const std::string& server, const Client::Identity& identity, Ga
                   Log("online: a player whom this host sent out or blocked is not let in");
                   return false;
               },
-              Random) {
+              Random),
+      direct_([this](const Address& to, const uint8_t* d, size_t n) { WriteTo(to, d, n); },
+              [this](int seat, uint32_t standin, const uint8_t* d, size_t n) { secret_.Receive(seat, standin, 0, 0, d, n, Now()); }) {
+    client_.OnMeeting([this](const Client::Meeting& m) { direct_.Meet(m, Now()); });
     sys::Prepare();
     thread_ = std::thread([this] { Run(); });
 }
@@ -177,6 +197,15 @@ bool Session::Remove(uint32_t standin, Secret::Key& who) {
 bool Session::Removed() {
     std::lock_guard<std::mutex> lock(lock_);
     return removed_;
+}
+
+void Session::PlayDirect(bool on) {
+    std::lock_guard<std::mutex> lock(lock_);
+    if (directly_ == on) return;
+    directly_ = on;
+    client_.Direct(on);
+    if (!on) direct_.Reset();
+    Wake();
 }
 
 void Session::HandOver() {
@@ -257,6 +286,7 @@ std::string Session::Status() {
         std::string s = (role_ == Role::Host ? "Hosting: " : "In a match: ") + std::to_string(others) +
                         (others == 1 ? " other player" : " other players");
         if (client_.round_trip() >= 0) s += ", to the server and back in " + std::to_string(client_.round_trip()) + " ms";
+        if (open_) s += open_ == others ? ", directly" : ", directly with " + std::to_string(open_);
         return s + ".";
     }
     if (client_.place() == Client::Place::Asking) return role_ == Role::Host ? "Asking for a code." : "Joining a match.";
@@ -327,6 +357,26 @@ void Session::Write(const uint8_t* data, size_t size) {  // with the lock held
     if (socket_ == sys::kNone || !to_size_) return;
     if (sys::Send(socket_, data, size, to_, to_size_) < 0 && sys::Refused())
         bad_ = true;
+}
+
+void Session::WriteTo(const Address& to, const uint8_t* data, size_t size) {  // with the lock held
+    static constexpr uint8_t k4[12] = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
+    const bool four = std::memcmp(to.ip.data(), k4, sizeof(k4)) == 0;
+    if (socket_ == sys::kNone || to_.ss_family != (four ? AF_INET : AF_INET6)) return;  // the socket is of the server's kind
+    sockaddr_storage out{};
+    if (four) {
+        auto& v4 = reinterpret_cast<sockaddr_in&>(out);
+        v4.sin_family = AF_INET;
+        v4.sin_port = htons(to.port);
+        std::memcpy(&v4.sin_addr, to.ip.data() + 12, 4);
+        sys::Send(socket_, data, size, out, sizeof(v4));
+    } else {
+        auto& v6 = reinterpret_cast<sockaddr_in6&>(out);
+        v6.sin6_family = AF_INET6;
+        v6.sin6_port = htons(to.port);
+        std::memcpy(&v6.sin6_addr, to.ip.data(), 16);
+        sys::Send(socket_, data, size, out, sizeof(v6));
+    }  // one that is not sent says nothing of the network: without answers the way counts as closed
 }
 
 void Session::Take(int seat, uint32_t standin, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size) {
@@ -442,7 +492,7 @@ void Session::Read(int64_t now) {
         socklen_t n = sizeof(from);
         const int size = sys::Receive(socket_, data, sizeof(data), from, n);
         if (size < 0) return;
-        // only the server's; what it says is checked by the client
+        // the server's, and what it says is checked by the client; or another player's, checked by direct_
         bool his = from.ss_family == to_.ss_family;
         if (his && from.ss_family == AF_INET) {
             const auto &a = reinterpret_cast<sockaddr_in&>(from), &b = reinterpret_cast<sockaddr_in&>(to_);
@@ -451,7 +501,9 @@ void Session::Read(int64_t now) {
             const auto &a = reinterpret_cast<sockaddr_in6&>(from), &b = reinterpret_cast<sockaddr_in6&>(to_);
             his = a.sin6_port == b.sin6_port && std::memcmp(&a.sin6_addr, &b.sin6_addr, 16) == 0;
         }
+        Address who;
         if (his) client_.Receive(data, size_t(size), now);
+        else if (directly_ && FromSystem(from, who)) direct_.Receive(who, data, size_t(size), now);
     }
 }
 
@@ -554,6 +606,7 @@ void Session::Drive(int64_t now, bool away) {
         if (role_ != Role::None) {
             client_.Leave();
             secret_.Reset();
+            direct_.Reset();
             sent_out_.clear();
             arrived_.clear();
             held_.clear();
@@ -617,6 +670,9 @@ void Session::Drive(int64_t now, bool away) {
         client_.Greet();
     }
     if (in) secret_.Tick(client_.players(), client_.seat(), now);
+    if (in) direct_.Tick(client_.players(), now);
+    else direct_.Reset();
+    if (const int open = direct_.Open(now); open != open_) Log("online: directly with %d", open_ = open);
     for (size_t i = 0; i < held_.size();) {
         const int seat = in ? client_.SeatOf(ntohl(held_[i].address)) : -1;
         if (seat >= 0) secret_.Send(seat, held_[i].from_port, held_[i].port, held_[i].data.data(), held_[i].data.size(), now);

@@ -96,12 +96,21 @@ void Client::End(Reason reason) {
     announced_ = true;
     proved_at_ = -1;
     removing_.clear();
+    direct_at_ = -1;
+    no_direct_ = 0;
 }
 
 void Client::Away(bool yes) {
     if (away_ == yes) return;
     away_ = yes;
     life_at_ = -1;
+}
+
+void Client::Direct(bool on) {
+    if (direct_ == on) return;
+    direct_ = on;
+    direct_at_ = -1;
+    no_direct_ = on || place_ != Place::In ? 0 : 3;  // no answer tells whether it came; a new seat begins without it anyway
 }
 
 void Client::Announce(uint16_t port, const uint8_t* data, size_t size) {
@@ -247,6 +256,14 @@ void Client::Tick(int64_t now) {
     if (place_ != Place::In) return;
     if (now - heard_ > kSilentFor) return End(Reason::Silent);
     if (life_at_ < 0 || now - life_at_ >= kLifeEvery) SendLife(now);
+    if (direct_ ? direct_at_ < 0 || now - direct_at_ >= kLifeEvery : no_direct_ && (direct_at_ < 0 || now - direct_at_ >= 500)) {
+        direct_at_ = now;
+        if (!direct_) no_direct_--;
+        Writer w(kDirect);
+        w.U64(pass_);
+        w.U8(direct_);
+        Out(w);
+    }
     if (!announced_ && (announced_at_ < 0 || now - announced_at_ >= 1000)) {
         announced_at_ = now;
         SendAnnouncement();
@@ -396,6 +413,16 @@ void Client::Receive(const uint8_t* data, size_t size, int64_t now) {
         SendLife(now);
     } else if (kind == kAnnounced) {
         if (r.U32() == announcement_number_ && r.ok()) announced_ = true;
+    } else if (kind == kDirectPeer) {
+        Meeting m;
+        m.seat = r.U8();
+        m.standin = r.U32();
+        r.Bytes(m.at.ip.data(), m.at.ip.size());
+        m.at.port = r.U16();
+        m.token = r.U64();
+        if (!r.ok() || m.seat >= kMaxSeats || m.seat == seat_ || !meet_) return;
+        if (m.at == Address{}) m.token = 0;
+        if (!m.token || direct_) meet_(m);
     } else if (kind == kClosed) {
         const Reason reason = Reason(r.U8());
         if (r.ok()) End(reason);
