@@ -6,6 +6,7 @@
 // By invitation only (j, 2026-12-10): no list of games. A host's room gets a code from the server (HostCode), which
 // the game's own Staging screen shows; a player types it in the game's own keyboard screen (LookUp), the room found is
 // the one game their System Link search sees, and the title joins it as it would a LAN game.
+#if !XBE_RELAY  // else online_relay.cpp has all of this
 #ifndef WIN32_LEAN_AND_MEAN
 #define WIN32_LEAN_AND_MEAN
 #endif
@@ -927,6 +928,11 @@ bool Resumed(std::string& code, bool& host) {
     return true;
 }
 
+bool HostAway() { return false; }
+bool HostLost() { return false; }
+void Goodbye() {}
+void HandOver() {}
+
 int Asking() { return g_asking.load(); }
 
 ServiceState ServerState() { return ServiceState(g_service.load()); }
@@ -1016,3 +1022,4 @@ void MenuRows() {
 }
 
 }  // namespace online
+#endif  // !XBE_RELAY

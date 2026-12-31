@@ -198,6 +198,10 @@ std::string WaitingHostText() {
     return Say("Waiting for the host to start the next game. . .", "Warte auf das nächste Spiel des Gastgebers. . .",
                "En attente de la prochaine partie de l'hôte. . .");
 }
+std::string HostAwayText() {  // from Nik's Android port (issue #20)
+    return Say("Waiting for the host to come back. . .", "Warte auf die Rückkehr des Gastgebers. . .",
+               "En attente du retour de l'hôte. . .");
+}
 std::string NoServerShort() {
     return Say("Can't reach the Online Play server.", "Online-Server nicht erreichbar.",
                "Serveur de jeu en ligne injoignable.");
@@ -944,7 +948,11 @@ bool MechAssaultMenuFrame(X86Context& ctx, uint8_t*) {
     mechassault::RememberNewGame(ctx, self);  // the last hosted choices, before a restart's presses check them
     mechassault::plus::MenuFrame(ctx, self);
     NewGameFrame(self);
+#if XBE_RELAY
+    ConnectFailureText(false);  // from Nik's Android port: all goes through a server, and a virtual LAN would be no help
+#else
     ConnectFailureText(Active());
+#endif
     if (!g_kb_coded || g_boxes || !self || R32(self) != kKeyboardVtable || !Coding()) return false;
     mechassault::TypingFrame();
     if (Rejoining() && online::LookupState() == online::Lookup::None && ValidCode(CodeOf(ReadText(self)))) {
@@ -1043,6 +1051,7 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
         g_in_code_game = false;
         if (Coding() && !g_boxes) {
             g_code_mode = false;
+            g_resume_join = online::HostLost() && g_typed.size() == kCodeLength;  // from Nik's port: back in, as after a match
             online::LookUp("");
             LOGI("online menu: left the game joined by code: back to Online Play's screen");
             g_focus_join = true;
@@ -1112,6 +1121,7 @@ bool MechAssaultGamesListFrame(X86Context& ctx, uint8_t*) {
     const online::Lookup st = online::LookupState();
     if (st == online::Lookup::None || st == online::Lookup::Waiting || st == online::Lookup::Found) return false;
     if (Rejoining() && (st == online::Lookup::NoRoom || st == online::Lookup::Closed || st == online::Lookup::NoAnswer ||
+                        st == online::Lookup::Full ||  // from Nik's Android port: his own place may not be free again yet
                         st == online::Lookup::Started)) {
         // the host is not back yet: asked again every 7 seconds (the server allows 10 lookups a minute)
         const auto now = std::chrono::steady_clock::now();
@@ -1168,7 +1178,9 @@ void MechAssaultGamesListStatus(X86Context& ctx, uint8_t*) {
     if (!Coding() && mechassault::LanVersionStatus(ctx, ctx.esi)) return;
     if (!Coding() || R32(ctx.esi + 0x124) == 1) return;
     if (ListCount(R32(ctx.esi + 0x128)) == 0)
-        W32(ctx.esp, Rejoining() ? Wide(3, WaitingHostText()) : GameText(ctx, kAnswering));
+        W32(ctx.esp, online::HostAway() ? Wide(3, HostAwayText())
+                     : Rejoining()    ? Wide(3, WaitingHostText())
+                                      : GameText(ctx, kAnswering));
 }
 
 // developers' test only (XBE_TEST_STAGING_BOX=seconds; host approval, investigated 2026-12-11): once, that long after

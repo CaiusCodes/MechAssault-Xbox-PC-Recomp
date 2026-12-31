@@ -95,6 +95,21 @@ if(MECHASSAULT_ONLINE AND (WIN32 OR MECHASSAULT_ONLINE_LINUX))
     endforeach()
 endif()
 
+# mechassault-recomp: Online Play through a relay server instead (online/relay/README.md, from Nikguy321's Android port),
+# in the place of the peer connections above. Off: players get it once messages are encrypted and a host can kick and block
+option(MECHASSAULT_RELAY "Online Play through a relay server (online/relay); for tests only" OFF)
+if(MECHASSAULT_RELAY)
+    if(MECHASSAULT_ONLINE)
+        message(FATAL_ERROR "MECHASSAULT_RELAY and MECHASSAULT_ONLINE are two ways to do the same: choose one")
+    endif()
+    target_sources(MechAssault PRIVATE online/relay/client.cpp online/relay/session.cpp)
+    target_include_directories(MechAssault PRIVATE online)
+    target_compile_definitions(MechAssault PRIVATE XBE_RELAY=1)
+    if(WIN32)
+        target_link_libraries(MechAssault PRIVATE bcrypt)
+    endif()
+endif()
+
 # mechassault-recomp (from Breakdown): Kenney's Input Prompts 1.5A (CC0, res/prompts/kenney), the icon fonts the button
 # prompts are drawn with (src/game/kenney_icons.h), built into the executable: each font and its map as a byte array (the
 # map ends in a 0), written again only when one changes

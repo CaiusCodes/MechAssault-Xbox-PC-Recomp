@@ -233,7 +233,7 @@ def start_match(host, join, run, timeout=120):
     time.sleep(1.5)
     host.mark()
     join.mark()
-    host.press("a")
+    host.press("start")  # Start Game since v0.8.10 (A before)
     t = time.time()
     end = t + timeout
     in_host = in_join = False
@@ -244,7 +244,7 @@ def start_match(host, join, run, timeout=120):
         in_host = in_host or any("menulog: in play" in l for l in host.lines[host.cursor:])
         in_join = in_join or any("menulog: in play" in l for l in join.lines[join.cursor:])
         if not in_host and time.time() - t > 8 * pressed and pressed < 3 and host.screen.endswith("00315298"):
-            host.press("a")  # a box asked to confirm, or the first press came too soon
+            host.press("start")  # a box asked to confirm, or the first press came too soon
             pressed += 1
         time.sleep(0.3)
     if not (in_host and in_join):

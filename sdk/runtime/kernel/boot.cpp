@@ -27,6 +27,7 @@
 #include "platform/linux/linux_host.h"  // mechassault-recomp patch (issue #17): app::Args
 #endif
 #include "xbe/xbe.h"
+#include "xdk/online.h"  // mechassault-recomp patch
 
 namespace dispatch {
 void Init();
@@ -199,6 +200,7 @@ void Relaunch(const char* exe) {
     line = L"\"" + path + L"\"" + (args == std::wstring::npos ? L"" : line.substr(args));
     if (line.find(L"--relaunched") == std::wstring::npos) line += L" --relaunched";  // no boot splash again
     // this process lives on through the handover: the new one binds the same ports
+    online::HandOver();  // mechassault-recomp patch: Online Play's seat is the new instance's
     xnet::CloseSockets();
     app::PassWindow();  // mechassault-recomp patch: the new instance opens its window in this one's place
     STARTUPINFOW si{sizeof(si)};
@@ -236,6 +238,7 @@ void Relaunch(const char* exe) {
     // hold the ports the new instance binds, and it freezes. The arguments (--instance) go along as on Windows,
     // and --relaunched as there: the new run carries on the log, and the LAN menu takes it back to the lobby after a
     // match (app::Relaunched)
+    online::HandOver();  // mechassault-recomp patch: Online Play's seat is the new instance's
     xnet::CloseSockets();
     std::vector<std::string> args{path};
     for (const std::string& a : app::Args()) args.push_back(a);
@@ -251,6 +254,7 @@ void Relaunch(const char* exe) {
 }
 
 void Shutdown(int code) {
+    online::Goodbye();  // mechassault-recomp patch: or a match hosted online would stay on the server for half a minute
     LOGR("Exit (%d)", code);
     logx::Flush();
     std::fflush(nullptr);  // mechassault-recomp patch (restart review): files still open reach the disk (see Relaunch)

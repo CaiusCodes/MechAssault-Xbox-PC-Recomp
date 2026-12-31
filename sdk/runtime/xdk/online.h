@@ -79,6 +79,14 @@ bool HostingNow();
 // the title's searches see; "" forgets it
 void LookUp(const std::string& code);
 Lookup LookupState();
+// through a relay server only (online_relay.cpp). Waiting, because its host's game stands still (an Android phone's, behind another
+// app); and the host's game of the match joined last fell silent without a word that it left: it may come back
+bool HostAway();
+bool HostLost();
+// the program ends: the match it hosts or plays in is left at once
+void Goodbye();
+// the game restarts itself: this copy says nothing more, and the new one takes its place in the match (kernel::Relaunch)
+void HandOver();
 // what the signalling server said last
 ServiceState ServerState();
 // this process is the game restarting itself (a quick reboot after a match: kernel::Relaunch) out of Online Play:
