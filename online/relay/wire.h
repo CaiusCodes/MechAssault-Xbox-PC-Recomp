@@ -2,6 +2,7 @@
 // the reasons). Both sides use this file. It knows nothing of sockets, clocks or the game.
 #pragma once
 
+#include <array>
 #include <cstddef>
 #include <cstdint>
 #include <cstring>
@@ -24,6 +25,7 @@ inline constexpr uint8_t kAllSeats = 0xFF;
 inline constexpr uint8_t kListKnown = 0xFF;      // in a sign of life: you have the newest list
 inline constexpr uint8_t kTakesPlayers = 1;      // in the host's sign of life
 inline constexpr uint8_t kAway = 2;              // there too: his app is behind another one, and his game stands still
+inline constexpr size_t kToken = 8;              // two players' own, for what they say to each other directly
 inline constexpr size_t kVersionSize = 16;       // what has to be equal for two copies to play together (client.h)
 // what upstream's code screen can type: no 0 1 I L O U
 inline constexpr char kCodeLetters[] = "23456789ABCDEFGHJKMNPQRSTVWXYZ";
@@ -35,13 +37,23 @@ inline constexpr int64_t kSilentFor = 30000;
 
 enum Kind : uint8_t {
     kHello = 1, kLookUp = 2, kHost = 3, kJoin = 4,
-    kToPlayer = 16, kLife = 17, kAnnounce = 18, kLeave = 19,          // 20 to 30 kept free: direct connections
-    // PROPOSED, not agreed with Nikguy321 yet: the host sends a player out. His pass (8), the player's seat (1) and stand-in
-    // address (4), which has to be that seat's. The player gets kClosed with Removed; his device gets no seat in this room
-    // again, nor in the next one with the same code. The answer is the list without him; asked again until that has come
+    kToPlayer = 16, kLife = 17, kAnnounce = 18, kLeave = 19,
+    // Direct play (agreed with Nikguy321, issue #20, 2026-12-31). kDirect: a player's pass (8), and 1 when he lets the others see his
+    // address, else 0. Said again with each sign of life, for it has no answer of its own. For two who both let it, the
+    // server tells each where the other is (kDirectPeer); everything else stays as it is
+    kDirect = 20,
+    // from player to player, never to the server or from it: the pair's token (8), then
+    kReach = 21,       // 0 a question, 1 its answer (1): whether the way between them is open
+    kDirectPlay = 22,  // what a kToPlayer has behind its ports, for one player
+    // The host sends a player out (agreed, as above). His pass (8), the player's seat (1) and stand-in address (4), which
+    // has to be that seat's. The player gets kClosed with Removed; his device gets no seat in this room again, nor in the
+    // next one with the same code. The answer is the list without him; asked again until that has come
     kRemove = 31,
     kInfo = 129, kFound = 130, kSeat = 131, kRefused = 132,
-    kFromPlayer = 144, kLifeBack = 145, kAnnounced = 146, kClosed = 147, kProve = 148,  // 149 to 159 kept free
+    kFromPlayer = 144, kLifeBack = 145, kAnnounced = 146, kClosed = 147, kProve = 148,
+    // the receiver's pass (8), the other player's seat (1), stand-in address (4), address (16, IPv4 as ::ffff:a.b.c.d) and
+    // port (2), and their token (8). The address and the port all 0: not directly any more
+    kDirectPeer = 149,  // 150 to 159 kept free
 };
 
 enum class State : uint8_t { On = 0, Paused = 1, Update = 2 };
@@ -67,7 +79,7 @@ enum class Reason : uint8_t {
     Unknown = 34,     // the server does not know this pass, as after its restart
     Stopping = 35,
     Replaced = 36,    // the same device came back in with a new request
-    Removed = 37,     // PROPOSED, with kRemove: the host sent this device out; an answer to kJoin too
+    Removed = 37,     // the host sent this device out; an answer to kJoin too
     // the player's side's own words, never sent
     Unreachable = 64,
     NoAnswer = 65,    // the room is there, but its host's game never announced itself
@@ -81,6 +93,12 @@ inline bool ValidCode(const char* code) {  // kCodeLength characters
         if (!code[i] || !std::strchr(kCodeLetters, code[i])) return false;
     return true;
 }
+
+struct Address {  // a real one: a socket's
+    std::array<uint8_t, 16> ip{};  // IPv4 as ::ffff:a.b.c.d
+    uint16_t port = 0;
+    bool operator==(const Address& o) const { return ip == o.ip && port == o.port; }
+};
 
 // Reads a message. Past its end everything is 0 and ok() is false: no reading function can leave the buffer.
 class Reader {

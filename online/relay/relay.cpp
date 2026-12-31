@@ -200,7 +200,7 @@ void Relay::Receive(const Address& from, uint8_t* data, size_t size, int64_t now
         return;
     }
     if (kind >= kLookUp && kind <= kJoin) Request(from, kind, Reader(data + kHead, size - kHead), now);
-    else if ((kind >= kToPlayer && kind <= kLeave) || kind == kRemove) Play(from, data, size, now);
+    else if ((kind >= kToPlayer && kind <= kDirect) || kind == kRemove) Play(from, data, size, now);
     else counts_.junk++;
 }
 
@@ -328,6 +328,7 @@ void Relay::NewCode(char* code) {
 
 void Relay::Sit(Room& room, int seat, const Address& from, const std::array<uint8_t, 16>& key, uint32_t request,
                 uint32_t standin, int64_t now) {
+    Part(room, seat);  // the same device's old seat, perhaps: its address is another one now
     Player& p = room.players[size_t(seat)];
     uint64_t chance = 0;
     while (!(chance & 0xFFFFFFFFFFFFull)) random_(&chance, sizeof(chance));
@@ -496,7 +497,7 @@ void Relay::Play(const Address& from, uint8_t* data, size_t size, int64_t now) {
     }
     Player& p = *s.player;
     int copies = 1;
-    if (data[3] == kToPlayer && r.left() && *r.at() == kAllSeats) {
+    if ((data[3] == kToPlayer && r.left() && *r.at() == kAllSeats) || data[3] == kDirect) {  // both may go to all others
         copies = 0;
         for (const Player& q : s.room->players) copies += q.pass && &q != &p;
         copies = std::max(copies, 1);
@@ -516,6 +517,7 @@ void Relay::Play(const Address& from, uint8_t* data, size_t size, int64_t now) {
     case kLife: return Life(from, s, r, now);
     case kAnnounce: return Announce(from, s, r);
     case kRemove: return Remove(s, r, now);
+    case kDirect: return Direct(from, s, r);
     case kLeave:
         if (from == p.at) Close(from, pass, Reason::None);  // longer than the question: only where it is wanted
         return Stand(*s.room, s.seat, Reason::HostLeft, now);
@@ -566,6 +568,8 @@ void Relay::Life(const Address& from, Seated s, Reader r, int64_t now) {
         if (!newer) return;  // sent earlier and come late: it does not bring the old address back
         s.player->at = from;
         s.player->heard = now;
+        for (int i = 0; i < kMaxSeats; i++)  // those he plays directly with have to find him again
+            if (s.room->tokens[size_t(std::min(i, s.seat))][size_t(std::max(i, s.seat))]) Meet(*s.room, i, s.seat);
     }
     if (newer) {
         s.player->lives = true;
@@ -613,6 +617,58 @@ void Relay::Remove(Seated s, Reader r, int64_t now) {
     Stand(*s.room, seat, Reason::Removed, now);
 }
 
+// ---- direct play: who may see whose address ---------------------------------------------------------------------------
+
+// Nobody's address goes to anybody but a player of the same room who gives his own for it, and both have said so
+void Relay::Direct(const Address& from, Seated s, Reader r) {
+    const bool on = r.U8() != 0;
+    if (!r.ok()) {
+        counts_.junk++;
+        return;
+    }
+    if (!(from == s.player->at)) return;  // not proved: the sign of life sees to that, and he says this again with the next
+    s.player->direct = on;
+    if (!on) return Part(*s.room, s.seat);
+    for (int i = 0; i < kMaxSeats; i++) {
+        const Player& q = s.room->players[size_t(i)];
+        if (i == s.seat || !q.pass || !q.direct) continue;
+        const uint64_t token = s.room->tokens[size_t(std::min(i, s.seat))][size_t(std::max(i, s.seat))];
+        if (token) TellPeer(*s.room, s.seat, i, token);  // again each time: the first may have got lost
+        else Meet(*s.room, i, s.seat);
+    }
+}
+
+void Relay::TellPeer(const Room& room, int to, int about, uint64_t token) {
+    const Player &p = room.players[size_t(to)], &q = room.players[size_t(about)];
+    const Address at = token ? q.at : Address{};
+    Writer w(kDirectPeer);
+    w.U64(p.pass);
+    w.U8(uint8_t(about));
+    w.U32(q.standin);
+    w.Bytes(at.ip.data(), at.ip.size());
+    w.U16(at.port);
+    w.U64(token);
+    Out(p.at, w);
+}
+
+void Relay::Meet(Room& room, int a, int b) {
+    uint64_t token = 0;
+    while (!token) random_(&token, sizeof(token));
+    room.tokens[size_t(std::min(a, b))][size_t(std::max(a, b))] = token;
+    TellPeer(room, a, b, token);
+    TellPeer(room, b, a, token);
+}
+
+void Relay::Part(Room& room, int seat) {
+    for (int i = 0; i < kMaxSeats; i++) {
+        uint64_t& token = room.tokens[size_t(std::min(i, seat))][size_t(std::max(i, seat))];
+        if (!token) continue;
+        token = 0;
+        for (const int to : {i, seat})
+            if (room.players[size_t(to)].pass) TellPeer(room, to, to == i ? seat : i, 0);
+    }
+}
+
 void Relay::NewList(Room& room) {
     if (++room.list == 0) room.list = 1;  // 0 is what a player has who has none
     for (int i = 0; i < kMaxSeats; i++)
@@ -621,6 +677,7 @@ void Relay::NewList(Room& room) {
 
 void Relay::Stand(Room& room, int seat, Reason why, int64_t now) {
     if (seat == 0) return Shut(room, why, now);
+    Part(room, seat);
     room.players[size_t(seat)] = Player{};
     NewList(room);
 }

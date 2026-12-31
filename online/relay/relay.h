@@ -16,12 +16,6 @@
 
 namespace net {
 
-struct Address {
-    std::array<uint8_t, 16> ip{};  // IPv4 as ::ffff:a.b.c.d
-    uint16_t port = 0;
-    bool operator==(const Address& o) const { return ip == o.ip && port == o.port; }
-};
-
 struct RelaySettings {
     char letter = 'A';            // the first character of every code: which server this is
     bool paused = false;          // no new rooms, no look-ups; matches under way go on
@@ -78,6 +72,7 @@ private:
         uint32_t standin = 0;
         uint32_t clock = 0;         // his clock at his last sign of life, once there was one
         bool lives = false;
+        bool direct = false;        // the others may see his address
         int64_t heard = 0;          // from that address
         double messages = 0, bytes = 0;  // what may still be sent for him now, counted once for each receiver
         int64_t filled = 0;
@@ -99,6 +94,8 @@ private:
         int64_t closed = 0;
         std::vector<std::array<uint8_t, 16>> out;  // the keys of the devices its host sent out: the code keeps them
         Home home{};                // of a kept one: its host's
+        // for each two who play directly, the lower seat first: their token, 0 while they do not
+        std::array<std::array<uint64_t, kMaxSeats>, kMaxSeats> tokens{};
     };
     struct Tries {
         double requests = 0, misses = 0;
@@ -139,6 +136,10 @@ private:
     void Life(const Address& from, Seated s, Reader r, int64_t now);
     void Announce(const Address& from, Seated s, Reader r);
     void Remove(Seated s, Reader r, int64_t now);
+    void Direct(const Address& from, Seated s, Reader r);
+    void TellPeer(const Room& room, int to, int about, uint64_t token);  // token 0: not directly any more
+    void Meet(Room& room, int a, int b);     // a new token for these two, told to both
+    void Part(Room& room, int seat);         // nobody plays directly with him any more
 
     Tries& TriesOf(const Address& a, int64_t now);
     bool MayMiss(const Tries& tries, int64_t now) const;  // another wrong code is allowed
