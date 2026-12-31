@@ -1,7 +1,7 @@
 // mechassault-recomp: Grinder (game type 6, co-op against waves of enemy 'Mechs) over System Link and Online Play,
 // up to 4 players (Rev 1). The game's own netcode almost covers it: the host runs the waves and every enemy, sends
 // each new one to the other PCs (spawn message 21) and its movement (state message 17), and decides hits and deaths.
-// It only offered Grinder on one console (Local Xbox), and five things kept it from working over the network; the
+// It only offered Grinder on one console (Local Xbox), and a few things kept it from working over the network; the
 // hooks below (config/mechassault.toml) put them right, and src/common/net_rate.cpp sends the enemies at their own
 // rates. Tested with 2 and 4 copies on one PC (docs/GRINDER_NETWORK.md). Everything that changes what the game does
 // is for Grinder only, except two fixes that only take steps the game takes elsewhere.
@@ -75,6 +75,54 @@ bool MechAssaultGrinderOwnState(X86Context& ctx, uint8_t*) {
     if (kernel::R32(ctx.ebp + 4) & 0x30000) return false;
     // and in a match with AI bots, a bot's 'Mech the host drives (src/game/bots.cpp)
     return mechassault::GrinderNetGame() || mechassault::bots::Drives(ctx.ebp);
+}
+
+// what an enemy's state message (17) also carries to the other PCs, in its byte +0x31. The game fills that byte only for
+// a dying 'Mech (one of the bits 0x78 in the status byte +0x2E) and reads it only then. The defense message (13) and
+// the damage message name a player's slot, so an enemy's shield never showed on a guest and its legs never limped
+// (2026-12-31, from a player's report: issue #8)
+constexpr uint8_t kEnemyState = 0x80;     // the byte holds the bits below
+constexpr uint8_t kEnemyDefense = 0x01;   // its defense is on ('Mech +0x188 bit 3)
+constexpr uint8_t kEnemyLeg = 0x02;       // the first leg is destroyed (+0x8A8)
+constexpr uint8_t kEnemyOtherLeg = 0x04;  // and the other (+0x8A9)
+
+// the host's side, at 0x1CD46C in the builder (0x1CD260): esi the 'Mech, the message at esp+0x0C
+void MechAssaultEnemyStateSend(X86Context& ctx, uint8_t*) {
+    const uint32_t mech = ctx.esi, msg = ctx.esp + 0x0C;
+    if (kernel::G<uint8_t>(msg + 0x2E) & 0x78) return;  // dying: the byte is the game's
+    uint8_t v = 0;
+    if (kernel::G<uint16_t>(msg + 0x34) == 0) {  // not a player's (nor a bot's, which has a slot)
+        v = kEnemyState;
+        if (kernel::R32(mech + 0x188) & 0x08) v |= kEnemyDefense;
+        if (kernel::G<uint8_t>(mech + 0x8A8)) v |= kEnemyLeg;
+        if (kernel::G<uint8_t>(mech + 0x8A9)) v |= kEnemyOtherLeg;
+    }
+    kernel::G<uint8_t>(msg + 0x31) = v;
+}
+
+// a guest's side, at 0x1CF6CF in the handler (0x1CF1D0), past its test for a late message: esi the message, ebp the
+// 'Mech. The defense goes through the game's own switch ('Mech vtable +0xAC, 0xFB090) as the defense message's handler
+// does it, with "from the network" set so nothing is sent back; not while this PC's copy still recharges (+0x188 bit
+// 2), when the switch only plays the refusal sound
+void MechAssaultEnemyStateTake(X86Context& ctx, uint8_t*) {
+    const uint32_t msg = ctx.esi, mech = ctx.ebp;
+    const uint8_t v = kernel::G<uint8_t>(msg + 0x31);
+    if ((kernel::G<uint8_t>(msg + 0x2E) & 0x78) || !(v & kEnemyState) || kernel::G<uint16_t>(msg + 0x34) != 0) return;
+    if (!(kernel::R32(mech + 4) & 0x30000)) return;  // this PC runs it
+    const uint32_t eax = ctx.eax, ecx = ctx.ecx, edx = ctx.edx;
+    ctx.ecx = mech;
+    if ((kernel::CallGuest(ctx, 0x6EF90, {kernel::R32(0x3B3C24)}) & 0xFF) != 0 && kernel::R32(mech + 0x8C0) == 0) {
+        kernel::G<uint8_t>(mech + 0x8A8) = (v & kEnemyLeg) != 0;
+        kernel::G<uint8_t>(mech + 0x8A9) = (v & kEnemyOtherLeg) != 0;
+        const uint32_t own = kernel::R32(mech + 0x188);
+        const bool on = (v & kEnemyDefense) != 0;
+        // type 0x16 has no defense: its switch is the self-destruct
+        if (on != ((own & 0x08) != 0) && !(own & 0x04) && kernel::R32(mech + 0x4C0) != 0x16) {
+            ctx.ecx = mech;
+            kernel::CallGuest(ctx, kernel::R32(kernel::R32(mech) + 0xAC), {uint32_t(on), 1});
+        }
+    }
+    ctx.eax = eax, ctx.ecx = ecx, ctx.edx = edx;
 }
 
 // the spawn message's handler clones the host's new enemy from the same template but skips one step of the host's

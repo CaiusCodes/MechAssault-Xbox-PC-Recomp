@@ -405,6 +405,17 @@ at = 0x1CF309
 call = "MechAssaultGrinderOwnState"
 on_true = 0x1CF6F1
 
+# An enemy's defense (a Ragnarok's shield) and its destroyed legs (the limp) never reached the other PCs: their messages
+# name a player, which an enemy hasn't got. The enemy's state message carries both in its byte +0x31, which it only
+# used for a dying 'Mech: written where the message is made (esi the 'Mech, the message at esp+0x0C), taken where its
+# handler has accepted it (esi the message, ebp the 'Mech)
+[[hook]]
+at = 0x1CD46C
+call = "MechAssaultEnemyStateSend"
+[[hook]]
+at = 0x1CF6CF
+call = "MechAssaultEnemyStateTake"
+
 # The spawn message's handler (0x1D0E70) clones the host's new enemy but skips the host spawner's step at 0x12A4AD:
 # copying the template's paint scheme (+0x9B0), which names the model the level loaded. Taken here before the clone's
 # init (edi the template, esi the clone)

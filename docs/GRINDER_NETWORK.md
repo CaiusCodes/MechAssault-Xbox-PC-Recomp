@@ -40,6 +40,15 @@ game messages, so all three get Grinder at once.
    The Game Over screen's Kills column is frags (stat 4: enemy kills less friendly kills and suicides), as on one
    console.
 
+6. An enemy's shield and limp stayed on the host (2026-12-31, issue #8). The defense message (13) and the damage
+   message name a player's slot, which an enemy hasn't got, so the other PCs never saw an enemy Ragnarok's shield or a
+   'Mech limp after it lost a leg. The enemy's state message (17) now carries both in its byte +0x31, which the game
+   uses only for a dying 'Mech: 0x80 (the byte holds these bits), 0x01 defense on, 0x02 and 0x04 the legs destroyed.
+   Hook 0x1CD46C `MechAssaultEnemyStateSend` writes it on the host, hook 0x1CF6CF `MechAssaultEnemyStateTake` takes it
+   on the others: the defense through the game's own switch ('Mech vtable +0xAC, "from the network"), the legs into
+   +0x8A8 and +0x8A9. The message keeps its size. Two copies, a Ragnarok for 34 s: the same state on both in 81 of 84
+   samples, the other three within one update of a change.
+
 What already worked without changes: the players' own 'Mechs; fire (18), powerup drops (22) and pickups (23); the
 host deciding enemy health and death (a joiner's shots reach the host's enemy as replicated fire; the host's death
 reaches the others about 0.1 s later); the next wave arriving on every PC as a spawn message (the joiner's spawners
