@@ -18,16 +18,12 @@ Free and open-source.
 
 </div>
 
-## New in v0.8.10
+## New in v0.8.11
 
-- **Change the match from the lobby:** the LAN / Virtual LAN host presses B (Settings) to change the game type, map or limits, and the other players follow by themselves. It works after a match too
-- **No profile screen for LAN:** it uses the profile you picked last. Back (M on a keyboard) in the games list picks another
-- **Esc goes back in menus**, and still pauses in a match
-- **Random 'Mech:** Y (2 on a keyboard) in a multiplayer lobby, X (1 on a keyboard) in the campaign's Select 'Mech
-- **Freeze report (Windows):** if the picture stops for 10 seconds, the game notes what it was doing, and the problem report includes it
-- **Simpler F1 choices:** Internal resolution reads 1x to 4x, and FPS limit lists 30, 60, 120, 144, 240, Unlimited and Display
-- **Fixed:** fire and smoke disappearing for the LAN host in busy matches, and gunfire showing as squares with AI textures on
-- **From Nikguy321's Android port ([#20](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/20)):** LAN works without an internet connection, the game's LAN TCP port only listens on your own PC, low disk space is read correctly, and a LAN game you left no longer carries over into the next one
+- **More Grinder+ options:** in Wave Options, press X for a second page. 'Mechs set to Any brings every kind of 'Mech from wave 1, and At Once goes from 12 up to 24 enemies
+- **Fixed in split-screen:** the crosshair and parts of the weapon gauge no longer jump toward the middle when one player's screen flashes
+- **Fixed in LAN Grinder:** guests now see an enemy's shield, and see it limp when its leg is damaged
+- **Fixed:** a lobby with one player now says "1 player"
 
 Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases).
 

@@ -1,4 +1,4 @@
-MechAssault - native PC version 0.8.10 (unofficial, work in progress)
+MechAssault - native PC version 0.8.11 (unofficial, work in progress)
 ==================================================================
 
 This is a native Windows version of MechAssault (original Xbox, 2002), made by static recompilation.
@@ -95,7 +95,8 @@ players; it is the first game type in New Game. The host's PC runs the waves and
 this version: an older copy that joins a Grinder game stops with an error.
 Grinder+, next to it in New Game (Local and LAN / Virtual LAN), is Grinder in numbered waves: more and heavier
 'Mechs each wave, with repairs in between and a boss every few waves. Wave Options (or X) sets the start wave, the
-number of enemies, difficulty, respawns, repairs and bosses. The best wave you cleared is kept in
+number of enemies, difficulty, respawns, repairs and bosses. X in Wave Options turns to a second page: 'Mechs (Any
+brings every kind from wave 1) and At Once (12 to 24 enemies on the field). The best wave you cleared is kept in
 settings\grinder_plus.toml.
 AI 'Mechs (bots) play Destruction, Team Destruction, Last Man Standing and Team Last Man Standing with you: in New
 Game pick AI 'MECHS and press A (or X) to set how many (up to 7, with the people at most 8 in all), their skill

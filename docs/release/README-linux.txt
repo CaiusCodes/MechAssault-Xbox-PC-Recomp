@@ -1,4 +1,4 @@
-MechAssault - native Linux version 0.8.10 (unofficial)
+MechAssault - native Linux version 0.8.11 (unofficial)
 ==========================================================
 
 This is a native Linux version of MechAssault (original Xbox, 2002), made by static recompilation. It runs without
@@ -55,7 +55,8 @@ play > Allow internet players (as on Windows, the game opens no router ports its
 LAN / Virtual LAN (the Xbox's System Link) sends each 'Mech's movement 20 times a second instead of the Xbox's 5, so
 other 'Mechs and their shots show up about 150 ms sooner. Grinder (fighting waves of enemy 'Mechs together) can be
 hosted from LAN / Virtual LAN too, for up to 4 players; it is the first game type in New Game, and everyone needs this
-version. Grinder+, next to it, is Grinder in numbered waves with bosses; Wave Options (or X) sets it up.
+version. Grinder+, next to it, is Grinder in numbered waves with bosses; Wave Options (or X) sets it up, and X there turns to a
+second page: 'Mechs (Any brings every kind from wave 1) and At Once (12 to 24 enemies on the field).
 Everyone in a LAN game needs the same version: a game from another version shows greyed out in the games list, with
 its ping, and can't be joined (copies on v0.8.8 or older don't list this version's games). In the lobby the host
 starts with Start once every player is ready, and each player's ping shows there and in the Tab scoreboard. The

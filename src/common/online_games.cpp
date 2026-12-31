@@ -26,7 +26,7 @@ constexpr int kXnAddrAt = 34, kXnAddrSize = 36;
 // Only copies that say the same can meet online, the Android port's too (agreed with Nikguy321, issue #20). Each copy works out the
 // computer-controlled 'Mechs for itself: the version is that of the last release that changed them, a Grinder+ option or the
 // lobby, and stays the same through releases that do not
-const char* OnlineCompat() { return Rev1() ? "mechassault-rev1 v0.8.10" : nullptr; }
+const char* OnlineCompat() { return Rev1() ? "mechassault-rev1 v0.8.11" : nullptr; }
 
 std::vector<uint8_t> MakeSearch() {
     std::vector<uint8_t> s(kSearchSize, 0);
