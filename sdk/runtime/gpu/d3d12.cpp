@@ -4125,7 +4125,15 @@ float D3D12Backend::HudShift(const State& s, GuestExtent size, float factor) {
     // learned as a popup faded out (j 2026-11-26: Basic Controls' box lost its sides to the screen's edges)
     // mechassault-recomp patch: a popup's box (Basic Controls, the pause menu): wide and tall but not the whole screen.
     // While one is up, its text stays with it (its last line and Continue were taken by the gauge's shift)
-    if (hi - lo > 0.4f * w && hi - lo < 0.95f * w && size.h && bottom - top > 0.25f * float(size.h)) hud_box_now_ = true;
+    // (issue #8) not, in a splitscreen game, a flat draw wholly in one player's half: the game darkens or flashes a
+    // player's whole view with one (a player's 2-player Grinder video, and a local 2-player Grinder: an untextured
+    // quad over x 0..320 or 320..640, y 0..480, each frame while it lasts), and taking it for a popup's box left that
+    // frame's and the next one's player pieces in the 4:3 place: the aiming reticle and the weapon symbol, ammo count,
+    // jump jets' arrow and defence arc inside the gauge jumped toward the middle and back. The pause menu's box spans
+    // the line between the halves
+    const bool one_view = hud_split_game_ && (hi <= 0.5f * w + 1.0f || lo >= 0.5f * w - 1.0f);
+    if (hi - lo > 0.4f * w && hi - lo < 0.95f * w && size.h && bottom - top > 0.25f * float(size.h) && !one_view)
+        hud_box_now_ = true;
     if (size.h && bottom - top > 0.5f * float(size.h)) return 0;
     float out = 0.5f * w * (1.0f / factor - 1.0f);
     if (split) {
