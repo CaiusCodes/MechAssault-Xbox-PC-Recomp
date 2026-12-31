@@ -40,7 +40,9 @@ struct GameSide {
 class Session {
 public:
     // server: a name or an address, with :port or without; a * in it stands for the letter a code begins with
-    Session(const std::string& server, const Client::Identity& identity, GameSide game);
+    // own (ours): what this player's lasting key is made from (secret.h), never sent; none: one by chance
+    Session(const std::string& server, const Client::Identity& identity, GameSide game,
+            const std::array<uint8_t, 16>* own = nullptr);
     ~Session();  // leaves the match and ends the thread
     Session(const Session&) = delete;
     Session& operator=(const Session&) = delete;

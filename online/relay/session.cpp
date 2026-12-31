@@ -82,14 +82,20 @@ int64_t Session::Now() { return sys::Now(); }  // goes on while the game stands 
 
 void Session::Random(void* out, size_t size) { sys::Random(out, size); }
 
-Session::Session(const std::string& server, const Client::Identity& identity, GameSide game)
+static std::array<uint8_t, 16> ByChance() {
+    std::array<uint8_t, 16> b;
+    Session::Random(b.data(), b.size());
+    return b;
+}
+
+Session::Session(const std::string& server, const Client::Identity& identity, GameSide game, const std::array<uint8_t, 16>* own)
     : server_(server), game_(std::move(game)), standin_(htonl(identity.standin)),
       client_(identity, [this](const uint8_t* d, size_t n) { Write(d, n); },
               [this](int seat, uint32_t standin, uint16_t from, uint16_t to, const uint8_t* d, size_t n) {
                   secret_.Receive(seat, standin, from, to, d, n, Now());
               },
               Random),
-      secret_(identity.key, [this](int seat, const uint8_t* d, size_t n) { return client_.Play(seat, 0, 0, d, n); },
+      secret_(own ? *own : ByChance(), [this](int seat, const uint8_t* d, size_t n) { return client_.Play(seat, 0, 0, d, n); },
               [this](int seat, uint32_t standin, uint16_t from, uint16_t to, const uint8_t* d, size_t n) {
                   Take(seat, standin, from, to, d, n);
               },

@@ -33,9 +33,9 @@ void Nonce(uint64_t number, uint8_t (&out)[24]) {
 
 }  // namespace
 
-Secret::Secret(const std::array<uint8_t, 16>& device, Out out, Open open, Allow allow, Random random)
+Secret::Secret(const std::array<uint8_t, 16>& own, Out out, Open open, Allow allow, Random random)
     : out_(std::move(out)), open_(std::move(open)), allow_(std::move(allow)), random_(random) {
-    crypto_blake2b_keyed(lasting_secret_.data(), lasting_secret_.size(), device.data(), device.size(),
+    crypto_blake2b_keyed(lasting_secret_.data(), lasting_secret_.size(), own.data(), own.size(),
                          reinterpret_cast<const uint8_t*>(kPlayer), sizeof(kPlayer) - 1);
     crypto_x25519_public_key(lasting_.data(), lasting_secret_.data());
     Reset();

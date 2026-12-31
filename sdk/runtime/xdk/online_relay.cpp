@@ -87,8 +87,10 @@ std::string Server() {
 
 // This device's own key, by which the server gives a host his code back once the game has restarted itself, and a player his seat. A
 // second copy on one computer has its own, or the server would take it for the first one coming back
-std::array<uint8_t, 16> Key() {
-    const std::string name = app::Instance() > 1 ? "online-" + std::to_string(app::Instance()) + ".key" : "online.key";
+// "online": the key the server knows this device by. "online_player": what the player's lasting key is made from, which
+// goes to nobody (relay/secret.h)
+std::array<uint8_t, 16> Key(const char* what) {
+    const std::string name = std::string(what) + (app::Instance() > 1 ? "-" + std::to_string(app::Instance()) : "") + ".key";
     const std::filesystem::path file = app::Paths().settings / name;
     std::array<uint8_t, 16> key{};
     char* bytes = reinterpret_cast<char*>(key.data());
@@ -172,7 +174,8 @@ void Start() {
     static std::once_flag once;
     std::call_once(once, [] {
         net::Client::Identity id;
-        id.key = Key();
+        id.key = Key("online");
+        const std::array<uint8_t, 16> own = Key("online_player");
         id.version.game = Hash(app::kGame.online_compat());
         id.version.network = kNetwork;
         id.build = kProgram | uint32_t(app::kGame.online_build);
@@ -195,7 +198,7 @@ void Start() {
             return true;
         };
         game.log = [](const char* line) { LOGI("%s", line); };
-        auto* session = new net::Session(Server(), id, game);
+        auto* session = new net::Session(Server(), id, game, &own);
         session->LastCode(Kept(kEnvHosted), std::strtoull(Kept(kEnvProof).c_str(), nullptr, 16));
         {
             std::lock_guard<std::mutex> lock(g_out_lock);

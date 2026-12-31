@@ -9,10 +9,11 @@
 //           half), the game's from and to ports (2 each), the game's bytes
 //           part 3, ports 0: who I am, for the host alone: my lasting public key (32) and the proof that I have its
 //           secret (16). Sent until part 4 (ports 0, one byte 0) says that it came
-// The lasting key is made from the device's own (Identity::key), so that a host knows a player again whom he sent out, in a
+// The lasting key is made from a secret of its own that never leaves the device (not Identity::key, which the server is
+// told: it could pass for the player with that), so that a host knows a player again whom he sent out, in a
 // later match too. The proof: BLAKE2b of 16 bytes, keyed with X25519 of the lasting secret and the host's key of this
 // match, over "MechAssault player 1", the lasting key, the sender's key of this match and the host's. A host's game gets
-// nothing of a player's before that. The other players never hear it; and who deletes his device's key is somebody new.
+// nothing of a player's before that. The other players never hear it; and who deletes that secret is somebody new.
 // A new key pair for each match (X25519). Each pair of players has two keys, one for each direction: the 64 bytes of
 // BLAKE2b, keyed with the shared secret, over "MechAssault relay 1" and both public keys, the lower first; the first 32
 // are what the owner of the lower one locks with. XChaCha20-Poly1305 (Monocypher's crypto_aead_lock), with the counter as
@@ -42,7 +43,7 @@ public:
     // the host's: a player has proved who he is. False: he is not let in, and nothing of his is opened any more
     using Allow = std::function<bool(uint32_t standin, const Key& who)>;
 
-    Secret(const std::array<uint8_t, 16>& device, Out out, Open open, Allow allow, Random random);
+    Secret(const std::array<uint8_t, 16>& own, Out out, Open open, Allow allow, Random random);
     ~Secret();
     Secret(const Secret&) = delete;
     Secret& operator=(const Secret&) = delete;
