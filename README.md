@@ -18,15 +18,16 @@ Free and open-source.
 
 </div>
 
-## New in v0.8.9
+## New in v0.8.10
 
-- **LAN version check:** everyone in a LAN / Virtual LAN game needs the same version. A game from another version shows greyed out in the games list, with its ping, and trying to join says who needs to update. Copies on v0.8.8 or older don't see v0.8.9 games at all
-- **Start Game in the lobby:** the host starts with Start (Enter on a keyboard) once every player is ready, greyed out until then, and the lobby says Now loading while the match loads
-- **Pings everywhere:** a Ping column in the Tab scoreboard, and players' pings stay in the lobby while the match loads. The lobby's heading reads Ping instead of a speaker icon, and its gold tick is gone
-- **Fixes for players who join:** their own view (V, over-the-shoulder, first person) and camera settings now work, and so does mouse aim
-- **Ready after the host quits:** a player who rejoins the lobby by themselves can get Ready straight away (the known issue in v0.8.8)
-- **Smaller things:** the mouse works in the pause menu and your 'Mech stops there, bots are named in kill messages, New Game's prompt reads Start Game, and frame pacing is smoother on 120 Hz and variable refresh screens
-- **Fixed:** a Local game after a LAN lobby crashed as the lobby opened ([#23](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/23), found and fixed by Nikguy321)
+- **Change the match from the lobby:** the LAN / Virtual LAN host presses B (Settings) to change the game type, map or limits, and the other players follow by themselves. It works after a match too
+- **No profile screen for LAN:** it uses the profile you picked last. Back (M on a keyboard) in the games list picks another
+- **Esc goes back in menus**, and still pauses in a match
+- **Random 'Mech:** Y (2 on a keyboard) in a multiplayer lobby, X (1 on a keyboard) in the campaign's Select 'Mech
+- **Freeze report (Windows):** if the picture stops for 10 seconds, the game notes what it was doing, and the problem report includes it
+- **Simpler F1 choices:** Internal resolution reads 1x to 4x, and FPS limit lists 30, 60, 120, 144, 240, Unlimited and Display
+- **Fixed:** fire and smoke disappearing for the LAN host in busy matches, and gunfire showing as squares with AI textures on
+- **From Nikguy321's Android port ([#20](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/issues/20)):** LAN works without an internet connection, the game's LAN TCP port only listens on your own PC, low disk space is read correctly, and a LAN game you left no longer carries over into the next one
 
 Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssault-Xbox-PC-Recomp/releases).
 
@@ -76,7 +77,7 @@ Older versions are on the [Releases page](https://github.com/CaiusCodes/MechAssa
 - **Split-screen:** two players on one PC, the second with a controller
 - **LAN / Virtual LAN** (the Xbox's System Link): play on a home network, or online with a virtual LAN such as Radmin VPN or ZeroTier. See [how to play online](docs/multiplayer.md)
 - **Smoother network play:** 'Mechs update 20 times a second instead of 5
-- **Better lobbies:** a games list with map, mode, players and ping, pings in the lobby and the scoreboard, games from another version greyed out, join a LAN game with two players on one PC, and return to the lobby when the host quits a match
+- **Better lobbies:** a games list with map, mode, players and ping, pings in the lobby and the scoreboard, games from another version greyed out, join a LAN game with two players on one PC, change the map or game type without anyone rejoining, and return to the lobby when the host quits a match
 - **Grinder:** co-op against waves of enemy 'Mechs for up to 4 players, now over LAN too
 - **Grinder+:** numbered waves with bosses, repairs and difficulty settings, alone or together. It keeps your best wave
 
@@ -201,6 +202,7 @@ Releases contain no game code. Each player's PC builds it from their own copy on
 - [vkd3d-proton](https://github.com/HansKristian-Work/vkd3d-proton) and [vkd3d](https://gitlab.winehq.org/wine/vkd3d) – DirectX 12 on Vulkan for the Linux version.
 - [Input Prompts](https://kenney.nl/assets/input-prompts) by [Kenney](https://kenney.nl) (CC0) – Button icons.
 - [SDL3](https://www.libsdl.org), [Dear ImGui](https://github.com/ocornut/imgui), [toml++](https://github.com/marzer/tomlplusplus), [Zydis](https://github.com/zyantific/zydis), [SMAA](https://github.com/iryoku/smaa), [ncnn](https://github.com/Tencent/ncnn) (with glslang), [stb_dxt](https://github.com/nothings/stb) and Kim2091's [PBRify_UpscalerSPANV4](https://github.com/Kim2091/PBRify_Remix) (CC0), the optional AI texture upscaler.
+- [Nikguy321](https://github.com/Nikguy321) – Four fixes from their Android port of this game, and bug reports and fixes.
 - AMD FidelityFX Super Resolution 1 – Upscaling algorithm.
 
 The port's own code is released under [The Unlicense](LICENSE). The SDK and third-party components keep their own licences: see [sdk/LICENSE](sdk/LICENSE), [sdk/THIRD_PARTY.txt](sdk/THIRD_PARTY.txt) and the `licenses` folder in the release.
