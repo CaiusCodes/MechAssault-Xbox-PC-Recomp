@@ -38,9 +38,11 @@ inline constexpr int64_t kSilentFor = 30000;
 enum Kind : uint8_t {
     kHello = 1, kLookUp = 2, kHost = 3, kJoin = 4,
     kToPlayer = 16, kLife = 17, kAnnounce = 18, kLeave = 19,
-    // Direct play (agreed with Nikguy321, issue #20, 2026-12-31). kDirect: a player's pass (8), and 1 when he lets the others see his
-    // address, else 0. Said again with each sign of life, for it has no answer of its own. For two who both let it, the
-    // server tells each where the other is (kDirectPeer); everything else stays as it is
+    // Direct play (agreed with Nikguy321, issue #20, 2026-12-31, but for the list's number, which came later). kDirect: a
+    // player's pass (8), 1 when he lets the others see his address, else 0 (1), and the number of the newest player list he has (2):
+    // a yes is for those on it, and none at all with an older one, so that nobody he does not know of yet is told his
+    // address. Said again with each sign of life and each new list, for it has no answer of its own. For two who both said yes,
+    // the server tells each where the other is (kDirectPeer); everything else stays as it is
     kDirect = 20,
     // from player to player, never to the server or from it: the pair's token (8), then
     kReach = 21,       // 0 a question, 1 its answer (1): whether the way between them is open
