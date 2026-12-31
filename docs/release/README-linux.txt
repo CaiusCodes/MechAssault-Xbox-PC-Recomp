@@ -1,4 +1,4 @@
-MechAssault - native Linux version 0.8.9 (unofficial)
+MechAssault - native Linux version 0.8.10 (unofficial)
 ==========================================================
 
 This is a native Linux version of MechAssault (original Xbox, 2002), made by static recompilation. It runs without
@@ -48,7 +48,7 @@ the game shipped on the Xbox (turning it off gives your settings back); Alt+Ente
 intro to start at the title screen (off by default); and multiplayer remembers your last 'Mech, skin and
 hosting settings.
 
-Not in this version yet: the problem report zip (send the logs folder).
+Not in this version yet: the problem report zip (send the logs folder) and the freeze report.
 To host for players outside your network by address, forward UDP 21000-21002 to this PC and turn on F1 > Game > Internet
 play > Allow internet players (as on Windows, the game opens no router ports itself).
 
@@ -58,7 +58,10 @@ hosted from LAN / Virtual LAN too, for up to 4 players; it is the first game typ
 version. Grinder+, next to it, is Grinder in numbered waves with bosses; Wave Options (or X) sets it up.
 Everyone in a LAN game needs the same version: a game from another version shows greyed out in the games list, with
 its ping, and can't be joined (copies on v0.8.8 or older don't list this version's games). In the lobby the host
-starts with Start once every player is ready, and each player's ping shows there and in the Tab scoreboard.
+starts with Start once every player is ready, and each player's ping shows there and in the Tab scoreboard. The
+host's B (Settings) in the lobby changes the game type, map or limits and the others come along by themselves; LAN
+uses the profile you picked last (Back in the games list picks another); Esc goes back in menus; and X (keyboard 1)
+in Select 'Mech or Y (keyboard 2) in a multiplayer lobby picks a random 'Mech.
 AI 'Mechs (bots) play Destruction, Team Destruction and both Last Man Standing types with you, alone, in split screen
 or hosted over LAN: New Game > AI 'MECHS sets how many (up to 7), their skill and teams (Rev 1 only); they
 dodge, take pick-ups and break off when badly hurt. New Game's

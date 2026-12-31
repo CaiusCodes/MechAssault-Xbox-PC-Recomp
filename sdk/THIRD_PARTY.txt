@@ -1212,3 +1212,31 @@ PBRify_UpscalerSPANV4 (https://github.com/Kim2091/PBRify_Remix), Kim2091: the AI
 Input Prompts 1.5A (https://kenney.nl/assets/input-prompts), Kenney (www.kenney.nl): the button icons for Xbox,
 PlayStation, Nintendo Switch and Steam Deck controllers, the keyboard and the mouse, CC0 1.0 (public domain dedication,
 https://creativecommons.org/publicdomain/zero/1.0/)
+
+
+ma-recomp, Nikguy321's Android port of this game (issue #20 on GitHub): four fixes ported from it (TCP 1002 bound to
+this PC only, the LAN address without a route to the internet, the disk's real free space, the title menu forgetting
+the host's New Game and a rejoin), marked "from Nik's Android port" in sdk/runtime/kernel/files.cpp,
+sdk/runtime/xdk/xnet.cpp and src/game/online_menu.cpp. MIT:
+
+MIT License
+
+Copyright (c) 2026 the owner of ma-recomp
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in all
+copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
