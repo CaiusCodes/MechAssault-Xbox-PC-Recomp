@@ -739,7 +739,10 @@ void LanStagingAfter(X86Context& ctx, uint32_t self, uint32_t next) {
     }
     const bool host = online::HostingNow();
     char line[128];
-    const std::string what = Say("players", "Spieler", "joueurs");
+    // "1 / 8 players" counts the 8, but a lone count says "1 player" (Nik, issue #20: Staging said "1 players" where
+    // no announcement gave the most, as in a game joined by pass code)
+    const bool one = most <= 0 && players == 1;
+    const std::string what = one ? Say("player", "Spieler", "joueur") : Say("players", "Spieler", "joueurs");
     const std::string you = host ? Say(" - you are the host", " - du bist der Gastgeber", " - vous êtes l'hôte") : "";
     if (most > 0)
         std::snprintf(line, sizeof(line), "%u / %d %s%s", players, most, what.c_str(), you.c_str());
