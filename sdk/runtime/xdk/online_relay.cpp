@@ -397,11 +397,11 @@ void MenuRows() {  // on the menu's page Online, with the settings' lock held
                              : "In the game's own menu: MULTIPLAYER, then ONLINE. HOST GAME gives you a code, and your friends type it in "
                                "under JOIN GAME.");
     app::Settings& set = app::Get();
-    static bool warn = false;  // turned on, and the warning not answered yet: off till then
-    bool on = set.online_direct || warn;
+    static bool warn = false;  // its switch was pressed, and the warning not answered yet: it stays off till then
+    bool on = set.online_direct;
     app::Row("Direct play");
     if (app::Toggle("##online-direct", on)) {
-        warn = on;
+        warn = on && !warn;
         if (!on) {
             set.online_direct = false;
             if (s) s->PlayDirect(false);

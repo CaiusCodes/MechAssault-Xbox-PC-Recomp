@@ -285,8 +285,8 @@ std::string Session::Status() {
         const int others = std::max(0, int(client_.players().size()) - 1);
         std::string s = (role_ == Role::Host ? "Hosting: " : "In a match: ") + std::to_string(others) +
                         (others == 1 ? " other player" : " other players");
+        if (open_) s += open_ == others ? " (directly)" : " (" + std::to_string(open_) + " directly)";
         if (client_.round_trip() >= 0) s += ", to the server and back in " + std::to_string(client_.round_trip()) + " ms";
-        if (open_) s += open_ == others ? ", directly" : ", directly with " + std::to_string(open_);
         return s + ".";
     }
     if (client_.place() == Client::Place::Asking) return role_ == Role::Host ? "Asking for a code." : "Joining a match.";
