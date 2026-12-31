@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "client.h"
+#include "secret.h"
 #include "sockets.h"
 
 namespace net {
@@ -108,6 +109,7 @@ private:
 
     std::mutex lock_;  // everything below
     Client client_;
+    Secret secret_;                    // between the client and the game: what the server passes on is locked
     sys::Socket socket_ = sys::kNone;
     bool bad_ = false;                 // the system refused to send: another network, perhaps
     int64_t opened_ = 0;

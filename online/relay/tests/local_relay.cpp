@@ -1,5 +1,5 @@
 // The relay server's rules (relay.h) on this PC alone, for tests on Windows: UDP on 127.0.0.1 and nowhere else.
-//   local_relay [port]      21100 without. It ends with its input (or Ctrl+C) and writes only counts.
+//   local_relay [port [file]]   21100 without. file: every message it gets is written there, as the server sees it. It ends with its input (or Ctrl+C) and writes only counts.
 // The server players use is Nikguy321's own program for Linux (relay_main.cpp there), with what it shuts itself in.
 #include "../sockets.h"
 
@@ -31,6 +31,7 @@ int main(int argc, char** argv) {
         std::memcpy(&a.sin_addr, to.ip.data() + 12, 4);
         sys::Send(s, data, size, out, sizeof(a));
     }, nullptr);
+    std::FILE* seen = argc > 2 ? std::fopen(argv[2], "wb") : nullptr;
     std::printf("local_relay: 127.0.0.1:%d\n", port);
     std::fflush(stdout);
     sys::Waker waker;
@@ -50,6 +51,7 @@ int main(int argc, char** argv) {
             who.ip = {0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0xFF, 0xFF};
             std::memcpy(who.ip.data() + 12, &a.sin_addr, 4);
             who.port = ntohs(a.sin_port);
+            if (seen) std::fwrite(data, 1, size_t(size), seen), std::fflush(seen);
             relay.Receive(who, data, size_t(size), now);
         }
         if (now - ticked < 250) continue;

@@ -86,6 +86,11 @@ Session::Session(const std::string& server, const Client::Identity& identity, Ga
     : server_(server), game_(std::move(game)), standin_(htonl(identity.standin)),
       client_(identity, [this](const uint8_t* d, size_t n) { Out(d, n); },
               [this](int seat, uint32_t standin, uint16_t from, uint16_t to, const uint8_t* d, size_t n) {
+                  secret_.Receive(seat, standin, from, to, d, n, Now());
+              },
+              Random),
+      secret_([this](int seat, const uint8_t* d, size_t n) { return client_.Play(seat, 0, 0, d, n); },
+              [this](int seat, uint32_t standin, uint16_t from, uint16_t to, const uint8_t* d, size_t n) {
                   Take(seat, standin, from, to, d, n);
               },
               Random) {
@@ -259,12 +264,13 @@ void Session::Send(uint16_t from_port, uint32_t address, uint16_t port, const ui
                     host_port = client_.match().port;
                 }
             }
-            if (in) client_.Play(kAllSeats, from_port, port, data, size_t(size));
+            if (in) secret_.Send(kAllSeats, from_port, port, data, size_t(size), now);
         } else {
             sent_ = now;
             const int seat = in ? client_.SeatOf(ntohl(address)) : -1;
             if (seat >= 0) {
-                client_.Play(seat, from_port, port, data, size_t(size));
+                secret_.Tick(client_.players(), client_.seat(), now);
+                secret_.Send(seat, from_port, port, data, size_t(size), now);
                 return;
             }
             if (!hosting_ && role_ == Role::None) {  // to the match his code found: this is how the game joins it
@@ -512,6 +518,7 @@ void Session::Drive(int64_t now, bool away) {
     if (want != role_ || (want == Role::Guest && join_ != joined_)) {
         if (role_ != Role::None) {
             client_.Leave();
+            secret_.Reset();
             arrived_.clear();
             held_.clear();
             forget_ = true;
@@ -570,9 +577,10 @@ void Session::Drive(int64_t now, bool away) {
         greeted_ = now;
         client_.Greet();
     }
+    if (in) secret_.Tick(client_.players(), client_.seat(), now);
     for (size_t i = 0; i < held_.size();) {
         const int seat = in ? client_.SeatOf(ntohl(held_[i].address)) : -1;
-        if (seat >= 0) client_.Play(seat, held_[i].from_port, held_[i].port, held_[i].data.data(), held_[i].data.size());
+        if (seat >= 0) secret_.Send(seat, held_[i].from_port, held_[i].port, held_[i].data.data(), held_[i].data.size(), now);
         const int64_t most = role_ == Role::Guest && !in ? kHoldForSeat : kHoldFor;
         if (seat >= 0 || now - held_[i].at > most) held_.erase(held_.begin() + ptrdiff_t(i));
         else i++;

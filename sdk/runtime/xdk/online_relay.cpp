@@ -29,7 +29,7 @@ namespace {
 
 // Ours: one up when copies of the game from before and after a change must not meet.
 // 2: upstream's v0.8.7. Each copy makes the host's computer-controlled 'Mechs itself, so one that knows none would play another match
-// 3: v0.8.10 (its lobby and bots since v0.8.7). Not agreed with Android yet: both sides have to have the same number
+// 3: v0.8.10 (its lobby and bots since v0.8.7), and the messages locked between players (relay/secret.h). Not agreed with Android yet: both sides have to have the same number
 constexpr uint32_t kNetwork = 3;
 // the program, in the highest 8 bits of the build's number (client.h): 0 Android, 1 this one
 constexpr uint32_t kProgram = 1u << 24;

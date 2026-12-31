@@ -7,8 +7,10 @@ there**; a change to it has to be made on both sides and on the server.
 | File | What it is | Changed here |
 |---|---|---|
 | `wire.h`, `client.*`, `relay.*`, `siphash.h`, `tests/rules.cpp` | messages, player's side, server's rules and their checks | no |
-| `session.*` | the thread and the socket round the player's side | Windows sockets, by `sockets.h`; `HandOver`, because a restart here runs both copies for a while |
+| `session.*` | the thread and the socket round the player's side | Windows sockets, by `sockets.h`; `HandOver`, because a restart here runs both copies for a while; the game's messages go through `secret.*` |
 | `sockets.h` | what `session.cpp` needs of the system, on Windows and elsewhere | ours |
+| `secret.*`, `tests/secrets.cpp` | the game's messages locked between players; its bytes are described in `secret.h` | ours |
+| `monocypher/` | Monocypher 4.0.3 (BSD 2-clause or CC0), the release's `src/monocypher.*`, for the above | no |
 | `tests/local_relay.cpp` | the server's rules on 127.0.0.1 only, for tests on Windows | ours |
 
 `sdk/runtime/xdk/online_relay.cpp` is what the game calls. Built with `-DMECHASSAULT_RELAY=ON` only (off by default):
