@@ -538,6 +538,53 @@ void NewAddress() {  // Wi-Fi to mobile data
     CHECK(Asked(w, a, h.client->code()) == Reason::Away);
 }
 
+void SentOut() {  // a host sends a player out, and he stays out
+    for (const double lost : {0.0, 0.3}) {
+        World w;
+        Person& h = Hosting(w, 1);
+        const std::string code = h.client->code();
+        Person& a = Joined(w, 2, code);
+        Person& b = Joined(w, 3, code);
+        const uint32_t his = 0x0A000102u;
+        CHECK(h.client->SeatOf(his) == a.client->seat());
+        w.lost = lost;
+        a.client->Remove(0x0A000103u);  // nobody but the host can
+        b.client->Remove(0x0A000101u);
+        w.Run(2000);
+        CHECK(h.client->players().size() == 3);
+        h.client->Remove(0x0A000101u);  // not himself
+        h.client->Remove(0x0A0001FFu);  // nobody
+        w.Run(2000);
+        CHECK(h.client->players().size() == 3 && h.client->place() == Client::Place::In);
+        h.client->Remove(his);
+        CHECK(w.Until(20000, [&] { return h.client->players().size() == 2; }));
+        CHECK(w.Until(40000, [&] { return a.client->place() == Client::Place::Over; }));
+        w.lost = 0;
+        w.Run(3000);
+        CHECK(b.client->place() == Client::Place::In && Hears(w, b, h) && Hears(w, h, b) && b.client->players().size() == 2);
+        if (!lost) CHECK(a.client->place_reason() == Reason::Removed);
+        CHECK(Tried(w, a, code) == Reason::Removed);
+        Client::Identity again;  // his game started again, from another network
+        again.key.fill(2), again.version.game = 1, again.standin = 0x0A000199u, again.build = 7;
+        w.Boot(a, again);
+        a.at = At(9, 50009);
+        CHECK(Tried(w, a, code) == Reason::Removed);
+        Person& c = Joined(w, 4, code);  // his seat is another's now, and a late word about the first one does not hurt that one
+        CHECK(c.client->seat() == 1);
+        h.client->Remove(his);
+        w.Run(1000);
+        CHECK(c.client->place() == Client::Place::In);
+        // the host's game restarts after the match: the same code, and he is out of that one too
+        const uint64_t proof = h.client->proof();
+        h.client->Host(8, code, proof);
+        CHECK(w.Until(9000, [&] { return h.client->place() == Client::Place::In; }) && h.client->code() == code);
+        CHECK(Tried(w, a, code) == Reason::Removed && Tried(w, b, code) == Reason::None);
+        // but not out of another host's
+        Person& other = Hosting(w, 5);
+        CHECK(Tried(w, a, other.client->code()) == Reason::None);
+    }
+}
+
 void HostAway() {  // his app is behind another one: whoever asks waits for him
     World w;
     Person& h = Hosting(w, 1);
@@ -1105,6 +1152,7 @@ int main() {
     StoodStill();
     NewAddress();
     HostAway();
+    SentOut();
     Strangers();
     Limits();
     Attacks();

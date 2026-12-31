@@ -35,7 +35,11 @@ inline constexpr int64_t kSilentFor = 30000;
 
 enum Kind : uint8_t {
     kHello = 1, kLookUp = 2, kHost = 3, kJoin = 4,
-    kToPlayer = 16, kLife = 17, kAnnounce = 18, kLeave = 19,          // 20 to 31 kept free: direct connections
+    kToPlayer = 16, kLife = 17, kAnnounce = 18, kLeave = 19,          // 20 to 30 kept free: direct connections
+    // PROPOSED, not agreed with Nikguy321 yet: the host sends a player out. His pass (8), the player's seat (1) and stand-in
+    // address (4), which has to be that seat's. The player gets kClosed with Removed; his device gets no seat in this room
+    // again, nor in the next one with the same code. The answer is the list without him; asked again until that has come
+    kRemove = 31,
     kInfo = 129, kFound = 130, kSeat = 131, kRefused = 132,
     kFromPlayer = 144, kLifeBack = 145, kAnnounced = 146, kClosed = 147, kProve = 148,  // 149 to 159 kept free
 };
@@ -63,6 +67,7 @@ enum class Reason : uint8_t {
     Unknown = 34,     // the server does not know this pass, as after its restart
     Stopping = 35,
     Replaced = 36,    // the same device came back in with a new request
+    Removed = 37,     // PROPOSED, with kRemove: the host sent this device out; an answer to kJoin too
     // the player's side's own words, never sent
     Unreachable = 64,
     NoAnswer = 65,    // the room is there, but its host's game never announced itself

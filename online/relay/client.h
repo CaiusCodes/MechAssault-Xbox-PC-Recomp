@@ -84,6 +84,8 @@ public:
     // His game stands still behind another app, or is back: told to the server at once, for the system may stop this thread too.
     void Away(bool yes);
     void Announce(uint16_t port, const uint8_t* data, size_t size);
+    // The host sends a player out, by his stand-in address; asked until the list is without him.
+    void Remove(uint32_t standin);
     // A message of the game's for one player or for kAllSeats. False when there is no room or it is too long.
     bool Play(int seat, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size);
 
@@ -160,6 +162,8 @@ private:
     std::vector<Seat> players_;
     int64_t heard_ = 0, life_at_ = -1, proved_at_ = -1, round_trip_ = -1;
     bool takes_players_ = true, away_ = false;
+    std::vector<uint32_t> removing_;
+    int64_t removed_at_ = -1;      // last asked; -1: at once
     std::vector<uint8_t> announcement_;
     uint16_t announcement_port_ = 0;
     uint32_t announcement_number_ = 0;

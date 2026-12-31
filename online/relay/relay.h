@@ -97,6 +97,7 @@ private:
         std::array<uint8_t, kMaxAnnouncement> announcement{};
         uint32_t announcement_number = 0;  // 0: none yet
         int64_t closed = 0;
+        std::vector<std::array<uint8_t, 16>> out;  // the keys of the devices its host sent out: the code keeps them
         Home home{};                // of a kept one: its host's
     };
     struct Tries {
@@ -137,6 +138,7 @@ private:
     void Play(const Address& from, uint8_t* data, size_t size, int64_t now);
     void Life(const Address& from, Seated s, Reader r, int64_t now);
     void Announce(const Address& from, Seated s, Reader r);
+    void Remove(Seated s, Reader r, int64_t now);
 
     Tries& TriesOf(const Address& a, int64_t now);
     bool MayMiss(const Tries& tries, int64_t now) const;  // another wrong code is allowed

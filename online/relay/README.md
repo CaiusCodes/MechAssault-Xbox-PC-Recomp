@@ -2,11 +2,11 @@
 
 From Nikguy321's Android port of this game (issue #20), MIT (LICENSE.txt), commit 840cd75: the messages, the player's
 side of them and the server's rules. PC and Android copies are meant to meet, so **wire.h stays byte for byte as it is
-there**; a change to it has to be made on both sides and on the server.
+there**, but for that proposal; a change to it has to be made on both sides and on the server.
 
 | File | What it is | Changed here |
 |---|---|---|
-| `wire.h`, `client.*`, `relay.*`, `siphash.h`, `tests/rules.cpp` | messages, player's side, server's rules and their checks | no |
+| `wire.h`, `client.*`, `relay.*`, `siphash.h`, `tests/rules.cpp` | messages, player's side, server's rules and their checks | only `kRemove` and `Removed`, PROPOSED (one commit of its own): the host sends a player out |
 | `session.*` | the thread and the socket round the player's side | Windows sockets, by `sockets.h`; `HandOver`, because a restart here runs both copies for a while; the game's messages go through `secret.*` |
 | `sockets.h` | what `session.cpp` needs of the system, on Windows and elsewhere | ours |
 | `secret.*`, `tests/secrets.cpp` | the game's messages locked between players; its bytes are described in `secret.h` | ours |

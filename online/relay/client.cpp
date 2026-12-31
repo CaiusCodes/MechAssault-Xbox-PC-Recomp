@@ -95,6 +95,7 @@ void Client::End(Reason reason) {
     announcement_.clear();
     announced_ = true;
     proved_at_ = -1;
+    removing_.clear();
 }
 
 void Client::Away(bool yes) {
@@ -112,6 +113,12 @@ void Client::Announce(uint16_t port, const uint8_t* data, size_t size) {
     announcement_number_++;
     announced_ = false;
     announced_at_ = -1;
+}
+
+void Client::Remove(uint32_t standin) {
+    if (place_ != Place::In || seat_ != 0 || SeatOf(standin) < 1) return;
+    if (std::find(removing_.begin(), removing_.end(), standin) == removing_.end()) removing_.push_back(standin);
+    removed_at_ = -1;
 }
 
 bool Client::Play(int seat, uint16_t from_port, uint16_t to_port, const uint8_t* data, size_t size) {
@@ -243,6 +250,17 @@ void Client::Tick(int64_t now) {
     if (!announced_ && (announced_at_ < 0 || now - announced_at_ >= 1000)) {
         announced_at_ = now;
         SendAnnouncement();
+    }
+    removing_.erase(std::remove_if(removing_.begin(), removing_.end(), [&](uint32_t s) { return SeatOf(s) < 1; }), removing_.end());
+    if (!removing_.empty() && (removed_at_ < 0 || now - removed_at_ >= 500)) {
+        removed_at_ = now;
+        for (const uint32_t s : removing_) {
+            Writer w(kRemove);
+            w.U64(pass_);
+            w.U8(uint8_t(SeatOf(s)));
+            w.U32(s);
+            Out(w);
+        }
     }
 }
 

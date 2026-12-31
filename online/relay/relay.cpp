@@ -15,6 +15,7 @@ constexpr int64_t kKeepCode = 60 * 60 * 1000;
 // What the server sends on for one player, counted once for each receiver: otherwise one message to all others would cost
 // him one and this machine's line seven. The busiest a match gets is a state to each of seven others 20 to 30 times a second,
 // 210 messages and 24 KB with our own bytes; more than twice that, and two seconds of it at once after a pause.
+constexpr size_t kMostOut = 64;          // devices a host has sent out of one room
 constexpr double kMessagesASecond = 1000, kBytesASecond = 64 * 1024, kBurst = 2;
 // What one home may ask at once, in seconds of its allowance (requests_a_home). A player's app looks a code up again every
 // 3 seconds while the host is not ready, and every 15 seconds while it searches; many players can share one address.
@@ -199,7 +200,7 @@ void Relay::Receive(const Address& from, uint8_t* data, size_t size, int64_t now
         return;
     }
     if (kind >= kLookUp && kind <= kJoin) Request(from, kind, Reader(data + kHead, size - kHead), now);
-    else if (kind >= kToPlayer && kind <= kLeave) Play(from, data, size, now);
+    else if ((kind >= kToPlayer && kind <= kLeave) || kind == kRemove) Play(from, data, size, now);
     else counts_.junk++;
 }
 
@@ -396,7 +397,9 @@ void Relay::Host(const Address& from, uint32_t request, const std::array<uint8_t
     if (same) std::memcpy(code, room->code, sizeof(code));
     else if (before) std::memcpy(code, wanted, sizeof(code));
     else NewCode(code);
+    auto out = same ? std::move(room->out) : decltype(room->out){};
     *room = Room{};
+    room->out = std::move(out);
     std::memcpy(room->code, code, sizeof(code));
     room->state = Room::Open;
     room->version = version;
@@ -429,6 +432,7 @@ void Relay::Join(const Address& from, uint32_t request, const std::array<uint8_t
     if (room->state == Room::Kept) return Refuse(from, request, room->away ? Reason::Away : Reason::Closed);
     if (room->version != version) return Refuse(from, request, Reason::Version, room);
     if (room->owner == key) return Refuse(from, request, Reason::Address);  // the host's own device
+    if (std::find(room->out.begin(), room->out.end(), key) != room->out.end()) return Refuse(from, request, Reason::Removed);
     // the same device again, its game restarted or its connection lost: his seat, even in a match under way
     Player* old = nullptr;
     int seat = -1;
@@ -511,6 +515,7 @@ void Relay::Play(const Address& from, uint8_t* data, size_t size, int64_t now) {
     switch (data[3]) {
     case kLife: return Life(from, s, r, now);
     case kAnnounce: return Announce(from, s, r);
+    case kRemove: return Remove(s, r, now);
     case kLeave:
         if (from == p.at) Close(from, pass, Reason::None);  // longer than the question: only where it is wanted
         return Stand(*s.room, s.seat, Reason::HostLeft, now);
@@ -593,6 +598,21 @@ void Relay::Announce(const Address&, Seated s, Reader r) {
     Out(s.player->at, w);
 }
 
+void Relay::Remove(Seated s, Reader r, int64_t now) {
+    const int seat = r.U8();
+    const uint32_t standin = r.U32();
+    if (!r.ok() || s.seat != 0 || seat < 1 || seat >= kMaxSeats) {
+        counts_.junk++;
+        return;
+    }
+    Player& p = s.room->players[size_t(seat)];
+    if (!p.pass || p.standin != standin) return SendLife(*s.room, 0, 0, true);  // gone already: the list says so
+    if (s.room->out.size() >= kMostOut) s.room->out.erase(s.room->out.begin());
+    s.room->out.push_back(p.key);
+    Close(p.at, p.pass, Reason::Removed);
+    Stand(*s.room, seat, Reason::Removed, now);
+}
+
 void Relay::NewList(Room& room) {
     if (++room.list == 0) room.list = 1;  // 0 is what a player has who has none
     for (int i = 0; i < kMaxSeats; i++)
@@ -616,6 +636,7 @@ void Relay::Shut(Room& room, Reason why, int64_t now) {
     rest.home = room.players[0].home;
     rest.away = why == Reason::Away;
     rest.closed = now;
+    rest.out = std::move(room.out);
     room = rest;
     // one home keeps a few codes: its own oldest goes for a new one, never another's
     int kept = 0;
