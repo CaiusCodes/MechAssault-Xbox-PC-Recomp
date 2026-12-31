@@ -3,7 +3,7 @@
 From Nikguy321's Android port of this game (issue #20), MIT (LICENSE.txt), commit 840cd75: the messages, the player's
 side of them and the server's rules. PC and Android copies are meant to meet, so **wire.h stays byte for byte as it is
 there**, but for what was agreed since (issue #20, 2026-12-31): `kRemove` with `Removed`, and direct play. A change to it
-has to be made on both sides and on the server. **Still to be told to him:** `kDirect` has two more bytes than what was
+has to be made on both sides and on the server. **Not as agreed at first:** `kDirect` has two more bytes than what was
 agreed, the number of the newest player list its sender has. A yes counts only for the players on that list, so each new
 list needs a new yes; without it a player just blocked could be told the host's address before the host knew of him.
 
